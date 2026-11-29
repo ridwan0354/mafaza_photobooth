@@ -3172,3 +3172,34 @@ test('Kiosk does not expose guest Auto-Cetak checkbox and respects printer profi
   eng.applyPrinterProfileData({ name: 'Epson L8050 Series', settings: { mode: 'manual', maxCopies: 2 } });
   assert.equal(eng.autoPrintEnabled, false);
 });
+
+test('Admin, Kiosk, and Mingle use uniform print labels (Kirim Cetak ke Server / Cetak Langsung) and 1 Lembar default', () => {
+  const adminHtml = fs.readFileSync(path.join(process.cwd(), 'public/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(process.cwd(), 'public/js/admin.js'), 'utf8');
+  const kioskHtml = fs.readFileSync(path.join(process.cwd(), 'public/kiosk.html'), 'utf8');
+  const kioskJs = fs.readFileSync(path.join(process.cwd(), 'public/js/kiosk.js'), 'utf8');
+  const mingleHtml = fs.readFileSync(path.join(process.cwd(), 'public/mingle.html'), 'utf8');
+  const mingleJs = fs.readFileSync(path.join(process.cwd(), 'public/js/mingle.js'), 'utf8');
+
+  assert.match(adminHtml, /<select id="modalPrintCopies"[\s\S]*<option value="1" selected>1 Lembar<\/option>[\s\S]*<option value="2">2 Lembar<\/option>/);
+  assert.doesNotMatch(adminHtml, /2 Lembar \(Standard\)/);
+
+  assert.match(adminHtml, /id="modalBtnReprint"[\s\S]*?Kirim Cetak ke Server/);
+  assert.match(adminHtml, /onclick="printModalPhotoViaDevice\(\)"[\s\S]*?Cetak Langsung/);
+  assert.match(adminHtml, /id="btnConfirmQuickPrint"[\s\S]*?Kirim Cetak ke Server/);
+  assert.match(adminHtml, /onclick="executeQuickPrintBrowser\(\)"[\s\S]*?Cetak Langsung/);
+  assert.match(adminHtml, /id="btnSpecialPrintLocal"[\s\S]*?Cetak Langsung/);
+  assert.match(adminHtml, /id="btnSpecialPrintServer"[\s\S]*?Kirim Cetak ke Server/);
+
+  assert.doesNotMatch(adminHtml, /Cetak via Dialog Browser \(Cadangan\)|Kirim Cetak ke Spooler/);
+  assert.doesNotMatch(adminJs, /Cetak \/ Print Ulang ke Spooler|Kirim Cetak ke Spooler|Cetak \/ Print Ulang Sekarang/);
+  assert.match(adminJs, /btnReprint\.textContent = '🚀 Kirim Cetak ke Server'/);
+
+  assert.match(kioskHtml, /id="kioskPrintModalConfirmBtn"[\s\S]*?Kirim Cetak ke Server/);
+  assert.match(kioskHtml, /onclick="kiosk\.printFromModalViaDevice\(\)"[\s\S]*?Cetak Langsung/);
+  assert.match(kioskJs, /'🚀 Kirim Cetak ke Server'/);
+
+  assert.match(mingleHtml, /id="minglePrintModalConfirmBtn"[\s\S]*?Kirim Cetak ke Server/);
+  assert.match(mingleHtml, /onclick="mingle\.printFromModalViaDevice\(\)"[\s\S]*?Cetak Langsung/);
+  assert.match(mingleJs, /'🚀 Kirim Cetak ke Server'/);
+});

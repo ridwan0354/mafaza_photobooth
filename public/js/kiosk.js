@@ -6001,8 +6001,8 @@ class KioskEngine {
     }
     if (confirmBtn) {
       confirmBtn.innerText = isLocalPrint
-        ? '⚡ Cetak Langsung di Laptop (Tanpa Server)'
-        : '🚀 Kirim Cetak ke Antrean Server';
+        ? '⚡ Cetak Langsung (Tanpa Server)'
+        : '🚀 Kirim Cetak ke Server';
     }
     if (notice5r) {
       notice5r.innerHTML = isLocalPrint

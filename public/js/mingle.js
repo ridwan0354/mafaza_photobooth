@@ -2973,8 +2973,8 @@ class MingleBoothEngine {
     const confirmBtn = document.getElementById('minglePrintModalConfirmBtn');
     if (confirmBtn) {
       confirmBtn.innerText = this.isLocalPrintMode()
-        ? (this.isLocalStorageMode() ? '⚡ Cetak Langsung di Perangkat (Mode Lokal)' : '⚡ Cetak Langsung di Perangkat (QR Tetap ke Server)')
-        : '🚀 Kirim Cetak ke Antrean Server';
+        ? (this.isLocalStorageMode() ? '⚡ Cetak Langsung (Mode Lokal)' : '⚡ Cetak Langsung (QR Tetap Server)')
+        : '🚀 Kirim Cetak ke Server';
     }
     modal.style.display = 'flex';
   }

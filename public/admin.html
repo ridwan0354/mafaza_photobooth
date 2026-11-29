@@ -2676,7 +2676,7 @@
               <strong style="color: var(--caramel-brown); font-size: 14px; display: block; margin-bottom: 4px;">2. Di Android (Tablet &amp; HP)</strong>
               Mendukung <strong>Dual-Print Mode</strong>:<br>
               • <strong>Via Server Wi-Fi:</strong> Ketuk Cetak di Android ➔ otomatis mencetak di printer yang tercolok ke Laptop/PC Server.<br>
-              • <strong>Via Android Langsung:</strong> Ketuk <em>"🖨️ Cetak Perangkat"</em> untuk mencetak langsung dari Android ke printer Wi-Fi Direct / Mopria / Bluetooth.
+              • <strong>Via Android Langsung:</strong> Ketuk <em>"🖨️ Cetak Langsung"</em> untuk mencetak langsung dari Android ke printer Wi-Fi Direct / Mopria / Bluetooth.
             </div>
             <div style="background: #fff; padding: 16px; border-radius: 14px; border: 1.5px solid var(--border-soft);">
               <strong style="color: var(--dusty-teal); font-size: 14px; display: block; margin-bottom: 4px;">3. Di MacBook / macOS</strong>
@@ -3304,19 +3304,19 @@
               <div style="display: flex; align-items: center; gap: 6px;">
                 <label style="font-size: 11.5px; font-weight: 700; color: var(--text-muted);">Jumlah:</label>
                 <select id="modalPrintCopies" style="padding: 5px 8px; background: #fff; border: 1.5px solid var(--border-soft); border-radius: 8px; font-size: 12.5px; font-weight: 700; color: var(--dark-roast);">
-                  <option value="1">1 Lembar</option>
-                  <option value="2" selected>2 Lembar (Standard)</option>
+                  <option value="1" selected>1 Lembar</option>
+                  <option value="2">2 Lembar</option>
                   <option value="3">3 Lembar</option>
                   <option value="4">4 Lembar</option>
                 </select>
               </div>
             </div>
 
-            <button id="modalBtnReprint" class="btn btn-coral" style="width: 100%; font-size: 14px; padding: 11px; font-weight: 800; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 6px;" onclick="executeModalReprint()">
-              🖨️ Kirim Cetak ke Spooler
+            <button id="modalBtnReprint" class="btn btn-coral" style="width: 100%; font-size: 14px; padding: 11px; font-weight: 800; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 6px;" onclick="executeModalReprint()" title="Kirim antrean cetak ke server / Print Agent di Laptop Printer">
+              🚀 Kirim Cetak ke Server
             </button>
-            <button type="button" class="btn" style="width: 100%; padding: 7px 10px; font-weight: 700; font-size: 11.5px; background: rgba(123,72,46,0.06); color: var(--caramel-brown); border: 1px dashed var(--border-soft); border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; margin-bottom: 6px;" onclick="printModalPhotoViaDevice()" title="Gunakan dialog printer bawaan komputer jika spooler tidak terhubung">
-              🖨️ Cetak via Dialog Browser (Cadangan)
+            <button type="button" class="btn" style="width: 100%; padding: 7px 10px; font-weight: 700; font-size: 11.5px; background: rgba(123,72,46,0.06); color: var(--caramel-brown); border: 1px dashed var(--border-soft); border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; margin-bottom: 6px;" onclick="printModalPhotoViaDevice()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
+              🖨️ Cetak Langsung
             </button>
             <button type="button" id="modalBtnOpenSpecialGallery" class="btn btn-secondary" style="width: 100%; padding: 8px 10px; font-weight: 800; font-size: 12px; background: #FFF5F0; color: var(--coral); border: 1.5px solid rgba(226,98,79,0.35); border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;" onclick="openSpecialGalleryFromModal()">
               🎨 Pilih Pose Sesi &amp; Ganti Frame (Galeri Khusus)
@@ -3529,12 +3529,12 @@
 
       <!-- Action Buttons -->
       <div style="display: flex; flex-direction: column; gap: 8px;">
-        <button id="btnConfirmQuickPrint" type="button" class="btn btn-coral" style="width: 100%; padding: 13px; font-size: 14.5px; font-weight: 800;" onclick="executeQuickPrint()">
-          🚀 Kirim Cetak ke Antrean Server (<span id="quickPrintCopiesLabel">1</span>×)
+        <button id="btnConfirmQuickPrint" type="button" class="btn btn-coral" style="width: 100%; padding: 13px; font-size: 14.5px; font-weight: 800;" onclick="executeQuickPrint()" title="Kirim antrean cetak ke server / Print Agent di Laptop Printer">
+          🚀 Kirim Cetak ke Server (<span id="quickPrintCopiesLabel">1</span>×)
         </button>
         <div style="display: flex; gap: 8px;">
-          <button type="button" class="btn btn-secondary" style="flex: 1; padding: 9px 12px; font-size: 12px; font-weight: 700; background: var(--cream-bg); color: var(--caramel-brown);" onclick="executeQuickPrintBrowser()">
-            🖨️ Cetak Perangkat Ini
+          <button type="button" class="btn btn-secondary" style="flex: 1; padding: 9px 12px; font-size: 12px; font-weight: 700; background: var(--cream-bg); color: var(--caramel-brown);" onclick="executeQuickPrintBrowser()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
+            🖨️ Cetak Langsung
           </button>
           <button type="button" class="btn btn-secondary" style="padding: 9px 16px; font-size: 12px; font-weight: 700; background: #fff;" onclick="closeQuickPrintModal()">
             Batal
@@ -3787,13 +3787,13 @@
               </div>
             </div>
 
-            <!-- Tombol Cetak Lokal & Server -->
+            <!-- Tombol Cetak Langsung & Kirim ke Server -->
             <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px;">
-              <button type="button" id="btnSpecialPrintLocal" class="btn btn-secondary" style="padding: 10px 8px; font-size: 12px; font-weight: 800; background: #FFFDF9; border: 2px solid var(--dusty-teal); color: var(--dusty-teal); border-radius: 11px; min-width: 0;" onclick="executeSpecialGalleryPrint('local')">
-                🖨️ Cetak Lokal
+              <button type="button" id="btnSpecialPrintLocal" class="btn btn-secondary" style="padding: 10px 8px; font-size: 12px; font-weight: 800; background: #FFFDF9; border: 2px solid var(--dusty-teal); color: var(--dusty-teal); border-radius: 11px; min-width: 0;" onclick="executeSpecialGalleryPrint('local')" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
+                🖨️ Cetak Langsung
               </button>
-              <button type="button" id="btnSpecialPrintServer" class="btn btn-coral" style="padding: 10px 8px; font-size: 12px; font-weight: 800; border-radius: 11px; min-width: 0;" onclick="executeSpecialGalleryPrint('server')">
-                🚀 Cetak Server
+              <button type="button" id="btnSpecialPrintServer" class="btn btn-coral" style="padding: 10px 8px; font-size: 12px; font-weight: 800; border-radius: 11px; min-width: 0;" onclick="executeSpecialGalleryPrint('server')" title="Kirim antrean cetak ke server / Print Agent di Laptop Printer">
+                🚀 Kirim Cetak ke Server
               </button>
             </div>
           </div>

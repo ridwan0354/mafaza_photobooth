@@ -4178,8 +4178,11 @@ function openPhotoPreviewModal(photo) {
     }
   }
 
+  const copiesSel = document.getElementById('modalPrintCopies');
+  if (copiesSel) copiesSel.value = '1';
+
   if (btnReprint) {
-    btnReprint.textContent = photo.print_job_id ? '🖨️ Cetak / Print Ulang ke Spooler' : '🖨️ Kirim Cetak ke Spooler';
+    btnReprint.textContent = '🚀 Kirim Cetak ke Server';
   }
 
   modal.style.display = 'flex';
@@ -4385,7 +4388,7 @@ async function executeModalReprint() {
   } catch (err) {
     window.pbToast(`Error cetak: ${err.message}`, 'error');
   } finally {
-    if (btn) btn.textContent = '🖨️ Cetak / Print Ulang Sekarang';
+    if (btn) btn.textContent = '🚀 Kirim Cetak ke Server';
   }
 }
 
@@ -4572,7 +4575,7 @@ async function executeQuickPrint() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = `🚀 Kirim Cetak ke Antrean Server (<span id="quickPrintCopiesLabel">${copies}</span>×)`;
+      btn.innerHTML = `🚀 Kirim Cetak ke Server (<span id="quickPrintCopiesLabel">${copies}</span>×)`;
     }
   }
 }
