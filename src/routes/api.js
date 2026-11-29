@@ -1563,6 +1563,18 @@ apiRouter.post('/print-agent/jobs/:id/result', agentAuth, (req, res) => {
   }
 });
 
+apiRouter.get('/print-agent/script', agentAuth, (req, res) => {
+  try {
+    const scriptPath = path.join(process.cwd(), 'print-agent', 'mafaza-print-agent.mjs');
+    if (!fs.existsSync(scriptPath)) return res.status(404).json({ error: 'Script print agent tidak ditemukan' });
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(scriptPath);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 apiRouter.get('/print-agent/download/:os', authMiddleware(), async (req, res) => {
   try {
     const os = req.params.os === 'windows' ? 'windows' : 'macos';

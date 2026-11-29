@@ -502,35 +502,85 @@ pause
 `.replace(/\n/g, '\r\n');
 
   const winPrintBridgePs1 = `# =====================================================================
-# WINDOWS NATIVE PHOTO PRINT BRIDGE (.NET System.Drawing.Printing)
+# WINDOWS NATIVE PHOTO PRINT BRIDGE (.NET System.Drawing.Printing 4R & 5R)
 # =====================================================================
 param(
   [Parameter(Mandatory=$true)][string]$FilePath,
   [string]$PrinterName = "",
-  [int]$Copies = 1
+  [int]$Copies = 1,
+  [string]$PaperSize = "4x6"
 )
 Add-Type -AssemblyName System.Drawing
 $img = [System.Drawing.Image]::FromFile($FilePath)
-$doc = New-Object System.Drawing.Printing.PrintDocument
-if ($PrinterName -ne "") { $doc.PrinterSettings.PrinterName = $PrinterName }
-$doc.PrinterSettings.Copies = $Copies
-$doc.OriginAtMargins = $false
-if ($img.Width -gt $img.Height) { $doc.DefaultPageSettings.Landscape = $true }
-$doc.add_PrintPage({
-  param($sender, $e)
-  $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-  $bounds = $e.PageBounds
-  $ratio = [Math]::Min($bounds.Width / $img.Width, $bounds.Height / $img.Height)
-  $w = [int]($img.Width * $ratio)
-  $h = [int]($img.Height * $ratio)
-  $x = [int](($bounds.Width - $w) / 2)
-  $y = [int](($bounds.Height - $h) / 2)
-  $e.Graphics.DrawImage($img, $x, $y, $w, $h)
-  $e.HasMorePages = $false
-})
-$doc.Print()
-$img.Dispose()
-Write-Output "PRINTED_OK"
+try {
+  $is5r = ($PaperSize -match '5r|5x7')
+  $wIn = if ($is5r) { 5.0 } else { 4.0 }
+  $hIn = if ($is5r) { 7.0 } else { 6.0 }
+  try {
+    Add-Type -AssemblyName System.Printing -ErrorAction SilentlyContinue
+    $psvr = New-Object System.Printing.LocalPrintServer
+    $tname = if ($PrinterName -ne "") { $PrinterName } else { (New-Object System.Drawing.Printing.PrintDocument).PrinterSettings.PrinterName }
+    $pq = $psvr.GetPrintQueue($tname)
+    if ($pq) {
+      $pt = $pq.UserPrintTicket
+      if (-not $pt) { $pt = $pq.DefaultPrintTicket }
+      $caps = $pq.GetPrintCapabilities()
+      if ($pt -and $caps -and $caps.PageMediaSizeCapability) {
+        $cm = $caps.PageMediaSizeCapability | Where-Object {
+          ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 20 -and [Math]::Abs($_.Height - $hIn * 96) -le 20) -or
+          ($is5r -and ($_.PageMediaSizeName -match '5x7|2L|127x178|13x18')) -or
+          ((-not $is5r) -and ($_.PageMediaSizeName -match '4x6|HagakiPostcard|10x15'))
+        } | Select-Object -First 1
+        if ($cm) { $pt.PageMediaSize = $cm }
+        $pt.PageBorderless = [System.Printing.PageBorderless]::Borderless
+        $pq.UserPrintTicket = $pt
+        $pq.Commit()
+      }
+    }
+  } catch {}
+
+  $doc = New-Object System.Drawing.Printing.PrintDocument
+  $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+  if ($PrinterName -ne "") { $doc.PrinterSettings.PrinterName = $PrinterName }
+  $doc.PrinterSettings.Copies = [int16]$Copies
+  $doc.OriginAtMargins = $false
+  $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
+
+  $normalPapers = @(); $swappedPapers = @()
+  foreach ($ps in $doc.PrinterSettings.PaperSizes) {
+    if ($ps.PaperName -match 'envelope|amplop|disc|cd|dvd|roll|card\\s*id') { continue }
+    $okN = ([Math]::Abs($ps.Width - $wIn * 100) -le 18 -and [Math]::Abs($ps.Height - $hIn * 100) -le 18)
+    $okS = ([Math]::Abs($ps.Width - $hIn * 100) -le 18 -and [Math]::Abs($ps.Height - $wIn * 100) -le 18)
+    $ok4 = ((-not $is5r) -and ($ps.PaperName -match '4\\s*[x×]\\s*6|10\\s*[x×]\\s*15|102\\s*[x×]\\s*152|4r\\b|(?<![a-z0-9])kg\\b'))
+    $ok5 = ($is5r -and ($ps.PaperName -match '5\\s*[x×]\\s*7|13\\s*[x×]\\s*18|127\\s*[x×]\\s*178|130\\s*[x×]\\s*180|5r\\b|(?<![a-z0-9])2l\\b'))
+    if ($okN -or $ok4 -or $ok5) { $normalPapers += $ps } elseif ($okS) { $swappedPapers += $ps }
+  }
+  $pool = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers }
+  if ($pool.Count -gt 0) {
+    $chosen = $pool | Where-Object { $_.PaperName -match 'borderless|tanpa\\s*tepi|full|nmgn' } | Select-Object -First 1
+    if (-not $chosen) { $chosen = $pool[0] }
+    $doc.PrinterSettings.DefaultPageSettings.PaperSize = $chosen
+    $doc.DefaultPageSettings.PaperSize = $chosen
+  }
+  $doc.PrinterSettings.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
+  if ($img.Width -gt $img.Height) { $doc.DefaultPageSettings.Landscape = $true } else { $doc.DefaultPageSettings.Landscape = $false }
+
+  $doc.add_PrintPage({
+    param($sender, $e)
+    $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $pw = [single]$e.PageBounds.Width; $ph = [single]$e.PageBounds.Height
+    $mx = [single]$e.PageSettings.HardMarginX; $my = [single]$e.PageSettings.HardMarginY
+    $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height)
+    $w = [single]($img.Width * $ratio); $h = [single]($img.Height * $ratio)
+    $x = [single](($pw - $w) / 2 - $mx); $y = [single](($ph - $h) / 2 - $my)
+    $e.Graphics.DrawImage($img, $x, $y, $w, $h)
+    $e.HasMorePages = $false
+  })
+  $doc.Print()
+  Write-Output "PRINTED_OK"
+} finally {
+  $img.Dispose()
+}
 `.replace(/\n/g, '\r\n');
 
   const readmeWin = `======================================================================
@@ -789,7 +839,7 @@ CATATAN
 
   const configPrinterBat = `@echo off
 chcp 65001 >nul
-title Pengaturan Kertas Foto Epson 4R
+title Pengaturan Kertas Foto Epson 4R & 5R
 echo Membuka jendela pengaturan printer Epson Anda...
 start "" rundll32.exe printui.dll,PrintUIEntry /e /n "EPSON L8050 Series" 2>nul
 start "" rundll32.exe printui.dll,PrintUIEntry /e /n "Epson L8050 Series" 2>nul
@@ -797,9 +847,11 @@ start "" rundll32.exe printui.dll,PrintUIEntry /e /n "EPSON L8050 Series (6-Colo
 control printers 2>nul
 echo.
 echo ========================================================
-echo PETUNJUK PENGATURAN KERTAS FOTO 4R (102x152mm):
+echo PETUNJUK PENGATURAN KERTAS FOTO EPSON (4R ^& 5R):
 echo Di jendela Epson yang baru terbuka:
-echo 1. Ukuran Dokumen: Pilih '10 x 15 cm (4 x 6 in)'
+echo 1. Ukuran Dokumen:
+echo    - Untuk 4R: pilih '10 x 15 cm (4 x 6 in)'
+echo    - Untuk 5R: pilih '13 x 18 cm (5 x 7 in)' atau '2L (127 x 178 mm)'
 echo 2. Beri Tanda Centang: 'Tanpa Tepi (Borderless)'
 echo 3. Tipe Kertas: Pilih 'Epson Premium Glossy' atau 'Ultra Glossy'
 echo 4. Kualitas: Pilih 'Tinggi (High)'
@@ -1174,13 +1226,14 @@ pause
 
   const restartAllBat = `@echo off
 chcp 65001 >nul
-title Restart Layanan Mafaza Photobooth
+title Restart & Update Layanan Mafaza Photobooth
 cd /d "%~dp0"
 taskkill /f /im MafazaCanonBridge.exe >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*mafaza-print-agent.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { $cfg = Get-Content -Raw 'print-agent\\config.json' | ConvertFrom-Json; if ($cfg.server -and $cfg.key) { $u = $cfg.server.TrimEnd('/') + '/api/print-agent/script'; $txt = Invoke-RestMethod -Uri $u -Headers @{ 'x-agent-key' = $cfg.key } -TimeoutSec 6; if ($txt -and $txt.Length -gt 2000 -and $txt -match 'resolvePrinter') { Set-Content -Path 'print-agent\\mafaza-print-agent.mjs' -Value $txt -Encoding UTF8 } } } catch {}" >nul 2>&1
 timeout /t 1 /nobreak >nul
 wscript.exe "%~dp0Mafaza-AutoStart-Services.vbs"
-echo [OK] Mafaza Print Agent & Canon Bridge sudah dinyalakan ulang di background!
+echo [OK] Mafaza Print Agent & Canon Bridge sudah diperbarui dan dinyalakan ulang!
 pause
 `.replace(/\n/g, '\r\n');
 

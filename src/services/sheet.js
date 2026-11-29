@@ -235,6 +235,32 @@ export function composeTwoUp(pngBuffer) {
  * printer Epson di bagian bawah kertas sehingga kaki karakter & teks atas sama-sama aman.
  * Area pinggir (bleed zone) diisi dengan warna tepi asli gambar (clamp).
  */
+function isOuterPerimeterUniform(srcData, srcW, srcH, channels) {
+  const getRgb = (x, y) => {
+    const i = (y * srcW + x) * channels;
+    return [srcData[i], srcData[i + 1], srcData[i + 2]];
+  };
+  const base = getRgb(0, 0);
+  const samples = [
+    [srcW - 1, 0], [0, srcH - 1], [srcW - 1, srcH - 1],
+    [Math.floor(srcW / 2), 0], [Math.floor(srcW / 2), srcH - 1],
+    [0, Math.floor(srcH * 0.25)], [srcW - 1, Math.floor(srcH * 0.25)],
+    [0, Math.floor(srcH * 0.5)], [srcW - 1, Math.floor(srcH * 0.5)],
+    [0, Math.floor(srcH * 0.75)], [srcW - 1, Math.floor(srcH * 0.75)]
+  ];
+  for (const [x, y] of samples) {
+    const px = getRgb(x, y);
+    if (
+      Math.abs(px[0] - base[0]) > 32 ||
+      Math.abs(px[1] - base[1]) > 32 ||
+      Math.abs(px[2] - base[2]) > 32
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function applySafeMargin(img, targetW = 1200, targetH = 1800, scale = 0.90) {
   const { width: srcW, height: srcH, channels, data: srcData } = img;
   const clampedScale = Math.max(0.75, Math.min(1.0, scale));
@@ -244,9 +270,10 @@ export function applySafeMargin(img, targetW = 1200, targetH = 1800, scale = 0.9
   // Pertahankan rasio aspek asli foto agar tidak terdistorsi saat rasio kertas berbeda (mis. 4R dicetak di 5R)
   const srcAspect = srcW / Math.max(1, srcH);
   const boxAspect = maxInnerW / Math.max(1, maxInnerH);
+  const aspectDiffers = Math.abs(srcAspect - boxAspect) > 0.015;
   let innerW = maxInnerW;
   let innerH = maxInnerH;
-  if (Math.abs(srcAspect - boxAspect) > 0.015) {
+  if (aspectDiffers) {
     if (srcAspect > boxAspect) {
       innerW = maxInnerW;
       innerH = Math.max(1, Math.round(maxInnerW / srcAspect));
@@ -261,7 +288,12 @@ export function applySafeMargin(img, targetW = 1200, targetH = 1800, scale = 0.9
   const offY = Math.floor(totalYPad * 0.40);
   const outData = Buffer.alloc(targetW * targetH * channels);
 
+  // Bila rasio berbeda (mis. 4R di kertas 5R) dan tepi frame bermotif/ilustrasi (bukan warna polos),
+  // isi margin ekstra dengan putih bersih agar ilustrasi pinggir tidak tertarik menjadi garis panjang.
+  const useWhiteMatOnMismatch = aspectDiffers && !isOuterPerimeterUniform(srcData, srcW, srcH, channels);
+
   for (let y = 0; y < targetH; y++) {
+    const outYInMargin = (y < offY || y >= offY + innerH);
     const sy = y < offY ? 0 : (y >= offY + innerH ? srcH - 1 : ((y - offY) / innerH) * srcH);
     const y0 = Math.floor(sy);
     const y1 = Math.min(srcH - 1, y0 + 1);
@@ -271,6 +303,16 @@ export function applySafeMargin(img, targetW = 1200, targetH = 1800, scale = 0.9
     const outRowOffset = y * targetW * channels;
 
     for (let x = 0; x < targetW; x++) {
+      const outIdx = outRowOffset + x * channels;
+      const outXInMargin = (x < offX || x >= offX + innerW);
+      if (useWhiteMatOnMismatch && (outXInMargin || outYInMargin)) {
+        outData[outIdx + 0] = 255;
+        if (channels > 1) outData[outIdx + 1] = 255;
+        if (channels > 2) outData[outIdx + 2] = 255;
+        if (channels === 4) outData[outIdx + 3] = 255;
+        continue;
+      }
+
       const sx = x < offX ? 0 : (x >= offX + innerW ? srcW - 1 : ((x - offX) / innerW) * srcW);
       const x0 = Math.floor(sx);
       const x1 = Math.min(srcW - 1, x0 + 1);
@@ -280,7 +322,6 @@ export function applySafeMargin(img, targetW = 1200, targetH = 1800, scale = 0.9
       const x1Idx0 = row0Offset + x1 * channels;
       const x0Idx1 = row1Offset + x0 * channels;
       const x1Idx1 = row1Offset + x1 * channels;
-      const outIdx = outRowOffset + x * channels;
 
       for (let c = 0; c < channels; c++) {
         const top = srcData[x0Idx0 + c] * (1 - wx) + srcData[x1Idx0 + c] * wx;

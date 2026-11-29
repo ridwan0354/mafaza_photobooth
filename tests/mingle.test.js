@@ -3319,3 +3319,84 @@ test('5R printing composes 2-up strips & 1500x2100 sheets cleanly, prevents brow
   assert.match(agentSrc, /PageMediaSizeCapability[\s\S]*5x7\|2L\|127x178\|13x18[\s\S]*PrinterSettings\.DefaultPageSettings\.PaperSize = \$paper/);
   assert.match(printJs, /PageMediaSizeCapability[\s\S]*5x7\|2L\|127x178\|13x18[\s\S]*PrinterSettings\.DefaultPageSettings\.PaperSize = \$chosen/);
 });
+
+test('4R illustrated frames on 5R use clean white margin (no edge smear), uniform frames extend seamlessly, and Windows All-in-One bundles 5R Print Agent & Bridge', async () => {
+  const os = await import('node:os');
+  const express = (await import('express')).default;
+  const sheet = await import('../src/services/sheet.js');
+  const appBuilder = await import('../src/services/appBuilder.js');
+  const printService = await import('../src/services/print.js');
+  const { apiRouter } = await import('../src/routes/api.js');
+
+  // 1a. Non-uniform illustrated 4R frame printed on 5R -> crisp white margin (not edge-smeared green stripe)
+  const w = 120, h = 180;
+  const artData = Buffer.alloc(w * h * 4, 255);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (y < h / 2) {
+        artData[idx] = 20; artData[idx + 1] = 170; artData[idx + 2] = 60; artData[idx + 3] = 255; // green top half
+      } else {
+        artData[idx] = 230; artData[idx + 1] = 110; artData[idx + 2] = 30; artData[idx + 3] = 255; // orange bottom half
+      }
+    }
+  }
+  const tmpArt = path.join(os.default.tmpdir(), `test_art_4r_${Date.now()}.png`);
+  fs.writeFileSync(tmpArt, sheet.encodePng({ width: w, height: h, channels: 4, data: artData }));
+  const outArt5r = sheet.buildPrintSheetFile(tmpArt, { paperSize: '5R', safeMargin: 93, borderless: true }, `t_art5r_${Date.now()}`);
+  const decArt5r = sheet.decodePng(fs.readFileSync(outArt5r));
+  assert.equal(decArt5r.width, 1500);
+  assert.equal(decArt5r.height, 2100);
+  const leftMarginIdx = (200 * decArt5r.width + 10) * decArt5r.channels;
+  assert.equal(decArt5r.data[leftMarginIdx], 255, 'Left margin R on illustrated 4R->5R is clean white');
+  assert.equal(decArt5r.data[leftMarginIdx + 1], 255, 'Left margin G on illustrated 4R->5R is clean white');
+  assert.equal(decArt5r.data[leftMarginIdx + 2], 255, 'Left margin B on illustrated 4R->5R is clean white');
+
+  // 1b. Uniform solid black 4R frame printed on 5R -> seamlessly extends black edge full-bleed
+  const solidData = Buffer.alloc(w * h * 4, 255);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      solidData[idx] = 18; solidData[idx + 1] = 18; solidData[idx + 2] = 18; solidData[idx + 3] = 255;
+    }
+  }
+  const tmpSolid = path.join(os.default.tmpdir(), `test_solid_4r_${Date.now()}.png`);
+  fs.writeFileSync(tmpSolid, sheet.encodePng({ width: w, height: h, channels: 4, data: solidData }));
+  const outSolid5r = sheet.buildPrintSheetFile(tmpSolid, { paperSize: '5R', safeMargin: 93, borderless: true }, `t_sol5r_${Date.now()}`);
+  const decSolid5r = sheet.decodePng(fs.readFileSync(outSolid5r));
+  const solLeftIdx = (200 * decSolid5r.width + 10) * decSolid5r.channels;
+  assert.ok(decSolid5r.data[solLeftIdx] < 30 && decSolid5r.data[solLeftIdx + 1] < 30, 'Uniform dark 4R frame extends cleanly across 5R');
+
+  try { fs.unlinkSync(tmpArt); fs.unlinkSync(outArt5r); fs.unlinkSync(tmpSolid); fs.unlinkSync(outSolid5r); } catch (e) {}
+
+  // 2. All-in-One Windows ZIP includes updated 5R Print Agent, 5R Print-Bridge-Windows.ps1, and /api/print-agent/script sync
+  const aioZip = appBuilder.buildWindowsAllInOneZip('https://mafaza.galipatsistem.com', 'http://192.168.1.10:3000', 'pa_test_key');
+  const aioText = aioZip.toString('latin1');
+  assert.match(aioText, /print-agent\/mafaza-print-agent\.mjs/);
+  assert.match(aioText, /kiosk\/Print-Bridge-Windows\.ps1/);
+  const appBuilderSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/appBuilder.js'), 'utf8');
+  assert.match(appBuilderSrc, /winPrintBridgePs1[\s\S]*PaperSize = "4x6"[\s\S]*Print-Bridge-Windows\.ps1/);
+  assert.match(appBuilderSrc, /\/api\/print-agent\/script/);
+
+  // 3. Authenticated /api/print-agent/script endpoint rejects unauthenticated requests and returns agent script with valid x-agent-key
+  const agentKey = printService.getOrCreateAgentKey('tenant_studiokeren_01');
+  const app = express();
+  app.use('/api', apiRouter);
+  const srv = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  try {
+    const port = srv.address().port;
+    const unauth = await fetch(`http://127.0.0.1:${port}/api/print-agent/script`);
+    assert.equal(unauth.status, 401);
+    const authRes = await fetch(`http://127.0.0.1:${port}/api/print-agent/script`, {
+      headers: { 'x-agent-key': agentKey }
+    });
+    assert.equal(authRes.status, 200);
+    const scriptBody = await authRes.text();
+    assert.match(scriptBody, /PageMediaSizeCapability/);
+    assert.match(scriptBody, /HardMarginX/);
+  } finally {
+    await new Promise((res) => srv.close(res));
+  }
+});

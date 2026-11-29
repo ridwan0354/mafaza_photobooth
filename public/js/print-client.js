@@ -322,9 +322,10 @@
     const maxInnerW = Math.round(targetW * scale);
     const maxInnerH = Math.round(targetH * scale);
     const boxAspect = maxInnerW / Math.max(1, maxInnerH);
+    const aspectDiffers = Math.abs(srcAspect - boxAspect) > 0.015;
     let innerW = maxInnerW;
     let innerH = maxInnerH;
-    if (Math.abs(srcAspect - boxAspect) > 0.015) {
+    if (aspectDiffers) {
       if (srcAspect > boxAspect) {
         innerW = maxInnerW;
         innerH = Math.max(1, Math.round(maxInnerW / srcAspect));
@@ -342,15 +343,40 @@
     const oCtx = out.getContext('2d');
     oCtx.fillStyle = '#ffffff';
     oCtx.fillRect(0, 0, targetW, targetH);
-    // Perpanjang piksel tepi agar bleed area konsisten dengan sheet.js
-    if (offY > 0) oCtx.drawImage(base, 0, 0, base.width, 1, offX, 0, innerW, offY);
-    if (offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, base.width, 1, offX, offY + innerH, innerW, targetH - (offY + innerH));
-    if (offX > 0) oCtx.drawImage(base, 0, 0, 1, base.height, 0, offY, offX, innerH);
-    if (offX + innerW < targetW) oCtx.drawImage(base, base.width - 1, 0, 1, base.height, offX + innerW, offY, targetW - (offX + innerW), innerH);
-    if (offX > 0 && offY > 0) oCtx.drawImage(base, 0, 0, 1, 1, 0, 0, offX, offY);
-    if (offX + innerW < targetW && offY > 0) oCtx.drawImage(base, base.width - 1, 0, 1, 1, offX + innerW, 0, targetW - (offX + innerW), offY);
-    if (offX > 0 && offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, 1, 1, 0, offY + innerH, offX, targetH - (offY + innerH));
-    if (offX + innerW < targetW && offY + innerH < targetH) oCtx.drawImage(base, base.width - 1, base.height - 1, 1, 1, offX + innerW, offY + innerH, targetW - (offX + innerW), targetH - (offY + innerH));
+
+    // Cek apakah tepi frame polos/seragam: hanya clamp tepi bila seragam atau rasio cocok
+    let uniformPerimeter = true;
+    try {
+      if (aspectDiffers) {
+        const bCtx = base.getContext('2d');
+        const w = base.width, h = base.height;
+        const p0 = bCtx.getImageData(0, 0, 1, 1).data;
+        const pts = [
+          [w - 1, 0], [0, h - 1], [w - 1, h - 1],
+          [Math.floor(w / 2), 0], [Math.floor(w / 2), h - 1],
+          [0, Math.floor(h * 0.3)], [w - 1, Math.floor(h * 0.3)],
+          [0, Math.floor(h * 0.7)], [w - 1, Math.floor(h * 0.7)]
+        ];
+        for (let i = 0; i < pts.length; i++) {
+          const px = bCtx.getImageData(pts[i][0], pts[i][1], 1, 1).data;
+          if (Math.abs(px[0] - p0[0]) > 32 || Math.abs(px[1] - p0[1]) > 32 || Math.abs(px[2] - p0[2]) > 32) {
+            uniformPerimeter = false;
+            break;
+          }
+        }
+      }
+    } catch (e) {}
+
+    if (!aspectDiffers || uniformPerimeter) {
+      if (offY > 0) oCtx.drawImage(base, 0, 0, base.width, 1, offX, 0, innerW, offY);
+      if (offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, base.width, 1, offX, offY + innerH, innerW, targetH - (offY + innerH));
+      if (offX > 0) oCtx.drawImage(base, 0, 0, 1, base.height, 0, offY, offX, innerH);
+      if (offX + innerW < targetW) oCtx.drawImage(base, base.width - 1, 0, 1, base.height, offX + innerW, offY, targetW - (offX + innerW), innerH);
+      if (offX > 0 && offY > 0) oCtx.drawImage(base, 0, 0, 1, 1, 0, 0, offX, offY);
+      if (offX + innerW < targetW && offY > 0) oCtx.drawImage(base, base.width - 1, 0, 1, 1, offX + innerW, 0, targetW - (offX + innerW), offY);
+      if (offX > 0 && offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, 1, 1, 0, offY + innerH, offX, targetH - (offY + innerH));
+      if (offX + innerW < targetW && offY + innerH < targetH) oCtx.drawImage(base, base.width - 1, base.height - 1, 1, 1, offX + innerW, offY + innerH, targetW - (offX + innerW), targetH - (offY + innerH));
+    }
     oCtx.drawImage(base, 0, 0, base.width, base.height, offX, offY, innerW, innerH);
     return out.toDataURL('image/png');
   }

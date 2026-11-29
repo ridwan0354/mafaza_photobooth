@@ -764,6 +764,7 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePath, opt
               $want5r = ([Math]::Round($wIn) -eq 5 -and [Math]::Round($hIn) -eq 7);
               $want4r = ([Math]::Round($wIn) -eq 4 -and [Math]::Round($hIn) -eq 6);
               $capMatch = $caps.PageMediaSizeCapability | Where-Object {
+                ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 20 -and [Math]::Abs($_.Height - $hIn * 96) -le 20) -or
                 ($want5r -and ($_.PageMediaSizeName -match '5x7|2L|127x178|13x18')) -or
                 ($want4r -and ($_.PageMediaSizeName -match '4x6|HagakiPostcard|10x15'))
               } | Select-Object -First 1;
