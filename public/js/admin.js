@@ -4084,9 +4084,37 @@ function openPhotoQrModalByIndex(index) {
   openPhotoQrModal(photo);
 }
 
+let modalPrintPaperChoice = '4R';
+
+function setModalPrintPaper(size) {
+  modalPrintPaperChoice = size === '5R' ? '5R' : '4R';
+  const opt4 = document.getElementById('modalPaperOpt4R');
+  const opt5 = document.getElementById('modalPaperOpt5R');
+  const notice5r = document.getElementById('modalPrint5rNotice');
+  if (opt4) {
+    const a = modalPrintPaperChoice === '4R';
+    opt4.style.border = a ? '2px solid var(--coral, #E6786B)' : '2px solid var(--border-soft, #EAD8C7)';
+    opt4.style.background = a ? 'rgba(230,120,107,0.12)' : '#fff';
+  }
+  if (opt5) {
+    const a = modalPrintPaperChoice === '5R';
+    opt5.style.border = a ? '2px solid #D4A754' : '2px solid var(--border-soft, #EAD8C7)';
+    opt5.style.background = a ? '#FFF8E6' : '#fff';
+  }
+  if (notice5r) {
+    notice5r.style.display = modalPrintPaperChoice === '5R' ? 'block' : 'none';
+  }
+}
+window.setModalPrintPaper = setModalPrintPaper;
+
 function openPhotoPreviewFromJob(jobId) {
   const job = cachedPrintJobs.find(j => j.id === jobId);
   if (!job) return;
+  let jobPaper = '';
+  try {
+    const opts = typeof job.options_json === 'string' ? JSON.parse(job.options_json || '{}') : (job.options_json || {});
+    jobPaper = opts.paperSize || '';
+  } catch (e) {}
   const photoData = {
     file_path: job.media_url,
     event_name: job.event_name,
@@ -4096,7 +4124,8 @@ function openPhotoPreviewFromJob(jobId) {
     spooler_job_id: job.spooler_job_id,
     print_job_id: job.id,
     print_state: job.state,
-    asset_id: job.media_asset_id
+    asset_id: job.media_asset_id,
+    paper_size: jobPaper
   };
   openPhotoPreviewModal(photoData);
 }
@@ -4180,6 +4209,13 @@ function openPhotoPreviewModal(photo) {
 
   const copiesSel = document.getElementById('modalPrintCopies');
   if (copiesSel) copiesSel.value = '1';
+  const reqOrder = getPhotoRequestedPrintOrder(photo);
+  const is5rPhoto = reqOrder
+    ? reqOrder.paperLabel === '5R'
+    : /5r|5x7|1500x2100|2100x1500/i.test(`${photo.template_name || ''} ${photo.template_paper_size || ''} ${photo.paper_size || ''}`);
+  setModalPrintPaper(is5rPhoto ? '5R' : '4R');
+  const modalReadyCheck = document.getElementById('modalPaperAlreadyReadyCheck');
+  if (modalReadyCheck) modalReadyCheck.checked = false;
 
   if (btnReprint) {
     btnReprint.textContent = '🚀 Kirim Cetak ke Server';
@@ -4351,8 +4387,12 @@ window.copyEventQrGalleryLink = copyEventQrGalleryLink;
 async function executeModalReprint() {
   if (!activeModalPhoto) return;
   const copies = parseInt(document.getElementById('modalPrintCopies')?.value) || 1;
+  const paperSize = modalPrintPaperChoice === '5R' ? '5x7' : '4x6';
+  const paperConfirmed = modalPrintPaperChoice === '5R'
+    ? Boolean(document.getElementById('modalPaperAlreadyReadyCheck')?.checked)
+    : true;
   const btn = document.getElementById('modalBtnReprint');
-  if (btn) btn.textContent = '⏳ Mengirim ke Printer...';
+  if (btn) btn.textContent = `⏳ Mengirim ${copies}× ${modalPrintPaperChoice}...`;
 
   const imgSrc = activeModalPhoto.file_path || activeModalPhoto.media_url;
 
@@ -4362,7 +4402,7 @@ async function executeModalReprint() {
       const res = await fetch(`/api/print-jobs/${activeModalPhoto.print_job_id}/reprint`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ copies })
+        body: JSON.stringify({ copies, paperSize, paperConfirmed })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal mengirim reprint');
@@ -4371,7 +4411,7 @@ async function executeModalReprint() {
       const res = await fetch(`/api/photos/${activeModalPhoto.asset_id}/print`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ copies })
+        body: JSON.stringify({ copies, paperSize, paperConfirmed })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal mengirim print');
@@ -4382,7 +4422,11 @@ async function executeModalReprint() {
 
     closePhotoPreviewModal();
     markPrintJobSeen(printJob);
-    await window.pbSmartPrint(printJob, imgSrc, copies);
+    if (printJob && (printJob.requiresPaperConfirm || printJob.state === 'awaiting_paper')) {
+      window.pbToast(`📄 Antrean 5R (${copies}×) dikirim! Menunggu konfirmasi ganti kertas 5R.`, 'warn', 4200);
+    } else {
+      await window.pbSmartPrint(printJob, imgSrc, copies);
+    }
     await loadPrintJobs();
     await loadRecentPhotos();
   } catch (err) {
@@ -4443,6 +4487,11 @@ window.adjustQuickPrintCopies = adjustQuickPrintCopies;
 
 function promptQuickPrint(index) {
   const photo = cachedRecentPhotos[index];
+  if (!photo) return;
+  openQuickPrintForPhoto(photo);
+}
+
+function openQuickPrintForPhoto(photo) {
   if (!photo) return;
   pendingQuickPrintPhoto = photo;
 
@@ -4593,9 +4642,9 @@ async function executeQuickPrintBrowser() {
     return;
   }
   const paperSize = is5r ? '5x7' : '4x6';
-  const sheetUrl = photo.print_job_id
-    ? `/api/print-jobs/${photo.print_job_id}/sheet`
-    : (photo.asset_id ? `/api/photos/${encodeURIComponent(photo.asset_id)}/sheet?paperSize=${encodeURIComponent(paperSize)}` : null);
+  const sheetUrl = photo.asset_id
+    ? `/api/photos/${encodeURIComponent(photo.asset_id)}/sheet?paperSize=${encodeURIComponent(paperSize)}`
+    : (photo.print_job_id ? `/api/print-jobs/${photo.print_job_id}/sheet?paperSize=${encodeURIComponent(paperSize)}` : null);
   const job = {
     ...(sheetUrl ? { sheetUrl } : {}),
     paperSize,
@@ -4607,32 +4656,20 @@ async function executeQuickPrintBrowser() {
 }
 
 async function quickPrintPhoto(assetId, existingJobId) {
-  // Fallback direct print jika dipanggil via parameter lama
   const idx = cachedRecentPhotos.findIndex(p => p.asset_id === assetId);
   if (idx !== -1) {
     promptQuickPrint(idx);
     return;
   }
-
   if (existingJobId) {
     await reprintJobById(existingJobId);
-  } else {
-    try {
-      const res = await fetch(`/api/photos/${assetId}/print`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ copies: 1 })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal mencetak');
-      markPrintJobSeen(data.printJob);
-      await window.pbSmartPrint(data.printJob, null);
-      await loadPrintJobs();
-      await loadRecentPhotos();
-    } catch (err) {
-      window.pbToast(`Error cetak: ${err.message}`, 'error');
-    }
+    return;
   }
+  openQuickPrintForPhoto({
+    asset_id: assetId,
+    file_path: '/assets/templates/strip-green-template.svg',
+    event_name: 'Photobooth'
+  });
 }
 
 // ==============================================================
@@ -5049,28 +5086,38 @@ async function loadPrintJobs(isUserTriggered = false) {
   }
 }
 
-async function directPrintJob(jobId, imageUrl, copies = 1) {
-  try {
-    const res = await fetch(`/api/print-jobs/${jobId}/reprint`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ copies })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Gagal mencetak ulang');
-    markPrintJobSeen(data);
-    await window.pbSmartPrint(data, imageUrl, copies);
-    await loadPrintJobs();
-  } catch (err) {
-    window.pbToast(`Error cetak: ${err.message}`, 'error');
+function openQuickPrintForJob(jobId, imageUrl = null, copiesOverride = null) {
+  const job = cachedPrintJobs.find(j => j.id === jobId);
+  let jobPaper = '';
+  if (job && job.options_json) {
+    try {
+      const opts = typeof job.options_json === 'string' ? JSON.parse(job.options_json || '{}') : job.options_json;
+      jobPaper = opts.paperSize || '';
+    } catch (e) {}
   }
+  const paperCode = jobPaper || '4x6';
+  const is5rJob = /^(5r|5x7)$/i.test(String(paperCode).trim());
+  const synthPhoto = {
+    asset_id: (job && job.media_asset_id) || null,
+    print_job_id: jobId,
+    file_path: (job && job.media_url) || imageUrl || '/assets/templates/strip-green-template.svg',
+    event_name: (job && job.event_name) || 'Event Photobooth',
+    session_id: (job && job.photo_session_id) || '-',
+    created_at: (job && job.created_at) || new Date().toISOString(),
+    print_copies: copiesOverride || (job && job.copies) || 1,
+    paper_size: paperCode,
+    requested_print_copies: copiesOverride || (job && job.copies) || 1,
+    requested_print_paper: is5rJob ? '5x7' : '4x6'
+  };
+  openQuickPrintForPhoto(synthPhoto);
+}
+
+async function directPrintJob(jobId, imageUrl, copies = 1) {
+  openQuickPrintForJob(jobId, imageUrl, copies);
 }
 
 async function reprintJobById(jobId) {
-  const job = cachedPrintJobs.find(j => j.id === jobId);
-  const copies = (job && job.copies) || 1;
-  const thumbUrl = (job && job.media_url) || '/assets/templates/strip-green-template.svg';
-  await directPrintJob(jobId, thumbUrl, copies);
+  openQuickPrintForJob(jobId);
 }
 
 // ==============================================================
@@ -5655,10 +5702,18 @@ function printModalPhotoViaDevice() {
     return;
   }
   const copies = parseInt(document.getElementById('modalPrintCopies')?.value || '1', 10);
-  const sheetUrl = activeModalPhoto.print_job_id
-    ? `/api/print-jobs/${activeModalPhoto.print_job_id}/sheet`
-    : (activeModalPhoto.asset_id ? `/api/photos/${encodeURIComponent(activeModalPhoto.asset_id)}/sheet` : null);
-  const job = sheetUrl ? { sheetUrl } : null;
+  const is5r = modalPrintPaperChoice === '5R';
+  const paperSize = is5r ? '5x7' : '4x6';
+  const sheetUrl = activeModalPhoto.asset_id
+    ? `/api/photos/${encodeURIComponent(activeModalPhoto.asset_id)}/sheet?paperSize=${encodeURIComponent(paperSize)}`
+    : (activeModalPhoto.print_job_id ? `/api/print-jobs/${activeModalPhoto.print_job_id}/sheet?paperSize=${encodeURIComponent(paperSize)}` : null);
+  const job = {
+    ...(sheetUrl ? { sheetUrl } : {}),
+    paperSize,
+    paperWidthIn: is5r ? 5 : 4,
+    paperHeightIn: is5r ? 7 : 6,
+    borderless: true
+  };
   window.pbPrintViaBrowser({ imageUrl: imgSrc, copies, job });
 }
 

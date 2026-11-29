@@ -541,7 +541,7 @@ export function markJobPrintedByBrowser(jobId, tenantId = null) {
 }
 
   // Lokasi file lembar siap cetak untuk sebuah job (sudah termasuk susunan 2 strip per lembar)
-export function getPrintSheetForJob(jobId) {
+export function getPrintSheetForJob(jobId, paperSizeOverride = null) {
   const job = db.prepare(`
     SELECT pj.id, pj.options_json, ma.file_path
     FROM print_jobs pj JOIN media_assets ma ON pj.media_asset_id = ma.id
@@ -551,7 +551,18 @@ export function getPrintSheetForJob(jobId) {
   const abs = path.join(publicDir, job.file_path.replace(/^\//, ''));
   if (!fs.existsSync(abs)) return null;
   const options = parseJson(job.options_json || '{}', {});
-  return { path: buildPrintSheetFile(abs, options, job.id), options };
+  let cacheKey = job.id;
+  if (paperSizeOverride && String(paperSizeOverride).trim()) {
+    const cleanOverride = String(paperSizeOverride).trim();
+    const resolved = resolvePaper(cleanOverride);
+    options.paperSize = cleanOverride;
+    options.paperLabel = formatPaperLabel(cleanOverride);
+    options.paperWidthIn = resolved.widthIn;
+    options.paperHeightIn = resolved.heightIn;
+    options.layout = resolved.layout;
+    cacheKey = `${job.id}_ov_${cleanOverride.replace(/[^a-z0-9]/gi, '')}`;
+  }
+  return { path: buildPrintSheetFile(abs, options, cacheKey), options };
 }
 
 export function getPrintSheetForAsset(assetId, tenantId, extraOptions = {}) {
@@ -594,9 +605,12 @@ function resolveCupsDriverOptions(cupsQueueId, options) {
     if (pageLine) {
       res.pageOptKey = pageLine.split('/')[0].trim();
       const choices = (pageLine.split(':')[1] || '').trim().split(/\s+/).map(c => c.replace(/^\*/, ''));
-      const matchers = [new RegExp(`(^|[^0-9])${wi}\\s*x\\s*${hi}(?![0-9.])`, 'i')];
-      if (wi === 4 && hi === 6) matchers.push(/10\s*x\s*15|100\s*x\s*150|102\s*x\s*152|4r\b|kg\b/i);
-      if (wi === 5 && hi === 7) matchers.push(/13\s*x\s*18|127\s*x\s*178|5\s*x\s*7|5r\b|2l\b/i);
+      const matchers = [
+        new RegExp(`(^|[^0-9])${wi}\\s*[x×]\\s*${hi}(?![0-9.])`, 'i'),
+        new RegExp(`^w${Math.round(w * 72)}h${Math.round(h * 72)}`, 'i')
+      ];
+      if (wi === 4 && hi === 6) matchers.push(/10\s*[x×]\s*15|100\s*[x×]\s*150|102\s*[x×]\s*152|4r\b|(?<![a-z0-9])kg\b|epkg/i);
+      if (wi === 5 && hi === 7) matchers.push(/13\s*[x×]\s*18|127\s*[x×]\s*178|130\s*[x×]\s*180|5\s*[x×]\s*7|5r\b|(?<![a-z0-9])2l\b|ep2l|w360h50[45]|w368h510/i);
       if (fallbackPage === 'A4') matchers.push(/^a4(\.|$)/i);
       const candidates = choices.filter(c => !/manucdr|disc|id\s*card|envelope|roll/i.test(c) && matchers.some(re => re.test(c)));
       if (candidates.length > 0) {
@@ -737,29 +751,64 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePath, opt
         $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0);
         $wIn = [double]$env:PB_PAPER_W; $hIn = [double]$env:PB_PAPER_H;
         $targetW = [int][Math]::Round($wIn * 100); $targetH = [int][Math]::Round($hIn * 100);
-        $matching = @();
+        try {
+          Add-Type -AssemblyName System.Printing -ErrorAction SilentlyContinue;
+          $pserver = New-Object System.Printing.LocalPrintServer;
+          $targetName = if ($env:PB_PRINTER) { $env:PB_PRINTER } else { $doc.PrinterSettings.PrinterName };
+          $pqueue = $pserver.GetPrintQueue($targetName);
+          if ($pqueue) {
+            $pticket = $pqueue.UserPrintTicket;
+            if (-not $pticket) { $pticket = $pqueue.DefaultPrintTicket };
+            $caps = $pqueue.GetPrintCapabilities();
+            if ($pticket -and $caps -and $caps.PageMediaSizeCapability) {
+              $want5r = ([Math]::Round($wIn) -eq 5 -and [Math]::Round($hIn) -eq 7);
+              $want4r = ([Math]::Round($wIn) -eq 4 -and [Math]::Round($hIn) -eq 6);
+              $capMatch = $caps.PageMediaSizeCapability | Where-Object {
+                ($want5r -and ($_.PageMediaSizeName -match '5x7|2L|127x178|13x18')) -or
+                ($want4r -and ($_.PageMediaSizeName -match '4x6|HagakiPostcard|10x15'))
+              } | Select-Object -First 1;
+              if ($capMatch) { $pticket.PageMediaSize = $capMatch }
+              $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless;
+              $pqueue.UserPrintTicket = $pticket;
+              $pqueue.Commit();
+              $doc = New-Object System.Drawing.Printing.PrintDocument;
+              $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController;
+              if ($env:PB_PRINTER) { $doc.PrinterSettings.PrinterName = $env:PB_PRINTER };
+              $doc.PrinterSettings.Copies = [int16]$env:PB_COPIES;
+              $doc.OriginAtMargins = $false;
+              $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0);
+            }
+          }
+        } catch {}
+        $normalPapers = @(); $swappedPapers = @();
         foreach ($ps in $doc.PrinterSettings.PaperSizes) {
+          if ($ps.PaperName -match 'envelope|amplop|disc|cd|dvd|roll|card\\s*id') { continue }
           $okNorm = ([Math]::Abs($ps.Width - $targetW) -le 18 -and [Math]::Abs($ps.Height - $targetH) -le 18);
           $okSwap = ([Math]::Abs($ps.Width - $targetH) -le 18 -and [Math]::Abs($ps.Height - $targetW) -le 18);
-          $ok5r = ($wIn -eq 5 -and ($ps.PaperName -match '5\\s*x\\s*7|13\\s*x\\s*18|127\\s*x\\s*178|5r\\b|2l\\b'));
-          $ok4r = ($wIn -eq 4 -and ($ps.PaperName -match '4\\s*x\\s*6|10\\s*x\\s*15|100\\s*x\\s*150|4r\\b|kg\\b'));
-          if ($okNorm -or $okSwap -or $ok5r -or $ok4r) { $matching += $ps }
+          $ok5r = ([Math]::Round($wIn) -eq 5 -and ($ps.PaperName -match '5\\s*[x×]\\s*7|13\\s*[x×]\\s*18|127\\s*[x×]\\s*178|130\\s*[x×]\\s*180|5r\\b|(?<![a-z0-9])2l\\b'));
+          $ok4r = ([Math]::Round($wIn) -eq 4 -and ($ps.PaperName -match '4\\s*[x×]\\s*6|10\\s*[x×]\\s*15|100\\s*[x×]\\s*150|102\\s*[x×]\\s*152|4r\\b|(?<![a-z0-9])kg\\b'));
+          if ($okNorm -or $ok5r -or $ok4r) { $normalPapers += $ps }
+          elseif ($okSwap) { $swappedPapers += $ps }
         }
+        $matching = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers };
         if ($matching.Count -gt 0) {
           $chosen = $matching | Where-Object { $_.PaperName -match 'borderless|tanpa\\s*tepi|full|nmgn' } | Select-Object -First 1;
           if (-not $chosen) { $chosen = $matching | Select-Object -First 1 };
+          $doc.PrinterSettings.DefaultPageSettings.PaperSize = $chosen;
           $doc.DefaultPageSettings.PaperSize = $chosen;
         }
+        $doc.PrinterSettings.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height);
         if ($img.Width -gt $img.Height) { $doc.DefaultPageSettings.Landscape = $true } else { $doc.DefaultPageSettings.Landscape = $false };
         $doc.add_PrintPage({
           param($sender, $e)
           $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;
-          $bounds = $e.PageBounds;
-          $ratio = [Math]::Min($bounds.Width / $img.Width, $bounds.Height / $img.Height);
-          $w = [int]($img.Width * $ratio);
-          $h = [int]($img.Height * $ratio);
-          $x = [int](($bounds.Width - $w) / 2);
-          $y = [int](($bounds.Height - $h) / 2);
+          $pw = [single]$e.PageBounds.Width; $ph = [single]$e.PageBounds.Height;
+          $mx = [single]$e.PageSettings.HardMarginX; $my = [single]$e.PageSettings.HardMarginY;
+          $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height);
+          $w = [single]($img.Width * $ratio);
+          $h = [single]($img.Height * $ratio);
+          $x = [single](($pw - $w) / 2 - $mx);
+          $y = [single](($ph - $h) / 2 - $my);
           $e.Graphics.DrawImage($img, $x, $y, $w, $h);
           $e.HasMorePages = $false;
         });

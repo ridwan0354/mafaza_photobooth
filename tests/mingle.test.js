@@ -3203,3 +3203,119 @@ test('Admin, Kiosk, and Mingle use uniform print labels (Kirim Cetak ke Server /
   assert.match(mingleHtml, /onclick="mingle\.printFromModalViaDevice\(\)"[\s\S]*?Cetak Langsung/);
   assert.match(mingleJs, /'🚀 Kirim Cetak ke Server'/);
 });
+
+test('5R printing composes 2-up strips & 1500x2100 sheets cleanly, prevents browser aspect-crop, and every Print click shows 4R/5R', async () => {
+  const vm = await import('node:vm');
+  const os = await import('node:os');
+  const sheet = await import('../src/services/sheet.js');
+  const { db } = await import('../src/db/database.js');
+  const printService = await import('../src/services/print.js');
+
+  // 1. 2x6 Strip printed on 5R (5x7) MUST compose 2-up side-by-side in 1500x2100 (distinct halves, not a single skinny center strip)
+  const stripW = 60, stripH = 180;
+  const stripBuf = Buffer.alloc(stripW * stripH * 4, 255);
+  for (let y = 20; y < 160; y++) {
+    for (let x = 8; x < 24; x++) {
+      const idx = (y * stripW + x) * 4;
+      stripBuf[idx] = 20; stripBuf[idx + 1] = 40; stripBuf[idx + 2] = 210; stripBuf[idx + 3] = 255;
+    }
+  }
+  const tmpStrip = path.join(os.default.tmpdir(), `test_strip_5r_${Date.now()}.png`);
+  fs.writeFileSync(tmpStrip, sheet.encodePng({ width: stripW, height: stripH, channels: 4, data: stripBuf }));
+  const sameKey = `test_5r_cache_${Date.now()}`;
+  const out4r = sheet.buildPrintSheetFile(tmpStrip, { paperSize: '2x6', safeMargin: 100, borderless: true }, sameKey);
+  const out5r = sheet.buildPrintSheetFile(tmpStrip, { paperSize: '5x7', safeMargin: 100, borderless: true }, sameKey);
+  const dec4r = sheet.decodePng(fs.readFileSync(out4r));
+  const dec5r = sheet.decodePng(fs.readFileSync(out5r));
+  assert.equal(dec4r.width, 1200);
+  assert.equal(dec4r.height, 1800);
+  assert.equal(dec5r.width, 1500);
+  assert.equal(dec5r.height, 2100);
+
+  // Verify 2-up dark blue stripe appears in BOTH left half (x ~ 250-550) AND right half (x ~ 850-1150) of 5R sheet
+  let blueLeft = 0, blueRight = 0;
+  for (let x = 150; x < 750; x += 6) {
+    const idx = (1050 * dec5r.width + x) * dec5r.channels;
+    if (dec5r.data[idx + 2] > 170 && dec5r.data[idx] < 60) blueLeft++;
+  }
+  for (let x = 750; x < 1350; x += 6) {
+    const idx = (1050 * dec5r.width + x) * dec5r.channels;
+    if (dec5r.data[idx + 2] > 170 && dec5r.data[idx] < 60) blueRight++;
+  }
+  assert.ok(blueLeft > 15 && blueRight > 15, `Expected 2-up strip in both halves of 5R (left=${blueLeft}, right=${blueRight})`);
+
+  // 2. getPrintSheetForJob honors ?paperSize=5x7 override even when original job was created as 4x6
+  const tenantId = 'tenant_studiokeren_01';
+  const ev = db.prepare('SELECT id FROM events WHERE tenant_id = ? LIMIT 1').get(tenantId);
+  const sessId = 'sess_override_5r_' + Date.now();
+  const assetId = 'asset_override_5r_' + Date.now();
+  const relFile = `/uploads/test_5r_override_${Date.now()}.png`;
+  const absFile = path.join(process.cwd(), 'public', relFile.replace(/^\//, ''));
+  fs.writeFileSync(absFile, fs.readFileSync(tmpStrip));
+  db.prepare(`INSERT INTO photo_sessions (id, tenant_id, event_id, mode, status) VALUES (?, ?, ?, 'strip', 'completed')`).run(sessId, tenantId, ev.id);
+  db.prepare(`INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, file_path, status) VALUES (?, ?, ?, ?, 'final_photo', ?, 'ready')`).run(assetId, tenantId, ev.id, sessId, relFile);
+  const job4r = printService.createPrintJob(tenantId, ev.id, null, sessId, assetId, 1, { paperSize: '2x6' });
+  const origSheet = printService.getPrintSheetForJob(job4r.printJobId);
+  const overrideSheet = printService.getPrintSheetForJob(job4r.printJobId, '5x7');
+  assert.equal(sheet.decodePng(fs.readFileSync(origSheet.path)).width, 1200);
+  assert.equal(sheet.decodePng(fs.readFileSync(overrideSheet.path)).width, 1500);
+  assert.equal(sheet.decodePng(fs.readFileSync(overrideSheet.path)).height, 2100);
+
+  try { fs.unlinkSync(tmpStrip); } catch (e) {}
+  try { fs.unlinkSync(out4r); } catch (e) {}
+  try { fs.unlinkSync(out5r); } catch (e) {}
+  try { fs.unlinkSync(origSheet.path); } catch (e) {}
+  try { fs.unlinkSync(overrideSheet.path); } catch (e) {}
+  try { fs.unlinkSync(absFile); } catch (e) {}
+  db.prepare('DELETE FROM print_jobs WHERE id = ?').run(job4r.printJobId);
+  db.prepare('DELETE FROM media_assets WHERE id = ?').run(assetId);
+  db.prepare('DELETE FROM photo_sessions WHERE id = ?').run(sessId);
+
+  // 3. print-client.js uses object-fit: contain when 4R (2:3) image is printed onto 5R (5:7) page, avoiding header/footer crop
+  const printClientSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/print-client.js'), 'utf8');
+  const portal = { id: 'pbPrintPortal', style: {}, innerHTML: '' };
+  const pCtx = vm.createContext({
+    window: { focus() {}, print() {}, addEventListener() {}, removeEventListener() {} },
+    document: {
+      head: { appendChild() {} },
+      body: { classList: { add() {}, remove() {} }, appendChild() {} },
+      getElementById: (id) => (id === 'pbPrintPortal' ? portal : null),
+      createElement: () => ({ id: '', style: {}, innerHTML: '', textContent: '', classList: { add() {}, remove() {} } })
+    },
+    Image: class {
+      set src(v) {
+        this.naturalWidth = this._mockW || 1200;
+        this.naturalHeight = this._mockH || 1800;
+        setTimeout(() => this.onload?.(), 0);
+      }
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: { onLine: false },
+    fetch: async () => ({ ok: true }),
+    requestAnimationFrame: (fn) => fn(),
+    AbortController, Promise, Math, Date, JSON, Array, Number, String, Boolean, setTimeout, clearTimeout
+  });
+  vm.runInContext(printClientSrc, pCtx);
+  assert.equal(typeof pCtx.window.pbComposePrintableSheetDataUrl, 'function');
+  await pCtx.window.pbPrintViaBrowser({
+    imageUrl: 'data:image/jpeg;base64,AA==',
+    copies: 1,
+    job: { paperWidthIn: 5, paperHeightIn: 7, borderless: true }
+  });
+  assert.match(portal.innerHTML, /object-fit:\s*contain/, '4R aspect on 5R page must use object-fit: contain instead of cover crop');
+
+  // 4. Static checks: Photo Preview Modal shows 4R/5R, Print Queue & Kiosk quick Cetak open 4R/5R choice modal, and Windows agent syncs 5R PaperSize
+  const adminHtml = fs.readFileSync(path.join(process.cwd(), 'public/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(process.cwd(), 'public/js/admin.js'), 'utf8');
+  const kioskHtml = fs.readFileSync(path.join(process.cwd(), 'public/kiosk.html'), 'utf8');
+  const agentSrc = fs.readFileSync(path.join(process.cwd(), 'print-agent/mafaza-print-agent.mjs'), 'utf8');
+  const printJs = fs.readFileSync(path.join(process.cwd(), 'src/services/print.js'), 'utf8');
+
+  assert.match(adminHtml, /id="modalPaperOpt4R"[\s\S]*id="modalPaperOpt5R"/);
+  assert.match(adminJs, /function openQuickPrintForJob\([\s\S]*openQuickPrintForPhoto\(synthPhoto\)/);
+  assert.match(adminJs, /async function directPrintJob[\s\S]*openQuickPrintForJob/);
+  assert.match(adminJs, /paperSize=\$\{encodeURIComponent\(paperSize\)\}/);
+  assert.match(kioskHtml, /onclick="kiosk\.openPrintOptionsModal\('direct'\)"/);
+  assert.match(agentSrc, /PageMediaSizeCapability[\s\S]*5x7\|2L\|127x178\|13x18[\s\S]*PrinterSettings\.DefaultPageSettings\.PaperSize = \$paper/);
+  assert.match(printJs, /PageMediaSizeCapability[\s\S]*5x7\|2L\|127x178\|13x18[\s\S]*PrinterSettings\.DefaultPageSettings\.PaperSize = \$chosen/);
+});

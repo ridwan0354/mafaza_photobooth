@@ -172,7 +172,10 @@
       `;
 
       const total = Math.max(1, parseInt(copies, 10) || 1);
-      const fit = page.borderless ? 'cover' : 'contain';
+      const natAspect = (naturalWidth > 0 && naturalHeight > 0) ? (naturalWidth / naturalHeight) : (page.w / Math.max(0.1, page.h));
+      const pageAspect = page.w / Math.max(0.1, page.h);
+      const aspectAligned = Math.abs(natAspect - pageAspect) <= 0.025;
+      const fit = (page.borderless && aspectAligned) ? 'cover' : 'contain';
       const imgStyle = 'display: block; width: 100%; height: 100%; object-fit: ' + fit + '; image-rendering: -webkit-optimize-contrast; image-rendering: high-quality;';
 
       portal.innerHTML = Array.from({ length: total }).map((_, idx) => {
@@ -267,8 +270,94 @@
     return { mode: 'browser' };
   }
 
+  function composePrintableSheetDataUrl(sourceCanvas, paperSize = '4x6', safeMarginOverride = null) {
+    if (!sourceCanvas || !sourceCanvas.width || !sourceCanvas.height) return null;
+    const rawKey = String(paperSize || '4x6').trim().toLowerCase();
+    const is5r = rawKey === '5x7' || rawKey === '5r';
+    const is4r = rawKey === '2x6' || rawKey === '4x6' || rawKey === '4r';
+    const isStrip = sourceCanvas.width > 0 && sourceCanvas.width * 1.8 <= sourceCanvas.height;
+
+    let base = sourceCanvas;
+    if (isStrip && (is4r || is5r)) {
+      const sheet2up = document.createElement('canvas');
+      sheet2up.width = sourceCanvas.width * 2;
+      sheet2up.height = sourceCanvas.height;
+      const sCtx = sheet2up.getContext('2d');
+      sCtx.fillStyle = '#ffffff';
+      sCtx.fillRect(0, 0, sheet2up.width, sheet2up.height);
+      sCtx.drawImage(sourceCanvas, 0, 0);
+      sCtx.drawImage(sourceCanvas, sourceCanvas.width, 0);
+      base = sheet2up;
+    }
+
+    if (!is5r && !is4r) {
+      return base.toDataURL('image/png');
+    }
+
+    const baseLandscape = base.width > base.height;
+    let targetW = is5r ? 1500 : 1200;
+    let targetH = is5r ? 2100 : 1800;
+    if (baseLandscape && targetW < targetH) {
+      const tmp = targetW; targetW = targetH; targetH = tmp;
+    }
+
+    let safePct = typeof safeMarginOverride === 'number' ? safeMarginOverride : NaN;
+    if (!Number.isFinite(safePct)) {
+      try {
+        const cached = cachedProfile || JSON.parse(localStorage.getItem('pb_printer_profile_cache') || 'null');
+        if (cached && cached.settings && Number.isFinite(Number(cached.settings.safeMargin))) {
+          safePct = Number(cached.settings.safeMargin);
+        }
+      } catch (e) {}
+    }
+    const scale = (Number.isFinite(safePct) && safePct >= 75 && safePct <= 100) ? safePct / 100 : 0.93;
+
+    const srcAspect = base.width / Math.max(1, base.height);
+    const tgtAspect = targetW / Math.max(1, targetH);
+    const sameRatio = Math.abs(srcAspect - tgtAspect) <= 0.015;
+    if (scale >= 0.999 && sameRatio && base.width === targetW && base.height === targetH) {
+      return base.toDataURL('image/png');
+    }
+
+    const maxInnerW = Math.round(targetW * scale);
+    const maxInnerH = Math.round(targetH * scale);
+    const boxAspect = maxInnerW / Math.max(1, maxInnerH);
+    let innerW = maxInnerW;
+    let innerH = maxInnerH;
+    if (Math.abs(srcAspect - boxAspect) > 0.015) {
+      if (srcAspect > boxAspect) {
+        innerW = maxInnerW;
+        innerH = Math.max(1, Math.round(maxInnerW / srcAspect));
+      } else {
+        innerH = maxInnerH;
+        innerW = Math.max(1, Math.round(maxInnerH * srcAspect));
+      }
+    }
+    const offX = Math.floor((targetW - innerW) / 2);
+    const offY = Math.floor((targetH - innerH) * 0.40);
+
+    const out = document.createElement('canvas');
+    out.width = targetW;
+    out.height = targetH;
+    const oCtx = out.getContext('2d');
+    oCtx.fillStyle = '#ffffff';
+    oCtx.fillRect(0, 0, targetW, targetH);
+    // Perpanjang piksel tepi agar bleed area konsisten dengan sheet.js
+    if (offY > 0) oCtx.drawImage(base, 0, 0, base.width, 1, offX, 0, innerW, offY);
+    if (offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, base.width, 1, offX, offY + innerH, innerW, targetH - (offY + innerH));
+    if (offX > 0) oCtx.drawImage(base, 0, 0, 1, base.height, 0, offY, offX, innerH);
+    if (offX + innerW < targetW) oCtx.drawImage(base, base.width - 1, 0, 1, base.height, offX + innerW, offY, targetW - (offX + innerW), innerH);
+    if (offX > 0 && offY > 0) oCtx.drawImage(base, 0, 0, 1, 1, 0, 0, offX, offY);
+    if (offX + innerW < targetW && offY > 0) oCtx.drawImage(base, base.width - 1, 0, 1, 1, offX + innerW, 0, targetW - (offX + innerW), offY);
+    if (offX > 0 && offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, 1, 1, 0, offY + innerH, offX, targetH - (offY + innerH));
+    if (offX + innerW < targetW && offY + innerH < targetH) oCtx.drawImage(base, base.width - 1, base.height - 1, 1, 1, offX + innerW, offY + innerH, targetW - (offX + innerW), targetH - (offY + innerH));
+    oCtx.drawImage(base, 0, 0, base.width, base.height, offX, offY, innerW, innerH);
+    return out.toDataURL('image/png');
+  }
+
   window.pbToast = toast;
   window.pbSmartPrint = smartPrint;
   window.pbPrintViaBrowser = printViaBrowser;
   window.pbResolvePrintPageDimensions = resolvePageDimensions;
+  window.pbComposePrintableSheetDataUrl = composePrintableSheetDataUrl;
 })();

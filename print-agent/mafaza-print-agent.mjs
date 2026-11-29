@@ -209,11 +209,11 @@ function pickPageSize(option, options) {
   const hi = Math.round(h);
 
   const matchers = [
-    new RegExp(`(^|[^0-9])${wi}\\s*x\\s*${hi}(?![0-9.])`, 'i'),
+    new RegExp(`(^|[^0-9])${wi}\\s*[x×]\\s*${hi}(?![0-9.])`, 'i'),
     new RegExp(`^w${Math.round(w * 72)}h${Math.round(h * 72)}`, 'i')
   ];
-  if (wi === 4 && hi === 6) matchers.push(/10\s*x\s*15\s*cm|100\s*x\s*150\s*mm|102\s*x\s*152\s*mm|4r\b/i);
-  if (wi === 5 && hi === 7) matchers.push(/13\s*x\s*18\s*cm|127\s*x\s*178\s*mm|5\s*x\s*7|5r\b|2l\b/i);
+  if (wi === 4 && hi === 6) matchers.push(/10\s*[x×]\s*15|100\s*[x×]\s*150|102\s*[x×]\s*152|4r\b|(?<![a-z0-9])kg\b|epkg/i);
+  if (wi === 5 && hi === 7) matchers.push(/13\s*[x×]\s*18|127\s*[x×]\s*178|130\s*[x×]\s*180|5\s*[x×]\s*7|5r\b|(?<![a-z0-9])2l\b|ep2l|w360h50[45]|w368h510/i);
   if (options.paperSize === 'A4') matchers.push(/^a4(\.|$)/i, /\ba4\b/i);
 
   const candidates = option.choices.filter((c) => {
@@ -405,16 +405,27 @@ try {
   $wIn = [double]$env:PB_W_IN
   $hIn = [double]$env:PB_H_IN
   $borderless = ($env:PB_BORDERLESS -eq '1')
+  $want5r = ([math]::Round($wIn) -eq 5 -and [math]::Round($hIn) -eq 7)
+  $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
 
-  # Coba sinkronisasi PrintTicket via System.Printing agar driver Epson menerima Glossy & Borderless
+  # Sinkronisasi PrintTicket via System.Printing SEBELUM PrintDocument membaca DEVMODE default
   try {
     Add-Type -AssemblyName System.Printing -ErrorAction SilentlyContinue
     $pserver = New-Object System.Printing.LocalPrintServer
-    $pqueue = $pserver.GetPrintQueue($doc.PrinterSettings.PrinterName)
+    $targetName = if ($env:PB_PRINTER) { $env:PB_PRINTER } else { $doc.PrinterSettings.PrinterName }
+    $pqueue = $pserver.GetPrintQueue($targetName)
     if ($pqueue) {
       $pticket = $pqueue.UserPrintTicket
       if (-not $pticket) { $pticket = $pqueue.DefaultPrintTicket }
+      $caps = $pqueue.GetPrintCapabilities()
       if ($pticket) {
+        if ($caps -and $caps.PageMediaSizeCapability) {
+          $capMatch = $caps.PageMediaSizeCapability | Where-Object {
+            ($want5r -and ($_.PageMediaSizeName -match '5x7|2L|127x178|13x18')) -or
+            ($want4r -and ($_.PageMediaSizeName -match '4x6|HagakiPostcard|10x15'))
+          } | Select-Object -First 1
+          if ($capMatch) { $pticket.PageMediaSize = $capMatch }
+        }
         if ($env:PB_HIGH -eq '1') {
           $pticket.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy
           $pticket.OutputQuality = [System.Printing.OutputQuality]::High
@@ -424,18 +435,29 @@ try {
         }
         $pqueue.UserPrintTicket = $pticket
         $pqueue.Commit()
+        $doc = New-Object System.Drawing.Printing.PrintDocument
+        if ($env:PB_PRINTER) { $doc.PrinterSettings.PrinterName = $env:PB_PRINTER }
+        if (-not $doc.PrinterSettings.IsValid) { throw "Printer tidak ditemukan: $($env:PB_PRINTER)" }
+        $doc.PrinterSettings.Copies = [int16]$env:PB_COPIES
+        $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+        $doc.OriginAtMargins = $false
+        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
       }
     }
   } catch {}
 
-  $matchingPapers = @()
+  $normalPapers = @()
+  $swappedPapers = @()
   foreach ($ps in $doc.PrinterSettings.PaperSizes) {
+    if ($ps.PaperName -match 'envelope|amplop|disc|cd|dvd|roll|card\s*id') { continue }
     $okNormal = ([math]::Abs($ps.Width - $wIn * 100) -le 18) -and ([math]::Abs($ps.Height - $hIn * 100) -le 18)
     $okSwap   = ([math]::Abs($ps.Width - $hIn * 100) -le 18) -and ([math]::Abs($ps.Height - $wIn * 100) -le 18)
-    $okName4R = ($ps.PaperName -match '4\s*x\s*6|10\s*x\s*15|102\s*x\s*152|4r\b')
-    $okName5R = ($ps.PaperName -match '5\s*x\s*7|13\s*x\s*18|127\s*x\s*178|5r\b|2l\b')
-    if ($okNormal -or $okSwap -or ($wIn -eq 4 -and $okName4R) -or ($wIn -eq 5 -and $okName5R)) { $matchingPapers += $ps }
+    $okName4R = ($ps.PaperName -match '4\s*[x×]\s*6|10\s*[x×]\s*15|100\s*[x×]\s*150|102\s*[x×]\s*152|4r\b|(?<![a-z0-9])kg\b')
+    $okName5R = ($ps.PaperName -match '5\s*[x×]\s*7|13\s*[x×]\s*18|127\s*[x×]\s*178|130\s*[x×]\s*180|5r\b|(?<![a-z0-9])2l\b')
+    if ($okNormal -or ($want4r -and $okName4R) -or ($want5r -and $okName5R)) { $normalPapers += $ps }
+    elseif ($okSwap) { $swappedPapers += $ps }
   }
+  $matchingPapers = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers }
 
   $paper = $null
   if ($borderless -and $matchingPapers.Count -gt 0) {
@@ -448,14 +470,20 @@ try {
   }
   if (-not $paper -and $matchingPapers.Count -gt 0) { $paper = $matchingPapers[0] }
   if (-not $paper) { $paper = New-Object System.Drawing.Printing.PaperSize('MafazaCustom', [int]($wIn * 100), [int]($hIn * 100)) }
+  $doc.PrinterSettings.DefaultPageSettings.PaperSize = $paper
   $doc.DefaultPageSettings.PaperSize = $paper
 
+  $doc.PrinterSettings.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
   if ($img.Width -gt $img.Height) { $doc.DefaultPageSettings.Landscape = $true } else { $doc.DefaultPageSettings.Landscape = $false }
 
   if ($env:PB_HIGH -eq '1') {
     try {
       foreach ($r in $doc.PrinterSettings.PrinterResolutions) {
-        if ($r.Kind -eq [System.Drawing.Printing.PrinterResolutionKind]::High) { $doc.DefaultPageSettings.PrinterResolution = $r; break }
+        if ($r.Kind -eq [System.Drawing.Printing.PrinterResolutionKind]::High) {
+          $doc.PrinterSettings.DefaultPageSettings.PrinterResolution = $r
+          $doc.DefaultPageSettings.PrinterResolution = $r
+          break
+        }
       }
     } catch {}
   }
@@ -468,20 +496,21 @@ try {
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
     $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
 
-    # Gambar tepat memenuhi seluruh area halaman (0, 0 sampai $pw, $ph)
-    # Jangan geser negatif agar teks kiri ('FAS 2025') dan kartun bawah tidak terpotong!
+    # Kompensasi HardMarginX/Y agar pusat cetak tetap tepat di tengah fisik kertas (terutama 5R saat driver non-borderless)
     $pw = [single]$e.PageBounds.Width
     $ph = [single]$e.PageBounds.Height
+    $mx = [single]$e.PageSettings.HardMarginX
+    $my = [single]$e.PageSettings.HardMarginY
     $imgAspect = [single]$img.Width / [single][Math]::Max(1, $img.Height)
     $pageAspect = $pw / [single][Math]::Max(1, $ph)
-    $destX = [single]0; $destY = [single]0; $destW = $pw; $destH = $ph
+    $destW = $pw; $destH = $ph
     if ([Math]::Abs($imgAspect - $pageAspect) -gt 0.015) {
       $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height)
       $destW = [single]($img.Width * $ratio)
       $destH = [single]($img.Height * $ratio)
-      $destX = [single](($pw - $destW) / 2)
-      $destY = [single](($ph - $destH) / 2)
     }
+    $destX = [single](($pw - $destW) / 2 - $mx)
+    $destY = [single](($ph - $destH) / 2 - $my)
     $srcRect = New-Object System.Drawing.Rectangle(0, 0, $img.Width, $img.Height)
     $destRect = New-Object System.Drawing.RectangleF($destX, $destY, $destW, $destH)
     $g.DrawImage($img, $destRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)

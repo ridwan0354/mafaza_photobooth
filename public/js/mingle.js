@@ -3144,7 +3144,7 @@ class MingleBoothEngine {
     return this.guestPass;
   }
 
-  async buildPrintableDataUrl() {
+  async buildPrintableDataUrl(paperSize = null) {
     const canvas = document.getElementById('mingleFinalCanvas');
     if (!canvas) return null;
 
@@ -3205,6 +3205,12 @@ class MingleBoothEngine {
       }
     }
 
+    if (typeof window !== 'undefined' && typeof window.pbComposePrintableSheetDataUrl === 'function') {
+      const targetPaper = paperSize || (this.isDefaultTemplate5R() ? '5x7' : '4x6');
+      const composed = window.pbComposePrintableSheetDataUrl(baseCanvas, targetPaper);
+      if (composed) return composed;
+    }
+
     return baseCanvas.toDataURL('image/png');
   }
 
@@ -3214,13 +3220,14 @@ class MingleBoothEngine {
     const canvas = document.getElementById('mingleFinalCanvas');
     const copies = this.modalPrintCopies || 1;
     const is5r = this.modalPrintPaper === '5R';
+    const paperSize = is5r ? '5x7' : (this.selectedTemplate && this.selectedTemplate.orientation === 'strip' ? '2x6' : '4x6');
     if (window.pbPrintViaBrowser && canvas) {
-      const printableUrl = await this.buildPrintableDataUrl();
+      const printableUrl = await this.buildPrintableDataUrl(paperSize);
       window.pbPrintViaBrowser({
         imageUrl: printableUrl || canvas.toDataURL('image/png'),
         copies,
         job: {
-          paperSize: is5r ? '5x7' : '4x6',
+          paperSize,
           paperWidthIn: is5r ? 5 : 4,
           paperHeightIn: is5r ? 7 : 6,
           borderless: true

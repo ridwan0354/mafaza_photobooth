@@ -5995,9 +5995,11 @@ class KioskEngine {
     if (sub) {
       sub.innerText = isLocalPrint
         ? (isLocalStorage
-          ? 'Mode Tahan Upload Aktif: langsung cetak ke printer laptop (foto disimpan lokal)'
-          : 'Cetak Lokal Aktif: langsung cetak di laptop ini, foto & QR tetap tersimpan di server')
-        : 'Pilih jumlah lembar & ukuran kertas sebelum dikirim ke antrean server';
+          ? 'Mode Tahan Upload Aktif: pilih 4R / 5R lalu langsung cetak ke printer laptop'
+          : 'Cetak Lokal Aktif: pilih 4R / 5R, foto & QR tetap tersimpan di server')
+        : (this.preferredPrintAction === 'direct'
+          ? 'Pilih ukuran kertas 4R / 5R lalu ketuk Cetak Langsung atau Kirim Cetak ke Server'
+          : 'Pilih jumlah lembar & ukuran kertas 4R / 5R sebelum mencetak');
     }
     if (confirmBtn) {
       confirmBtn.innerText = isLocalPrint
@@ -6014,12 +6016,13 @@ class KioskEngine {
     }
   }
 
-  openPrintOptionsModal() {
+  openPrintOptionsModal(preferredMode = null) {
     const modal = document.getElementById('kioskPrintOptionsModal');
     if (!modal) {
       this.printCurrentSession(false);
       return;
     }
+    this.preferredPrintAction = preferredMode === 'direct' ? 'direct' : 'server';
     const sel = document.getElementById('printCopiesSelect');
     const curCopies = parseInt(sel?.value || '1', 10) || 1;
     this.setModalPrintCopies(curCopies);
@@ -6172,8 +6175,13 @@ class KioskEngine {
       }
     }
 
-    // Untuk strip 2×6 pada kertas 4R, susun 2 strip berdampingan agar tidak ter-crop saat dicetak lokal
-    if (paperSize === '2x6' && baseCanvas.width > 0 && baseCanvas.width * 1.8 <= baseCanvas.height) {
+    if (typeof window !== 'undefined' && typeof window.pbComposePrintableSheetDataUrl === 'function') {
+      const composed = window.pbComposePrintableSheetDataUrl(baseCanvas, paperSize);
+      if (composed) return composed;
+    }
+
+    // Fallback: susun 2 strip berdampingan pada kertas 4R atau 5R
+    if ((paperSize === '2x6' || paperSize === '5x7' || paperSize === '4x6') && baseCanvas.width > 0 && baseCanvas.width * 1.8 <= baseCanvas.height) {
       const sheet = document.createElement('canvas');
       sheet.width = baseCanvas.width * 2;
       sheet.height = baseCanvas.height;

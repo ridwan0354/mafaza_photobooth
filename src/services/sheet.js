@@ -570,6 +570,7 @@ export function buildPrintSheetFile(srcPath, options = {}, cacheKey = 'sheet') {
 
   const paper = resolvePaper(options.paperSize);
   const is4x6Paper = Math.round(paper.widthIn) === 4 && Math.round(paper.heightIn) === 6;
+  const is5x7Paper = Math.round(paper.widthIn) === 5 && Math.round(paper.heightIn) === 7;
 
   try {
     const buf = fs.readFileSync(srcPath);
@@ -577,7 +578,7 @@ export function buildPrintSheetFile(srcPath, options = {}, cacheKey = 'sheet') {
     if (!img) return srcPath;
 
     const isStrip = isStripShaped(img.width, img.height);
-    const shouldTwoUp = isStrip && (paper.layout === '2up' || is4x6Paper);
+    const shouldTwoUp = isStrip && (paper.layout === '2up' || is4x6Paper || is5x7Paper);
 
     let targetW = Math.round((paper.widthIn || 4) * 300);
     let targetH = Math.round((paper.heightIn || 6) * 300);
@@ -606,7 +607,7 @@ export function buildPrintSheetFile(srcPath, options = {}, cacheKey = 'sheet') {
       ? `_qr_${qrSpecHash}_${crypto.createHash('md5').update(options.qrUrl).digest('hex').slice(0, 8)}`
       : '';
     const orientKey = isLandscapeImg ? '_ls' : '';
-    const outPath = path.join(os.tmpdir(), `mafaza_sheet_${cacheKey}_m${marginKey}${orientKey}${qrKey}.png`);
+    const outPath = path.join(os.tmpdir(), `mafaza_sheet_${cacheKey}_p${targetW}x${targetH}_m${marginKey}${orientKey}${qrKey}.png`);
     if (fs.existsSync(outPath) && fs.statSync(outPath).mtimeMs >= fs.statSync(srcPath).mtimeMs) {
       return outPath;
     }

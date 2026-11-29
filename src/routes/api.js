@@ -1581,7 +1581,7 @@ apiRouter.get('/print-agent/download/:os', authMiddleware(), async (req, res) =>
 
 // Gambar lembar siap cetak (2 strip per lembar bila diatur). ID job acak sehingga aman dipakai publik.
 apiRouter.get('/print-jobs/:id/sheet', (req, res) => {
-  const sheet = printService.getPrintSheetForJob(req.params.id);
+  const sheet = printService.getPrintSheetForJob(req.params.id, req.query.paperSize || null);
   if (!sheet) return res.status(404).json({ error: 'Lembar cetak tidak ditemukan' });
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(sheet.path);
