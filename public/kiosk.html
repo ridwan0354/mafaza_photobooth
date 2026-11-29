@@ -477,6 +477,14 @@
       </button>
     </div>
 
+    <!-- Kontrol Skala / Zoom Tampilan Kiosk (- / +) untuk layar kecil atau besar -->
+    <div id="kioskUiZoomControl" class="kiosk-ui-zoom-bar" onclick="event.stopPropagation()" title="Perkecil atau perbesar tampilan layar agar pas di monitor">
+      <span class="kiosk-ui-zoom-icon" aria-hidden="true">🔍</span>
+      <button type="button" id="btnKioskUiZoomOut" class="kiosk-ui-zoom-btn" onclick="event.stopPropagation(); kiosk.adjustUiZoom(-0.05)" aria-label="Perkecil tampilan" title="Perkecil tampilan (−)">−</button>
+      <button type="button" id="btnKioskUiZoomValue" class="kiosk-ui-zoom-val" onclick="event.stopPropagation(); kiosk.resetUiZoom()" title="Ketuk untuk kembalikan ke 100%">100%</button>
+      <button type="button" id="btnKioskUiZoomIn" class="kiosk-ui-zoom-btn" onclick="event.stopPropagation(); kiosk.adjustUiZoom(0.05)" aria-label="Perbesar tampilan" title="Perbesar tampilan (+)">+</button>
+    </div>
+
     <!-- Warm Corner Accents -->
     <div class="retro-corner-tl"></div>
     <div class="retro-corner-br"></div>

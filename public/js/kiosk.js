@@ -48,6 +48,12 @@ class KioskEngine {
     const savedRot = parseInt(localStorage.getItem('pb_camera_rotation') || '0', 10);
     this.cameraRotation = [0, 90, 180, 270].includes(savedRot) ? savedRot : 0;
     this.liveViewFullscreen = localStorage.getItem('pb_kiosk_live_fullscreen') === 'true';
+    try {
+      const savedUiZoom = parseFloat(localStorage.getItem('pb_kiosk_ui_zoom') || '1');
+      this.uiZoom = (!isNaN(savedUiZoom) && savedUiZoom >= 0.6 && savedUiZoom <= 1.35) ? Math.round(savedUiZoom * 20) / 20 : 1.0;
+    } catch (e) {
+      this.uiZoom = 1.0;
+    }
 
     // Interactive Photo Selection & Panning State in Preview
     this.slotAssignments = [];
@@ -78,6 +84,9 @@ class KioskEngine {
     this.activePrinterName = 'Printer Foto';
     this.autoPrintEnabled = false;
     try { localStorage.removeItem('pb_kiosk_auto_print'); } catch (e) {}
+    if (typeof this.applyUiZoom === 'function') {
+      this.applyUiZoom(this.uiZoom || 1.0, false);
+    }
 
     const chkFlash = document.getElementById('chkAudioFlashEnabled');
     if (chkFlash) chkFlash.checked = this.audioFlashEnabled;
@@ -1914,6 +1923,45 @@ class KioskEngine {
     this.handleShutterClick();
   }
 
+  applyUiZoom(zoomVal, persist = true) {
+    const num = parseFloat(zoomVal);
+    const clamped = Number.isFinite(num)
+      ? Math.max(0.60, Math.min(1.35, Math.round(num * 20) / 20))
+      : 1.0;
+    this.uiZoom = Number(clamped.toFixed(2));
+
+    if (typeof document !== 'undefined' && document.documentElement && document.documentElement.style) {
+      document.documentElement.style.setProperty('--kiosk-ui-zoom', this.uiZoom.toFixed(2));
+    }
+    const labelBtn = document.getElementById('btnKioskUiZoomValue');
+    if (labelBtn) {
+      labelBtn.innerText = `${Math.round(this.uiZoom * 100)}%`;
+    }
+    const outBtn = document.getElementById('btnKioskUiZoomOut');
+    if (outBtn) outBtn.disabled = this.uiZoom <= 0.601;
+    const inBtn = document.getElementById('btnKioskUiZoomIn');
+    if (inBtn) inBtn.disabled = this.uiZoom >= 1.349;
+
+    if (persist) {
+      try { localStorage.setItem('pb_kiosk_ui_zoom', String(this.uiZoom)); } catch (e) {}
+    }
+    if (this.currentScreen === 'screenCapture' && typeof this.applyCameraTransform === 'function') {
+      this.applyCameraTransform();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => this.applyCameraTransform());
+      }
+    }
+  }
+
+  adjustUiZoom(delta) {
+    const current = Number.isFinite(this.uiZoom) ? this.uiZoom : 1.0;
+    this.applyUiZoom(current + (Number(delta) || 0), true);
+  }
+
+  resetUiZoom() {
+    this.applyUiZoom(1.0, true);
+  }
+
   toggleLiveViewFullscreen(forceState = null) {
     const next = forceState !== null ? Boolean(forceState) : !this.liveViewFullscreen;
     this.liveViewFullscreen = next;
@@ -2060,6 +2108,7 @@ class KioskEngine {
           t.closest('button') ||
           t.closest('a') ||
           t.closest('#kioskGlobalControls') ||
+          t.closest('#kioskUiZoomControl') ||
           t.closest('#kioskOfflineBadge') ||
           t.closest('#filmstripDock') ||
           t.closest('.camera-retro-frame') // sudah ditangani oleh handleCameraViewportClick

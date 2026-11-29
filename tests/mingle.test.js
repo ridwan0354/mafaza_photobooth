@@ -3400,3 +3400,66 @@ test('4R illustrated frames on 5R use clean white margin (no edge smear), unifor
     await new Promise((res) => srv.close(res));
   }
 });
+
+test('Kiosk UI Zoom (+ / -) adjusts --kiosk-ui-zoom cleanly within 60%..135% and persists across reloads', async () => {
+  const vm = await import('node:vm');
+  const kioskHtml = fs.readFileSync(path.join(process.cwd(), 'public/kiosk.html'), 'utf8');
+  const stylesCss = fs.readFileSync(path.join(process.cwd(), 'public/css/styles.css'), 'utf8');
+  const kioskJs = fs.readFileSync(path.join(process.cwd(), 'public/js/kiosk.js'), 'utf8');
+
+  assert.match(kioskHtml, /id="kioskUiZoomControl"[\s\S]*id="btnKioskUiZoomOut"[^>]*adjustUiZoom\(-0\.05\)[\s\S]*id="btnKioskUiZoomValue"[^>]*resetUiZoom\(\)[\s\S]*id="btnKioskUiZoomIn"[^>]*adjustUiZoom\(0\.05\)/);
+  assert.match(stylesCss, /--kiosk-ui-zoom:\s*1/);
+  assert.match(stylesCss, /\.kiosk-screen\s*\{[\s\S]*zoom:\s*var\(--kiosk-ui-zoom,\s*1\)/);
+  assert.match(stylesCss, /body\.kiosk-live-fullscreen\s+#screenCapture\.active\s*\{[\s\S]*zoom:\s*1\s*!important/);
+
+  const trimmed = kioskJs.replace(/\n\/\/ Global kiosk instance[\s\S]*$/, '\n');
+  const lsStore = new Map();
+  const cssVars = {};
+  const dom = new Map([
+    ['btnKioskUiZoomOut', { disabled: false }],
+    ['btnKioskUiZoomValue', { innerText: '100%' }],
+    ['btnKioskUiZoomIn', { disabled: false }]
+  ]);
+  const ctx = vm.createContext({
+    URL, URLSearchParams, AbortController, Promise, Math, Date, JSON, Set, Array, Number, String, Boolean,
+    window: { __pbNotifyInitialized: true, location: { origin: 'http://localhost', search: '', hash: '' }, addEventListener: () => {} },
+    document: {
+      documentElement: { style: { setProperty: (k, v) => { cssVars[k] = v; } } },
+      body: { classList: { toggle: () => {}, add: () => {}, remove: () => {}, contains: () => false } },
+      head: { appendChild: () => {} },
+      getElementById: (id) => dom.get(id) || null,
+      querySelectorAll: () => [],
+      createElement: () => ({ style: {} })
+    },
+    localStorage: {
+      getItem: (k) => lsStore.get(k) ?? null,
+      setItem: (k, v) => lsStore.set(k, String(v)),
+      removeItem: (k) => lsStore.delete(k)
+    },
+    navigator: { onLine: true, mediaDevices: null, userAgent: '' },
+    requestAnimationFrame: (fn) => fn(),
+    setInterval: () => 1, clearInterval: () => {}, setTimeout, clearTimeout, console
+  });
+  vm.runInContext(trimmed, ctx);
+
+  const eng = vm.runInContext('Object.create(KioskEngine.prototype)', ctx);
+  eng.uiZoom = 1.0;
+  eng.currentScreen = 'screenTemplate';
+  eng.applyCameraTransform = () => {};
+
+  eng.adjustUiZoom(-0.25);
+  assert.equal(eng.uiZoom, 0.75);
+  assert.equal(cssVars['--kiosk-ui-zoom'], '0.75');
+  assert.equal(dom.get('btnKioskUiZoomValue').innerText, '75%');
+  assert.equal(lsStore.get('pb_kiosk_ui_zoom'), '0.75');
+
+  eng.adjustUiZoom(-0.5);
+  assert.equal(eng.uiZoom, 0.6);
+  assert.equal(dom.get('btnKioskUiZoomOut').disabled, true);
+  assert.equal(dom.get('btnKioskUiZoomValue').innerText, '60%');
+
+  eng.resetUiZoom();
+  assert.equal(eng.uiZoom, 1.0);
+  assert.equal(cssVars['--kiosk-ui-zoom'], '1.00');
+  assert.equal(dom.get('btnKioskUiZoomValue').innerText, '100%');
+});
