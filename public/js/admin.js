@@ -4652,7 +4652,11 @@ async function executeQuickPrintBrowser() {
     paperHeightIn: is5r ? 7 : 6,
     borderless: true
   };
-  await window.pbPrintViaBrowser({ imageUrl: imgSrc, copies, job });
+  if (typeof window.pbPrintWithLocalAgentFallback === 'function') {
+    await window.pbPrintWithLocalAgentFallback({ imageUrl: imgSrc, copies, job });
+  } else {
+    await window.pbPrintViaBrowser({ imageUrl: imgSrc, copies, job });
+  }
 }
 
 async function quickPrintPhoto(assetId, existingJobId) {
@@ -5694,7 +5698,7 @@ async function installPwaDirectly() {
   }
 }
 
-function printModalPhotoViaDevice() {
+async function printModalPhotoViaDevice() {
   if (!activeModalPhoto) return;
   const imgSrc = activeModalPhoto.file_path || activeModalPhoto.media_url;
   if (!imgSrc) {
@@ -5714,7 +5718,11 @@ function printModalPhotoViaDevice() {
     paperHeightIn: is5r ? 7 : 6,
     borderless: true
   };
-  window.pbPrintViaBrowser({ imageUrl: imgSrc, copies, job });
+  if (typeof window.pbPrintWithLocalAgentFallback === 'function') {
+    await window.pbPrintWithLocalAgentFallback({ imageUrl: imgSrc, copies, job });
+  } else {
+    window.pbPrintViaBrowser({ imageUrl: imgSrc, copies, job });
+  }
 }
 
 // ==============================================================
@@ -7839,17 +7847,18 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
       }
 
       const is5r = sgState.paperChoice === '5R';
-      await window.pbPrintViaBrowser({
-        imageUrl: printableUrl,
-        copies,
-        job: {
-          paperSize,
-          paperWidthIn: is5r ? 5 : 4,
-          paperHeightIn: is5r ? 7 : 6,
-          borderless: true,
-          orientation: canvas.width > canvas.height ? 'landscape' : 'portrait'
-        }
-      });
+      const localJob = {
+        paperSize,
+        paperWidthIn: is5r ? 5 : 4,
+        paperHeightIn: is5r ? 7 : 6,
+        borderless: true,
+        orientation: canvas.width > canvas.height ? 'landscape' : 'portrait'
+      };
+      if (typeof window.pbPrintWithLocalAgentFallback === 'function') {
+        await window.pbPrintWithLocalAgentFallback({ imageUrl: printableUrl, copies, job: localJob });
+      } else {
+        await window.pbPrintViaBrowser({ imageUrl: printableUrl, copies, job: localJob });
+      }
       if (objectUrlToRevoke) {
         setTimeout(() => { try { URL.revokeObjectURL(objectUrlToRevoke); } catch (_) {} }, 15000);
       }

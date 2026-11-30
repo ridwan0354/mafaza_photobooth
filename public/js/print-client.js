@@ -335,7 +335,7 @@
       }
     }
     const offX = Math.floor((targetW - innerW) / 2);
-    const offY = Math.floor((targetH - innerH) * 0.40);
+    const offY = Math.floor((targetH - innerH) * (aspectDiffers ? 0.45 : 0.40));
 
     const out = document.createElement('canvas');
     out.width = targetW;
@@ -344,46 +344,150 @@
     oCtx.fillStyle = '#ffffff';
     oCtx.fillRect(0, 0, targetW, targetH);
 
-    // Cek apakah tepi frame polos/seragam: hanya clamp tepi bila seragam atau rasio cocok
-    let uniformPerimeter = true;
-    try {
-      if (aspectDiffers) {
-        const bCtx = base.getContext('2d');
-        const w = base.width, h = base.height;
-        const p0 = bCtx.getImageData(0, 0, 1, 1).data;
-        const pts = [
-          [w - 1, 0], [0, h - 1], [w - 1, h - 1],
-          [Math.floor(w / 2), 0], [Math.floor(w / 2), h - 1],
-          [0, Math.floor(h * 0.3)], [w - 1, Math.floor(h * 0.3)],
-          [0, Math.floor(h * 0.7)], [w - 1, Math.floor(h * 0.7)]
-        ];
-        for (let i = 0; i < pts.length; i++) {
-          const px = bCtx.getImageData(pts[i][0], pts[i][1], 1, 1).data;
-          if (Math.abs(px[0] - p0[0]) > 32 || Math.abs(px[1] - p0[1]) > 32 || Math.abs(px[2] - p0[2]) > 32) {
-            uniformPerimeter = false;
-            break;
-          }
-        }
-      }
-    } catch (e) {}
-
-    if (!aspectDiffers || uniformPerimeter) {
-      if (offY > 0) oCtx.drawImage(base, 0, 0, base.width, 1, offX, 0, innerW, offY);
-      if (offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, base.width, 1, offX, offY + innerH, innerW, targetH - (offY + innerH));
-      if (offX > 0) oCtx.drawImage(base, 0, 0, 1, base.height, 0, offY, offX, innerH);
-      if (offX + innerW < targetW) oCtx.drawImage(base, base.width - 1, 0, 1, base.height, offX + innerW, offY, targetW - (offX + innerW), innerH);
-      if (offX > 0 && offY > 0) oCtx.drawImage(base, 0, 0, 1, 1, 0, 0, offX, offY);
-      if (offX + innerW < targetW && offY > 0) oCtx.drawImage(base, base.width - 1, 0, 1, 1, offX + innerW, 0, targetW - (offX + innerW), offY);
-      if (offX > 0 && offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, 1, 1, 0, offY + innerH, offX, targetH - (offY + innerH));
-      if (offX + innerW < targetW && offY + innerH < targetH) oCtx.drawImage(base, base.width - 1, base.height - 1, 1, 1, offX + innerW, offY + innerH, targetW - (offX + innerW), targetH - (offY + innerH));
-    }
+    // Ekstensi warna tepi penuh ke seluruh tepi kertas (tanpa bingkai putih, baik 4R maupun 5R)
+    if (offY > 0) oCtx.drawImage(base, 0, 0, base.width, 1, offX, 0, innerW, offY);
+    if (offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, base.width, 1, offX, offY + innerH, innerW, targetH - (offY + innerH));
+    if (offX > 0) oCtx.drawImage(base, 0, 0, 1, base.height, 0, offY, offX, innerH);
+    if (offX + innerW < targetW) oCtx.drawImage(base, base.width - 1, 0, 1, base.height, offX + innerW, offY, targetW - (offX + innerW), innerH);
+    if (offX > 0 && offY > 0) oCtx.drawImage(base, 0, 0, 1, 1, 0, 0, offX, offY);
+    if (offX + innerW < targetW && offY > 0) oCtx.drawImage(base, base.width - 1, 0, 1, 1, offX + innerW, 0, targetW - (offX + innerW), offY);
+    if (offX > 0 && offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, 1, 1, 0, offY + innerH, offX, targetH - (offY + innerH));
+    if (offX + innerW < targetW && offY + innerH < targetH) oCtx.drawImage(base, base.width - 1, base.height - 1, 1, 1, offX + innerW, offY + innerH, targetW - (offX + innerW), targetH - (offY + innerH));
     oCtx.drawImage(base, 0, 0, base.width, base.height, offX, offY, innerW, innerH);
     return out.toDataURL('image/png');
+  }
+
+  function readLocalPrinterOptions() {
+    let savedSettings = {};
+    let profCache = cachedProfile || {};
+    try { savedSettings = JSON.parse(localStorage.getItem('pb_printer_settings') || '{}'); } catch (e) {}
+    try {
+      if (!profCache || !profCache.settings) {
+        profCache = JSON.parse(localStorage.getItem('pb_printer_profile_cache') || '{}');
+      }
+    } catch (e) {}
+    const profSettings = profCache.settings || {};
+    return {
+      printerName: savedSettings.model || profCache.name || '',
+      driverName: profCache.driverName || savedSettings.model || '',
+      mediaType: savedSettings.mediaType || profCache.mediaType || 'photographic-glossy',
+      borderless: savedSettings.borderless !== undefined ? Boolean(savedSettings.borderless) : (profSettings.borderless !== false),
+      highDpi: savedSettings.highDpi !== undefined ? Boolean(savedSettings.highDpi) : (profSettings.highDpi !== false)
+    };
+  }
+
+  async function resolveImageDataUrl(src) {
+    if (!src) return null;
+    if (String(src).startsWith('data:image/')) return src;
+    try {
+      const res = await fetch(src, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function tryLocalPrintAgent(payload = {}) {
+    if (typeof window !== 'undefined' && window.MafazaAndroidBridge && typeof window.MafazaAndroidBridge.printPageWithOptions === 'function') {
+      return { ok: false, reason: 'android-bridge' };
+    }
+    try {
+      const stCtrl = new AbortController();
+      const stTimer = setTimeout(() => stCtrl.abort(), 750);
+      const stRes = await fetch('http://127.0.0.1:19899/status', {
+        mode: 'cors',
+        cache: 'no-store',
+        signal: stCtrl.signal
+      });
+      clearTimeout(stTimer);
+      if (!stRes.ok) return { ok: false, reason: 'agent-offline' };
+      const stJson = await stRes.json().catch(() => null);
+      if (!stJson || !stJson.ok) return { ok: false, reason: 'agent-offline' };
+    } catch (e) {
+      return { ok: false, reason: 'agent-offline' };
+    }
+
+    const defaults = readLocalPrinterOptions();
+    const rawPaper = String(payload.paperSize || '4x6');
+    const is5r = rawPaper === '5x7' || rawPaper === '5R';
+    const body = {
+      imageDataUrl: payload.imageDataUrl || '',
+      copies: Math.max(1, parseInt(payload.copies, 10) || 1),
+      paperSize: rawPaper,
+      paperWidthIn: Number(payload.paperWidthIn) || (is5r ? 5 : 4),
+      paperHeightIn: Number(payload.paperHeightIn) || (is5r ? 7 : 6),
+      orientation: payload.orientation || 'portrait',
+      printerName: payload.printerName !== undefined ? payload.printerName : defaults.printerName,
+      driverName: payload.driverName !== undefined ? payload.driverName : defaults.driverName,
+      mediaType: payload.mediaType !== undefined ? payload.mediaType : defaults.mediaType,
+      borderless: payload.borderless !== undefined ? Boolean(payload.borderless) : defaults.borderless,
+      highDpi: payload.highDpi !== undefined ? Boolean(payload.highDpi) : defaults.highDpi
+    };
+    if (!body.imageDataUrl) return { ok: false, reason: 'no-image' };
+
+    try {
+      const prCtrl = new AbortController();
+      const prTimer = setTimeout(() => prCtrl.abort(), 25000);
+      const res = await fetch('http://127.0.0.1:19899/print', {
+        method: 'POST',
+        mode: 'cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: prCtrl.signal
+      });
+      clearTimeout(prTimer);
+      if (!res.ok) return { ok: false, reason: 'agent-error' };
+      const data = await res.json().catch(() => null);
+      if (data && data.ok) {
+        return { ok: true, printerName: data.printerName || defaults.printerName || 'Printer Laptop', spoolerId: data.spoolerId || null };
+      }
+    } catch (e) {}
+    return { ok: false, reason: 'agent-timeout' };
+  }
+
+  async function printWithLocalAgentFallback({ imageUrl = null, imageDataUrl = null, copies = 1, job = null, toastMessage = null } = {}) {
+    const paper = await resolvePaper(job);
+    const src = imageDataUrl || ((job && job.sheetUrl) ? job.sheetUrl : imageUrl);
+    if (!src) {
+      toast('File gambar tidak ditemukan untuk dicetak.', 'error');
+      return { mode: 'error' };
+    }
+    const rawPaper = (job && job.paperSize) || ((Math.min(paper.w, paper.h) >= 4.9 && Math.max(paper.w, paper.h) >= 6.9) ? '5x7' : '4x6');
+    const resolvedDataUrl = imageDataUrl || await resolveImageDataUrl(src);
+    if (resolvedDataUrl) {
+      const orientation = (job && job.orientation) || 'portrait';
+      const agentRes = await tryLocalPrintAgent({
+        imageDataUrl: resolvedDataUrl,
+        copies,
+        paperSize: rawPaper,
+        paperWidthIn: (job && job.paperWidthIn) || paper.w,
+        paperHeightIn: (job && job.paperHeightIn) || paper.h,
+        orientation,
+        borderless: (job && job.borderless !== undefined) ? job.borderless : paper.borderless
+      });
+      if (agentRes.ok) {
+        const paperLabel = rawPaper === '5x7' ? '5R' : (rawPaper === '2x6' ? 'Strip 2×6' : '4R');
+        toast(toastMessage || `⚡ ${copies}× ${paperLabel} langsung dicetak via Print Agent (${agentRes.printerName})`);
+        return { mode: 'local-agent', printerName: agentRes.printerName };
+      }
+    }
+
+    await printViaBrowser({ imageUrl: imageUrl || resolvedDataUrl, copies, job });
+    return { mode: 'browser' };
   }
 
   window.pbToast = toast;
   window.pbSmartPrint = smartPrint;
   window.pbPrintViaBrowser = printViaBrowser;
+  window.pbTryLocalPrintAgent = tryLocalPrintAgent;
+  window.pbPrintWithLocalAgentFallback = printWithLocalAgentFallback;
   window.pbResolvePrintPageDimensions = resolvePageDimensions;
   window.pbComposePrintableSheetDataUrl = composePrintableSheetDataUrl;
 })();

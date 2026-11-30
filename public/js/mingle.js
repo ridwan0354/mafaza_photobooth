@@ -3220,17 +3220,36 @@ class MingleBoothEngine {
     const canvas = document.getElementById('mingleFinalCanvas');
     const copies = this.modalPrintCopies || 1;
     const is5r = this.modalPrintPaper === '5R';
+    const paperLabel = is5r ? '5R' : '4R';
     const paperSize = is5r ? '5x7' : (this.selectedTemplate && this.selectedTemplate.orientation === 'strip' ? '2x6' : '4x6');
-    if (window.pbPrintViaBrowser && canvas) {
-      const printableUrl = await this.buildPrintableDataUrl(paperSize);
+    const isLandscape = canvas ? (canvas.width > canvas.height) : false;
+    if (!canvas) return;
+    const printableUrl = await this.buildPrintableDataUrl(paperSize);
+    const dataUrl = printableUrl || canvas.toDataURL('image/png');
+    if (typeof window.pbTryLocalPrintAgent === 'function') {
+      const agentRes = await window.pbTryLocalPrintAgent({
+        imageDataUrl: dataUrl,
+        copies,
+        paperSize,
+        paperWidthIn: is5r ? 5 : 4,
+        paperHeightIn: is5r ? 7 : 6,
+        orientation: isLandscape ? 'landscape' : 'portrait'
+      });
+      if (agentRes && agentRes.ok) {
+        this.showToast(`⚡ ${copies}× ${paperLabel} dicetak via Print Agent (${agentRes.printerName || 'Printer Laptop'})`, '🖨️', 2800);
+        return;
+      }
+    }
+    if (window.pbPrintViaBrowser) {
       window.pbPrintViaBrowser({
-        imageUrl: printableUrl || canvas.toDataURL('image/png'),
+        imageUrl: dataUrl,
         copies,
         job: {
           paperSize,
           paperWidthIn: is5r ? 5 : 4,
           paperHeightIn: is5r ? 7 : 6,
-          borderless: true
+          borderless: true,
+          orientation: isLandscape ? 'landscape' : 'portrait'
         }
       });
     }

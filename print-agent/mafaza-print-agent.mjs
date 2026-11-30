@@ -407,118 +407,198 @@ try {
   $borderless = ($env:PB_BORDERLESS -eq '1')
   $want5r = ([math]::Round($wIn) -eq 5 -and [math]::Round($hIn) -eq 7)
   $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
+  $isLandscape = ($img.Width -gt $img.Height)
+  $copies = [Math]::Max(1, [int]$env:PB_COPIES)
+  $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5' }
+  $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
+  $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b|hagaki'
 
-  # Sinkronisasi PrintTicket via System.Printing SEBELUM PrintDocument membaca DEVMODE default
+  # Sinkronisasi PrintTicket via System.Printing (per-properti aman, tidak batal bila driver menolak salah satu opsi)
+  $pqueue = $null
+  $validatedTicket = $null
   try {
     Add-Type -AssemblyName System.Printing -ErrorAction SilentlyContinue
     $pserver = New-Object System.Printing.LocalPrintServer
-    $targetName = if ($env:PB_PRINTER) { $env:PB_PRINTER } else { $doc.PrinterSettings.PrinterName }
+    $targetName = if ($env:PB_PRINTER) { $env:PB_PRINTER } else { (New-Object System.Drawing.Printing.PrintDocument).PrinterSettings.PrinterName }
     $pqueue = $pserver.GetPrintQueue($targetName)
     if ($pqueue) {
-      $pticket = $pqueue.UserPrintTicket
-      if (-not $pticket) { $pticket = $pqueue.DefaultPrintTicket }
-      $caps = $pqueue.GetPrintCapabilities()
+      $pticket = $null
+      try { if ($pqueue.UserPrintTicket) { $pticket = $pqueue.UserPrintTicket.Clone() } } catch {}
+      if (-not $pticket) { try { $pticket = $pqueue.DefaultPrintTicket.Clone() } catch {} }
+      $caps = $null
+      try { $caps = $pqueue.GetPrintCapabilities() } catch {}
       if ($pticket) {
         if ($caps -and $caps.PageMediaSizeCapability) {
           $capMatch = $caps.PageMediaSizeCapability | Where-Object {
-            ($_.Width -gt 0 -and [math]::Abs($_.Width - $wIn * 96) -le 20 -and [math]::Abs($_.Height - $hIn * 96) -le 20) -or
-            ($want5r -and ($_.PageMediaSizeName -match '5x7|2L|127x178|13x18')) -or
-            ($want4r -and ($_.PageMediaSizeName -match '4x6|HagakiPostcard|10x15'))
-          } | Select-Object -First 1
-          if ($capMatch) { $pticket.PageMediaSize = $capMatch }
+            $n = [string]$_.PageMediaSizeName
+            if ($n -match $excludeRe) { return $false }
+            ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or
+            ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) -or
+            ($_.Width -gt 0 -and [math]::Abs($_.Width - $wIn * 96) -le 12 -and [math]::Abs($_.Height - $hIn * 96) -le 12)
+          } | Sort-Object -Property @{ Expression = {
+            $n = [string]$_.PageMediaSizeName
+            $score = 0
+            if ($want5r -and ($n -match '5x7|2L|127x178|13x18')) { $score -= 100 }
+            if ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) { $score -= 100 }
+            if ($n -match 'borderless|full|nmgn') { $score -= 50 }
+            if ($_.Width -gt 0) { $score += ([math]::Abs($_.Width - $wIn * 96) + [math]::Abs($_.Height - $hIn * 96)) }
+            $score
+          } } | Select-Object -First 1
+          if ($capMatch) { try { $pticket.PageMediaSize = $capMatch } catch {} }
+        }
+        try {
+          $pticket.PageOrientation = if ($isLandscape) { [System.Printing.PageOrientation]::Landscape } else { [System.Printing.PageOrientation]::Portrait }
+        } catch {}
+        if ($borderless) {
+          try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
         }
         if ($env:PB_HIGH -eq '1') {
-          $pticket.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy
-          $pticket.OutputQuality = [System.Printing.OutputQuality]::High
+          try { $pticket.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy } catch {}
+          try { $pticket.OutputQuality = [System.Printing.OutputQuality]::High } catch {}
         }
-        if ($borderless) {
-          $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless
+        try { $pticket.CopyCount = $copies } catch {}
+        try {
+          $vr = $pqueue.MergeAndValidatePrintTicket($pqueue.DefaultPrintTicket, $pticket)
+          if ($vr -and $vr.ValidatedPrintTicket) { $validatedTicket = $vr.ValidatedPrintTicket }
+        } catch {
+          $validatedTicket = $pticket
         }
-        $pqueue.UserPrintTicket = $pticket
-        $pqueue.Commit()
-        $doc = New-Object System.Drawing.Printing.PrintDocument
-        if ($env:PB_PRINTER) { $doc.PrinterSettings.PrinterName = $env:PB_PRINTER }
-        if (-not $doc.PrinterSettings.IsValid) { throw "Printer tidak ditemukan: $($env:PB_PRINTER)" }
-        $doc.PrinterSettings.Copies = [int16]$env:PB_COPIES
-        $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
-        $doc.OriginAtMargins = $false
-        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
+        try {
+          $pqueue.UserPrintTicket = if ($validatedTicket) { $validatedTicket } else { $pticket }
+          $pqueue.Commit()
+        } catch {}
       }
     }
   } catch {}
 
-  $normalPapers = @()
-  $swappedPapers = @()
-  foreach ($ps in $doc.PrinterSettings.PaperSizes) {
-    if ($ps.PaperName -match 'envelope|amplop|disc|cd|dvd|roll|card\s*id') { continue }
-    $okNormal = ([math]::Abs($ps.Width - $wIn * 100) -le 18) -and ([math]::Abs($ps.Height - $hIn * 100) -le 18)
-    $okSwap   = ([math]::Abs($ps.Width - $hIn * 100) -le 18) -and ([math]::Abs($ps.Height - $wIn * 100) -le 18)
-    $okName4R = ($ps.PaperName -match '4\s*[x×]\s*6|10\s*[x×]\s*15|100\s*[x×]\s*150|102\s*[x×]\s*152|4r\b|(?<![a-z0-9])kg\b')
-    $okName5R = ($ps.PaperName -match '5\s*[x×]\s*7|13\s*[x×]\s*18|127\s*[x×]\s*178|130\s*[x×]\s*180|5r\b|(?<![a-z0-9])2l\b')
-    if ($okNormal -or ($want4r -and $okName4R) -or ($want5r -and $okName5R)) { $normalPapers += $ps }
-    elseif ($okSwap) { $swappedPapers += $ps }
-  }
-  $matchingPapers = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers }
-
-  $paper = $null
-  if ($borderless -and $matchingPapers.Count -gt 0) {
-    foreach ($ps in $matchingPapers) {
-      if ($ps.PaperName -match 'borderless|tanpa\s*tepi|no\s*margin|bleed|nmgn') {
-        $paper = $ps
-        break
-      }
-    }
-  }
-  if (-not $paper -and $matchingPapers.Count -gt 0) { $paper = $matchingPapers[0] }
-  if (-not $paper) { $paper = New-Object System.Drawing.Printing.PaperSize('MafazaCustom', [int]($wIn * 100), [int]($hIn * 100)) }
-  $doc.PrinterSettings.DefaultPageSettings.PaperSize = $paper
-  $doc.DefaultPageSettings.PaperSize = $paper
-
-  $doc.PrinterSettings.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
-  if ($img.Width -gt $img.Height) { $doc.DefaultPageSettings.Landscape = $true } else { $doc.DefaultPageSettings.Landscape = $false }
-
-  if ($env:PB_HIGH -eq '1') {
+  # Jalur utama Windows 10/11 (STA): XPS DocumentWriter mengirimkan PrintTicket 5R + Borderless langsung per-job ke driver
+  $xpsOk = $false
+  if ($pqueue -and $validatedTicket -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
     try {
-      foreach ($r in $doc.PrinterSettings.PrinterResolutions) {
-        if ($r.Kind -eq [System.Drawing.Printing.PrinterResolutionKind]::High) {
-          $doc.PrinterSettings.DefaultPageSettings.PrinterResolution = $r
-          $doc.DefaultPageSettings.PrinterResolution = $r
-          break
-        }
-      }
+      Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop
+      $bi = New-Object System.Windows.Media.Imaging.BitmapImage
+      $bi.BeginInit()
+      $bi.UriSource = New-Object System.Uri($env:PB_FILE)
+      $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+      $bi.EndInit()
+      $bi.Freeze()
+
+      $pageW = if ($isLandscape) { [math]::Max($wIn, $hIn) * 96.0 } else { [math]::Min($wIn, $hIn) * 96.0 }
+      $pageH = if ($isLandscape) { [math]::Min($wIn, $hIn) * 96.0 } else { [math]::Max($wIn, $hIn) * 96.0 }
+      $fp = New-Object System.Windows.Documents.FixedPage
+      $fp.Width = $pageW
+      $fp.Height = $pageH
+      $fp.Background = [System.Windows.Media.Brushes]::White
+
+      $wpfImg = New-Object System.Windows.Controls.Image
+      $wpfImg.Source = $bi
+      $wpfImg.Width = $pageW
+      $wpfImg.Height = $pageH
+      $wpfImg.Stretch = [System.Windows.Media.Stretch]::Uniform
+      [void]$fp.Children.Add($wpfImg)
+      $sz = New-Object System.Windows.Size($pageW, $pageH)
+      $fp.Measure($sz)
+      $fp.Arrange((New-Object System.Windows.Rect(0, 0, $pageW, $pageH)))
+      $fp.UpdateLayout()
+
+      $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pqueue)
+      $writer.Write($fp, $validatedTicket)
+      $xpsOk = $true
+      Write-Output "WIN_SPOOL_OK XPS $($pageW)x$($pageH)"
     } catch {}
   }
 
-  $doc.add_PrintPage({
-    param($sender, $e)
-    $g = $e.Graphics
-    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
-    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+  if (-not $xpsOk) {
+    $doc = New-Object System.Drawing.Printing.PrintDocument
+    if ($env:PB_PRINTER) { $doc.PrinterSettings.PrinterName = $env:PB_PRINTER }
+    if (-not $doc.PrinterSettings.IsValid) { throw "Printer tidak ditemukan: $($env:PB_PRINTER)" }
+    $doc.PrinterSettings.Copies = [int16]$copies
+    $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+    $doc.OriginAtMargins = $false
+    $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
 
-    # Kompensasi HardMarginX/Y agar pusat cetak tetap tepat di tengah fisik kertas (terutama 5R saat driver non-borderless)
-    $pw = [single]$e.PageBounds.Width
-    $ph = [single]$e.PageBounds.Height
-    $mx = [single]$e.PageSettings.HardMarginX
-    $my = [single]$e.PageSettings.HardMarginY
-    $imgAspect = [single]$img.Width / [single][Math]::Max(1, $img.Height)
-    $pageAspect = $pw / [single][Math]::Max(1, $ph)
-    $destW = $pw; $destH = $ph
-    if ([Math]::Abs($imgAspect - $pageAspect) -gt 0.015) {
-      $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height)
-      $destW = [single]($img.Width * $ratio)
-      $destH = [single]($img.Height * $ratio)
+    $normalPapers = @()
+    $swappedPapers = @()
+    foreach ($ps in $doc.PrinterSettings.PaperSizes) {
+      if ($ps.PaperName -match $excludeRe) { continue }
+      $okName4R = ($ps.PaperName -match $nameRe4r)
+      $okName5R = ($ps.PaperName -match $nameRe5r)
+      $okNormal = ([math]::Abs($ps.Width - $wIn * 100) -le 10) -and ([math]::Abs($ps.Height - $hIn * 100) -le 10)
+      $okSwap   = ([math]::Abs($ps.Width - $hIn * 100) -le 10) -and ([math]::Abs($ps.Height - $wIn * 100) -le 10)
+      if (($want4r -and $okName4R) -or ($want5r -and $okName5R) -or $okNormal) { $normalPapers += $ps }
+      elseif ($okSwap) { $swappedPapers += $ps }
     }
-    $destX = [single](($pw - $destW) / 2 - $mx)
-    $destY = [single](($ph - $destH) / 2 - $my)
-    $srcRect = New-Object System.Drawing.Rectangle(0, 0, $img.Width, $img.Height)
-    $destRect = New-Object System.Drawing.RectangleF($destX, $destY, $destW, $destH)
-    $g.DrawImage($img, $destRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)
-    $e.HasMorePages = $false
-  })
-  $doc.Print()
-  Write-Output 'WIN_SPOOL_OK'
+    $matchingPapers = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers }
+
+    $paper = $null
+    if ($matchingPapers.Count -gt 0) {
+      $paper = $matchingPapers | Sort-Object -Property @{ Expression = {
+        $score = 0
+        $n = [string]$_.PaperName
+        if ($want5r -and ($n -match $nameRe5r)) { $score -= 200 }
+        if ($want4r -and ($n -match $nameRe4r)) { $score -= 200 }
+        if ($borderless -and ($n -match 'borderless|tanpa\s*tepi|no\s*margin|bleed|nmgn|full')) { $score -= 80 }
+        $score += ([math]::Abs($_.Width - $wIn * 100) + [math]::Abs($_.Height - $hIn * 100))
+        $score
+      } } | Select-Object -First 1
+    }
+    if (-not $paper) { $paper = New-Object System.Drawing.Printing.PaperSize('MafazaCustom', [int]($wIn * 100), [int]($hIn * 100)) }
+    $doc.PrinterSettings.DefaultPageSettings.PaperSize = $paper
+    $doc.DefaultPageSettings.PaperSize = $paper
+
+    $doc.PrinterSettings.DefaultPageSettings.Landscape = $isLandscape
+    if ($isLandscape) { $doc.DefaultPageSettings.Landscape = $true } else { $doc.DefaultPageSettings.Landscape = $false }
+
+    if ($env:PB_HIGH -eq '1') {
+      try {
+        foreach ($r in $doc.PrinterSettings.PrinterResolutions) {
+          if ($r.Kind -eq [System.Drawing.Printing.PrinterResolutionKind]::High) {
+            $doc.PrinterSettings.DefaultPageSettings.PrinterResolution = $r
+            $doc.DefaultPageSettings.PrinterResolution = $r
+            break
+          }
+        }
+      } catch {}
+    }
+
+    $doc.add_QueryPageSettings({
+      param($sender, $q)
+      if ($paper) { $q.PageSettings.PaperSize = $paper }
+      $q.PageSettings.Landscape = $isLandscape
+      $q.PageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
+    })
+
+    $doc.add_PrintPage({
+      param($sender, $e)
+      $g = $e.Graphics
+      $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+      $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+      $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+
+      # Kompensasi HardMarginX/Y agar pusat cetak tetap tepat di tengah fisik kertas (terutama 5R saat driver non-borderless)
+      $pw = [single]$e.PageBounds.Width
+      $ph = [single]$e.PageBounds.Height
+      $mx = [single]$e.PageSettings.HardMarginX
+      $my = [single]$e.PageSettings.HardMarginY
+      $imgAspect = [single]$img.Width / [single][Math]::Max(1, $img.Height)
+      $pageAspect = $pw / [single][Math]::Max(1, $ph)
+      $destW = $pw; $destH = $ph
+      if ([Math]::Abs($imgAspect - $pageAspect) -gt 0.015) {
+        $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height)
+        $destW = [single]($img.Width * $ratio)
+        $destH = [single]($img.Height * $ratio)
+      }
+      $destX = [single](($pw - $destW) / 2 - $mx)
+      $destY = [single](($ph - $destH) / 2 - $my)
+      $srcRect = New-Object System.Drawing.Rectangle(0, 0, $img.Width, $img.Height)
+      $destRect = New-Object System.Drawing.RectangleF($destX, $destY, $destW, $destH)
+      $g.DrawImage($img, $destRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)
+      $e.HasMorePages = $false
+    })
+    $doc.Print()
+    Write-Output "WIN_SPOOL_OK GDI $($paper.PaperName)"
+  }
 } finally {
   $img.Dispose()
 }
@@ -536,7 +616,7 @@ async function printWindows(file, job, printer) {
   }
 
   try {
-    const { stdout } = await run('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
+    const { stdout } = await run('powershell', ['-Sta', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
       timeout: 90000,
       env: {
         ...process.env,

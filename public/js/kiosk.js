@@ -6155,14 +6155,38 @@ class KioskEngine {
     this.printCurrentSession(false, { copies, paperSize, paperLabel: this.modalPrintPaper, paperConfirmed });
   }
 
-  printFromModalViaDevice() {
+  async printFromModalViaDevice() {
     const copies = this.modalPrintCopies || 1;
     const paperSize = this.resolveSelectedServerPaperSize();
+    const paperLabel = this.modalPrintPaper === '5R' ? '5R' : '4R';
     const paperWidthIn = paperSize === '5x7' ? 5 : 4;
     const paperHeightIn = paperSize === '5x7' ? 7 : 6;
+    const finalCanvas = document.getElementById('finalCanvas');
+    const isLandscape = finalCanvas ? (finalCanvas.width > finalCanvas.height) : false;
     const modal = document.getElementById('kioskPrintOptionsModal');
     if (modal) modal.style.display = 'none';
-    this.printViaChromeDialog({ copies, paperSize, paperWidthIn, paperHeightIn, borderless: true });
+
+    const dataUrl = await this.buildPrintableDataUrl(paperSize, true);
+    if (dataUrl && typeof window !== 'undefined' && typeof window.pbTryLocalPrintAgent === 'function') {
+      const agentRes = await window.pbTryLocalPrintAgent({
+        imageDataUrl: dataUrl,
+        copies,
+        paperSize,
+        paperWidthIn,
+        paperHeightIn,
+        orientation: isLandscape ? 'landscape' : 'portrait'
+      });
+      if (agentRes && agentRes.ok) {
+        if (window.pbToast) window.pbToast(`⚡ ${copies}× ${paperLabel} langsung dicetak via Print Agent (${agentRes.printerName || 'Printer Laptop'})`, 'ok');
+        const banner = document.getElementById('printStatusBanner');
+        if (banner) {
+          banner.style.display = 'block';
+          banner.innerHTML = `🖨️ <strong>Cetak Langsung:</strong> <strong>${copies} lembar (${paperLabel})</strong> dicetak ke <strong>${agentRes.printerName || 'Printer Laptop'}</strong>.`;
+        }
+        return;
+      }
+    }
+    this.printViaChromeDialog({ copies, paperSize, paperWidthIn, paperHeightIn, borderless: true, orientation: isLandscape ? 'landscape' : 'portrait' });
   }
 
   async resolvePrintableQrImage() {
@@ -6262,47 +6286,20 @@ class KioskEngine {
     }
 
     const imageDataUrl = await this.buildPrintableDataUrl(paperSize, true);
-    let savedSettings = {};
-    let savedProfile = this.cachedPrinterProfile || {};
-    try { savedSettings = JSON.parse(localStorage.getItem('pb_printer_settings') || '{}'); } catch (e) {}
-    try {
-      if (!savedProfile || !savedProfile.settings) {
-        savedProfile = JSON.parse(localStorage.getItem('pb_printer_profile_cache') || '{}');
-      }
-    } catch (e) {}
-    const profSettings = savedProfile.settings || {};
-
     let printedViaLocalAgent = false;
-    let agentPrinterName = savedSettings.model || this.activePrinterName || 'Printer Laptop';
-    if (imageDataUrl) {
-      try {
-        const res = await this.fetchWithTimeout('http://127.0.0.1:19899/print', {
-          method: 'POST',
-          mode: 'cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageDataUrl,
-            copies: qty,
-            paperSize,
-            paperWidthIn,
-            paperHeightIn,
-            orientation: isLandscape ? 'landscape' : 'portrait',
-            printerName: savedSettings.model || savedProfile.name || '',
-            driverName: savedProfile.driverName || savedSettings.model || '',
-            mediaType: savedSettings.mediaType || savedProfile.mediaType || 'photographic-glossy',
-            borderless: savedSettings.borderless !== undefined ? Boolean(savedSettings.borderless) : (profSettings.borderless !== false),
-            highDpi: savedSettings.highDpi !== undefined ? Boolean(savedSettings.highDpi) : (profSettings.highDpi !== false)
-          })
-        }, 2500);
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.ok) {
-            printedViaLocalAgent = true;
-            if (data.printerName) agentPrinterName = data.printerName;
-          }
-        }
-      } catch (e) {
-        // Print Agent lokal tidak berjalan pada port 19899; lanjut dialog cetak browser seketika
+    let agentPrinterName = this.activePrinterName || 'Printer Laptop';
+    if (imageDataUrl && typeof window !== 'undefined' && typeof window.pbTryLocalPrintAgent === 'function') {
+      const agentRes = await window.pbTryLocalPrintAgent({
+        imageDataUrl,
+        copies: qty,
+        paperSize,
+        paperWidthIn,
+        paperHeightIn,
+        orientation: isLandscape ? 'landscape' : 'portrait'
+      });
+      if (agentRes && agentRes.ok) {
+        printedViaLocalAgent = true;
+        if (agentRes.printerName) agentPrinterName = agentRes.printerName;
       }
     }
 

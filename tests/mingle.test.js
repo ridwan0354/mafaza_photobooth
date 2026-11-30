@@ -3320,7 +3320,7 @@ test('5R printing composes 2-up strips & 1500x2100 sheets cleanly, prevents brow
   assert.match(printJs, /PageMediaSizeCapability[\s\S]*5x7\|2L\|127x178\|13x18[\s\S]*PrinterSettings\.DefaultPageSettings\.PaperSize = \$chosen/);
 });
 
-test('4R illustrated frames on 5R use clean white margin (no edge smear), uniform frames extend seamlessly, and Windows All-in-One bundles 5R Print Agent & Bridge', async () => {
+test('4R illustrated frames on 5R extend full-bleed without white border, Kiosk/Mingle/Admin use local Print Agent 19899 first, and Windows All-in-One bundles 5R Print Agent & Bridge', async () => {
   const os = await import('node:os');
   const express = (await import('express')).default;
   const sheet = await import('../src/services/sheet.js');
@@ -3328,7 +3328,7 @@ test('4R illustrated frames on 5R use clean white margin (no edge smear), unifor
   const printService = await import('../src/services/print.js');
   const { apiRouter } = await import('../src/routes/api.js');
 
-  // 1a. Non-uniform illustrated 4R frame printed on 5R -> crisp white margin (not edge-smeared green stripe)
+  // 1a. Non-uniform illustrated 4R frame printed on 5R -> full-bleed color extension (green top-left, orange bottom-left, NO white border)
   const w = 120, h = 180;
   const artData = Buffer.alloc(w * h * 4, 255);
   for (let y = 0; y < h; y++) {
@@ -3347,10 +3347,10 @@ test('4R illustrated frames on 5R use clean white margin (no edge smear), unifor
   const decArt5r = sheet.decodePng(fs.readFileSync(outArt5r));
   assert.equal(decArt5r.width, 1500);
   assert.equal(decArt5r.height, 2100);
-  const leftMarginIdx = (200 * decArt5r.width + 10) * decArt5r.channels;
-  assert.equal(decArt5r.data[leftMarginIdx], 255, 'Left margin R on illustrated 4R->5R is clean white');
-  assert.equal(decArt5r.data[leftMarginIdx + 1], 255, 'Left margin G on illustrated 4R->5R is clean white');
-  assert.equal(decArt5r.data[leftMarginIdx + 2], 255, 'Left margin B on illustrated 4R->5R is clean white');
+  const topLeftMarginIdx = (200 * decArt5r.width + 10) * decArt5r.channels;
+  assert.ok(decArt5r.data[topLeftMarginIdx + 1] > 140 && decArt5r.data[topLeftMarginIdx] < 60, 'Top-left 5R margin extends green edge full-bleed');
+  const botLeftMarginIdx = (1900 * decArt5r.width + 10) * decArt5r.channels;
+  assert.ok(decArt5r.data[botLeftMarginIdx] > 200 && decArt5r.data[botLeftMarginIdx + 2] < 60, 'Bottom-left 5R margin extends orange edge full-bleed');
 
   // 1b. Uniform solid black 4R frame printed on 5R -> seamlessly extends black edge full-bleed
   const solidData = Buffer.alloc(w * h * 4, 255);
@@ -3368,6 +3368,19 @@ test('4R illustrated frames on 5R use clean white margin (no edge smear), unifor
   assert.ok(decSolid5r.data[solLeftIdx] < 30 && decSolid5r.data[solLeftIdx + 1] < 30, 'Uniform dark 4R frame extends cleanly across 5R');
 
   try { fs.unlinkSync(tmpArt); fs.unlinkSync(outArt5r); fs.unlinkSync(tmpSolid); fs.unlinkSync(outSolid5r); } catch (e) {}
+
+  // 1c. Local Print Agent 19899 helper + Kiosk/Mingle/Admin routing & Windows B6 exclusion / STA XPS guard
+  const printClientSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/print-client.js'), 'utf8');
+  const kioskSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/kiosk.js'), 'utf8');
+  const mingleSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/mingle.js'), 'utf8');
+  const agentSrc = fs.readFileSync(path.join(process.cwd(), 'print-agent/mafaza-print-agent.mjs'), 'utf8');
+  assert.match(printClientSrc, /window\.pbTryLocalPrintAgent = tryLocalPrintAgent/);
+  assert.match(printClientSrc, /25000/);
+  assert.doesNotMatch(kioskSrc, /127\.0\.0\.1:19899\/print[\s\S]{0,600}2500\b/, 'Kiosk must not abort local Print Agent at 2500ms');
+  assert.match(kioskSrc, /pbTryLocalPrintAgent/);
+  assert.match(mingleSrc, /pbTryLocalPrintAgent/);
+  assert.match(agentSrc, /CreateXpsDocumentWriter[\s\S]*-Sta/);
+  assert.match(agentSrc, /b6\|jis\|iso\\s\*b/);
 
   // 2. All-in-One Windows ZIP includes updated 5R Print Agent, 5R Print-Bridge-Windows.ps1, and /api/print-agent/script sync
   const aioZip = appBuilder.buildWindowsAllInOneZip('https://mafaza.galipatsistem.com', 'http://192.168.1.10:3000', 'pa_test_key');

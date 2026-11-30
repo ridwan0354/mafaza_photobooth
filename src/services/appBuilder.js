@@ -513,71 +513,142 @@ param(
 Add-Type -AssemblyName System.Drawing
 $img = [System.Drawing.Image]::FromFile($FilePath)
 try {
-  $is5r = ($PaperSize -match '5r|5x7')
+  const is5r = ($PaperSize -match '5r|5x7')
   $wIn = if ($is5r) { 5.0 } else { 4.0 }
   $hIn = if ($is5r) { 7.0 } else { 6.0 }
+  $isLandscape = ($img.Width -gt $img.Height)
+  $excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|iso\\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\\s*[x×\\*]\\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|statement|letter|legal|a4|a5' }
+  $nameRe5r = '5\\s*[x×\\*]\\s*7|13\\s*[x×\\*]\\s*18|127\\s*[x×\\*]\\s*178|130\\s*[x×\\*]\\s*180|5r\\b|(?<![a-z0-9])2l\\b'
+  $nameRe4r = '4\\s*[x×\\*]\\s*6|10\\s*[x×\\*]\\s*15|102\\s*[x×\\*]\\s*152|4r\\b|(?<![a-z0-9])kg\\b|hagaki'
+
+  $pq = $null; $validatedTicket = $null
   try {
     Add-Type -AssemblyName System.Printing -ErrorAction SilentlyContinue
     $psvr = New-Object System.Printing.LocalPrintServer
     $tname = if ($PrinterName -ne "") { $PrinterName } else { (New-Object System.Drawing.Printing.PrintDocument).PrinterSettings.PrinterName }
     $pq = $psvr.GetPrintQueue($tname)
     if ($pq) {
-      $pt = $pq.UserPrintTicket
-      if (-not $pt) { $pt = $pq.DefaultPrintTicket }
-      $caps = $pq.GetPrintCapabilities()
+      $pt = $null
+      try { if ($pq.UserPrintTicket) { $pt = $pq.UserPrintTicket.Clone() } } catch {}
+      if (-not $pt) { try { $pt = $pq.DefaultPrintTicket.Clone() } catch {} }
+      $caps = $null
+      try { $caps = $pq.GetPrintCapabilities() } catch {}
       if ($pt -and $caps -and $caps.PageMediaSizeCapability) {
         $cm = $caps.PageMediaSizeCapability | Where-Object {
-          ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 20 -and [Math]::Abs($_.Height - $hIn * 96) -le 20) -or
-          ($is5r -and ($_.PageMediaSizeName -match '5x7|2L|127x178|13x18')) -or
-          ((-not $is5r) -and ($_.PageMediaSizeName -match '4x6|HagakiPostcard|10x15'))
-        } | Select-Object -First 1
-        if ($cm) { $pt.PageMediaSize = $cm }
-        $pt.PageBorderless = [System.Printing.PageBorderless]::Borderless
-        $pq.UserPrintTicket = $pt
-        $pq.Commit()
+          $n = [string]$_.PageMediaSizeName
+          if ($n -match $excludeRe) { return $false }
+          ($is5r -and ($n -match '5x7|2L|127x178|13x18')) -or
+          ((-not $is5r) -and ($n -match '4x6|HagakiPostcard|10x15')) -or
+          ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 12 -and [Math]::Abs($_.Height - $hIn * 96) -le 12)
+        } | Sort-Object -Property @{ Expression = {
+          $n = [string]$_.PageMediaSizeName
+          $sc = 0
+          if ($is5r -and ($n -match '5x7|2L|127x178|13x18')) { $sc -= 100 }
+          if ((-not $is5r) -and ($n -match '4x6|HagakiPostcard|10x15')) { $sc -= 100 }
+          if ($n -match 'borderless|full|nmgn') { $sc -= 50 }
+          if ($_.Width -gt 0) { $sc += ([Math]::Abs($_.Width - $wIn * 96) + [Math]::Abs($_.Height - $hIn * 96)) }
+          $sc
+        } } | Select-Object -First 1
+        if ($cm) { try { $pt.PageMediaSize = $cm } catch {} }
+        try { $pt.PageOrientation = if ($isLandscape) { [System.Printing.PageOrientation]::Landscape } else { [System.Printing.PageOrientation]::Portrait } } catch {}
+        try { $pt.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
+        try { $pt.CopyCount = [Math]::Max(1, $Copies) } catch {}
+        try {
+          $vr = $pq.MergeAndValidatePrintTicket($pq.DefaultPrintTicket, $pt)
+          if ($vr -and $vr.ValidatedPrintTicket) { $validatedTicket = $vr.ValidatedPrintTicket }
+        } catch { $validatedTicket = $pt }
+        try {
+          $pq.UserPrintTicket = if ($validatedTicket) { $validatedTicket } else { $pt }
+          $pq.Commit()
+        } catch {}
       }
     }
   } catch {}
 
-  $doc = New-Object System.Drawing.Printing.PrintDocument
-  $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
-  if ($PrinterName -ne "") { $doc.PrinterSettings.PrinterName = $PrinterName }
-  $doc.PrinterSettings.Copies = [int16]$Copies
-  $doc.OriginAtMargins = $false
-  $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
-
-  $normalPapers = @(); $swappedPapers = @()
-  foreach ($ps in $doc.PrinterSettings.PaperSizes) {
-    if ($ps.PaperName -match 'envelope|amplop|disc|cd|dvd|roll|card\\s*id') { continue }
-    $okN = ([Math]::Abs($ps.Width - $wIn * 100) -le 18 -and [Math]::Abs($ps.Height - $hIn * 100) -le 18)
-    $okS = ([Math]::Abs($ps.Width - $hIn * 100) -le 18 -and [Math]::Abs($ps.Height - $wIn * 100) -le 18)
-    $ok4 = ((-not $is5r) -and ($ps.PaperName -match '4\\s*[x×]\\s*6|10\\s*[x×]\\s*15|102\\s*[x×]\\s*152|4r\\b|(?<![a-z0-9])kg\\b'))
-    $ok5 = ($is5r -and ($ps.PaperName -match '5\\s*[x×]\\s*7|13\\s*[x×]\\s*18|127\\s*[x×]\\s*178|130\\s*[x×]\\s*180|5r\\b|(?<![a-z0-9])2l\\b'))
-    if ($okN -or $ok4 -or $ok5) { $normalPapers += $ps } elseif ($okS) { $swappedPapers += $ps }
+  $xpsOk = $false
+  if ($pq -and $validatedTicket -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
+    try {
+      Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop
+      $bi = New-Object System.Windows.Media.Imaging.BitmapImage
+      $bi.BeginInit()
+      $bi.UriSource = New-Object System.Uri($FilePath)
+      $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+      $bi.EndInit()
+      $bi.Freeze()
+      $pageW = if ($isLandscape) { [Math]::Max($wIn, $hIn) * 96.0 } else { [Math]::Min($wIn, $hIn) * 96.0 }
+      $pageH = if ($isLandscape) { [Math]::Min($wIn, $hIn) * 96.0 } else { [Math]::Max($wIn, $hIn) * 96.0 }
+      $fp = New-Object System.Windows.Documents.FixedPage
+      $fp.Width = $pageW; $fp.Height = $pageH
+      $fp.Background = [System.Windows.Media.Brushes]::White
+      $wpfImg = New-Object System.Windows.Controls.Image
+      $wpfImg.Source = $bi; $wpfImg.Width = $pageW; $wpfImg.Height = $pageH
+      $wpfImg.Stretch = [System.Windows.Media.Stretch]::Uniform
+      [void]$fp.Children.Add($wpfImg)
+      $sz = New-Object System.Windows.Size($pageW, $pageH)
+      $fp.Measure($sz)
+      $fp.Arrange((New-Object System.Windows.Rect(0, 0, $pageW, $pageH)))
+      $fp.UpdateLayout()
+      $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pq)
+      $writer.Write($fp, $validatedTicket)
+      $xpsOk = $true
+      Write-Output "PRINTED_OK"
+    } catch {}
   }
-  $pool = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers }
-  if ($pool.Count -gt 0) {
-    $chosen = $pool | Where-Object { $_.PaperName -match 'borderless|tanpa\\s*tepi|full|nmgn' } | Select-Object -First 1
-    if (-not $chosen) { $chosen = $pool[0] }
-    $doc.PrinterSettings.DefaultPageSettings.PaperSize = $chosen
-    $doc.DefaultPageSettings.PaperSize = $chosen
-  }
-  $doc.PrinterSettings.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
-  if ($img.Width -gt $img.Height) { $doc.DefaultPageSettings.Landscape = $true } else { $doc.DefaultPageSettings.Landscape = $false }
 
-  $doc.add_PrintPage({
-    param($sender, $e)
-    $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    $pw = [single]$e.PageBounds.Width; $ph = [single]$e.PageBounds.Height
-    $mx = [single]$e.PageSettings.HardMarginX; $my = [single]$e.PageSettings.HardMarginY
-    $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height)
-    $w = [single]($img.Width * $ratio); $h = [single]($img.Height * $ratio)
-    $x = [single](($pw - $w) / 2 - $mx); $y = [single](($ph - $h) / 2 - $my)
-    $e.Graphics.DrawImage($img, $x, $y, $w, $h)
-    $e.HasMorePages = $false
-  })
-  $doc.Print()
-  Write-Output "PRINTED_OK"
+  if (-not $xpsOk) {
+    $doc = New-Object System.Drawing.Printing.PrintDocument
+    $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+    if ($PrinterName -ne "") { $doc.PrinterSettings.PrinterName = $PrinterName }
+    $doc.PrinterSettings.Copies = [int16]$Copies
+    $doc.OriginAtMargins = $false
+    $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
+
+    $normalPapers = @(); $swappedPapers = @()
+    foreach ($ps in $doc.PrinterSettings.PaperSizes) {
+      if ($ps.PaperName -match $excludeRe) { continue }
+      $okN = ([Math]::Abs($ps.Width - $wIn * 100) -le 10 -and [Math]::Abs($ps.Height - $hIn * 100) -le 10)
+      $okS = ([Math]::Abs($ps.Width - $hIn * 100) -le 10 -and [Math]::Abs($ps.Height - $wIn * 100) -le 10)
+      $ok4 = ((-not $is5r) -and ($ps.PaperName -match $nameRe4r))
+      $ok5 = ($is5r -and ($ps.PaperName -match $nameRe5r))
+      if ($okN -or $ok4 -or $ok5) { $normalPapers += $ps } elseif ($okS) { $swappedPapers += $ps }
+    }
+    $pool = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers }
+    $chosen = $null
+    if ($pool.Count -gt 0) {
+      $chosen = $pool | Sort-Object -Property @{ Expression = {
+        $sc = 0; $n = [string]$_.PaperName
+        if ($is5r -and ($n -match $nameRe5r)) { $sc -= 200 }
+        if ((-not $is5r) -and ($n -match $nameRe4r)) { $sc -= 200 }
+        if ($n -match 'borderless|tanpa\\s*tepi|full|nmgn') { $sc -= 80 }
+        $sc += ([Math]::Abs($_.Width - $wIn * 100) + [Math]::Abs($_.Height - $hIn * 100))
+        $sc
+      } } | Select-Object -First 1
+      $doc.PrinterSettings.DefaultPageSettings.PaperSize = $chosen
+      $doc.DefaultPageSettings.PaperSize = $chosen
+    }
+    $doc.PrinterSettings.DefaultPageSettings.Landscape = $isLandscape
+    $doc.DefaultPageSettings.Landscape = $isLandscape
+    $doc.add_QueryPageSettings({
+      param($s, $q)
+      if ($chosen) { $q.PageSettings.PaperSize = $chosen }
+      $q.PageSettings.Landscape = $isLandscape
+      $q.PageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
+    })
+
+    $doc.add_PrintPage({
+      param($sender, $e)
+      $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $pw = [single]$e.PageBounds.Width; $ph = [single]$e.PageBounds.Height
+      $mx = [single]$e.PageSettings.HardMarginX; $my = [single]$e.PageSettings.HardMarginY
+      $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height)
+      $w = [single]($img.Width * $ratio); $h = [single]($img.Height * $ratio)
+      $x = [single](($pw - $w) / 2 - $mx); $y = [single](($ph - $h) / 2 - $my)
+      $e.Graphics.DrawImage($img, $x, $y, $w, $h)
+      $e.HasMorePages = $false
+    })
+    $doc.Print()
+    Write-Output "PRINTED_OK"
+  }
 } finally {
   $img.Dispose()
 }
@@ -800,6 +871,7 @@ if not defined NODE_BIN (
 )
 
 :loop
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { $cfg = Get-Content -Raw 'config.json' | ConvertFrom-Json; if ($cfg.server -and $cfg.key) { $u = $cfg.server.TrimEnd('/') + '/api/print-agent/script'; $txt = Invoke-RestMethod -Uri $u -Headers @{ 'x-agent-key' = $cfg.key } -TimeoutSec 4; if ($txt -and $txt.Length -gt 2000 -and $txt -match 'resolvePrinter') { Set-Content -Path 'mafaza-print-agent.mjs' -Value $txt -Encoding UTF8 } } } catch {}" >nul 2>&1
 "%NODE_BIN%" mafaza-print-agent.mjs
 echo.
 echo Print Agent berhenti. Memulai ulang dalam 5 detik... (tutup jendela ini untuk keluar)
