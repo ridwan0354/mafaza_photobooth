@@ -4392,14 +4392,13 @@ window.showEventQrModal = showEventQrModal;
 window.closeEventQrModal = closeEventQrModal;
 window.copyEventQrGalleryLink = copyEventQrGalleryLink;
 
-let adminPrintBusy = false;
+let adminPrintChain = Promise.resolve();
 
 // Helper terpadu: jika Print Agent berjalan langsung di laptop yang sama (127.0.0.1:19899),
 // cetak seketika via jalur lokal JPEG cepat & tandai completedLocally=true agar tidak dobel/delay.
-async function dispatchAdminServerOrFastLocalPrint({ assetId, printJobId, imgSrc, copies, paperSize, paperLabel, paperConfirmed }) {
-  if (adminPrintBusy) return;
-  adminPrintBusy = true;
-  try {
+function dispatchAdminServerOrFastLocalPrint(params) {
+  const run = async () => {
+    const { assetId, printJobId, imgSrc, copies, paperSize, paperLabel, paperConfirmed } = params;
     const canLocalFast = (paperLabel !== '5R' || paperConfirmed)
       && typeof window.pbIsLocalPrintAgentOnline === 'function'
       && await window.pbIsLocalPrintAgentOnline();
@@ -4414,6 +4413,7 @@ async function dispatchAdminServerOrFastLocalPrint({ assetId, printJobId, imgSrc
         const localRes = await window.pbPrintWithLocalAgentFallback({
           imageUrl: imgSrc,
           copies,
+          precheckedAgentOnline: true,
           job: { sheetUrl, paperSize, paperWidthIn: is5r ? 5 : 4, paperHeightIn: is5r ? 7 : 6, borderless: true }
         });
         if (localRes && localRes.mode === 'local-agent') {
@@ -4457,9 +4457,10 @@ async function dispatchAdminServerOrFastLocalPrint({ assetId, printJobId, imgSrc
     loadPrintJobs();
     loadRecentPhotos();
     return printJob;
-  } finally {
-    adminPrintBusy = false;
-  }
+  };
+  const queued = adminPrintChain.then(run, run);
+  adminPrintChain = queued.catch(() => {});
+  return queued;
 }
 
 async function executeModalReprint() {
@@ -5402,9 +5403,33 @@ async function confirmAdminPaper5R() {
     confirmBtn.innerText = '⏳ Mengirim ke Printer 5R...';
   }
   try {
+    let printedLocallyFast = false;
+    const canLocalFast = typeof window.pbIsLocalPrintAgentOnline === 'function'
+      && typeof window.pbPrintWithLocalAgentFallback === 'function'
+      && await window.pbIsLocalPrintAgentOnline();
+    if (canLocalFast) {
+      const localRes = await window.pbPrintWithLocalAgentFallback({
+        imageUrl: (job && job.media_url) || `/api/print-jobs/${encodeURIComponent(jobId)}/sheet?paperSize=5x7&format=jpg`,
+        copies: (job && job.copies) || 1,
+        precheckedAgentOnline: true,
+        job: {
+          printJobId: jobId,
+          sheetUrl: `/api/print-jobs/${encodeURIComponent(jobId)}/sheet?paperSize=5x7&format=jpg`,
+          paperSize: '5x7',
+          paperWidthIn: 5,
+          paperHeightIn: 7,
+          borderless: true
+        }
+      });
+      if (localRes && localRes.mode === 'local-agent') {
+        printedLocallyFast = true;
+      }
+    }
+
     const res = await fetch(`/api/print-jobs/${encodeURIComponent(jobId)}/confirm-paper`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ completedLocally: printedLocallyFast })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Gagal mengonfirmasi kertas 5R');
@@ -5414,17 +5439,19 @@ async function confirmAdminPaper5R() {
     activePaperConfirmJobId = null;
     adminSeenJobIds.add(jobId);
 
-    if (data.dispatchedToOs || data.awaitingAgent) {
-      window.pbToast(`✅ Kertas 5R dikonfirmasi! Mencetak ${data.copies || 1} lembar 5R otomatis di printer.`, 'ok', 4000);
-    } else if (window.pbPrintViaBrowser) {
-      window.pbToast(`✅ Kertas 5R dikonfirmasi! Membuka dialog cetak 5R (${data.copies || 1} lbr)...`, 'ok', 3200);
-      await window.pbPrintViaBrowser({
-        imageUrl: (job && job.media_url) || data.sheetUrl,
-        copies: data.copies || 1,
-        job: { ...data, printJobId: jobId, paperWidthIn: 5, paperHeightIn: 7, borderless: true }
-      });
+    if (!printedLocallyFast) {
+      if (data.dispatchedToOs || data.awaitingAgent) {
+        window.pbToast(`✅ Kertas 5R dikonfirmasi! Mencetak ${data.copies || 1} lembar 5R otomatis di printer.`, 'ok', 4000);
+      } else if (window.pbPrintViaBrowser) {
+        window.pbToast(`✅ Kertas 5R dikonfirmasi! Membuka dialog cetak 5R (${data.copies || 1} lbr)...`, 'ok', 3200);
+        await window.pbPrintViaBrowser({
+          imageUrl: (job && job.media_url) || data.sheetUrl,
+          copies: data.copies || 1,
+          job: { ...data, printJobId: jobId, paperWidthIn: 5, paperHeightIn: 7, borderless: true }
+        });
+      }
     }
-    await loadPrintJobs();
+    loadPrintJobs();
   } catch (err) {
     window.pbToast(`Gagal konfirmasi 5R: ${err.message}`, 'error');
     if (confirmBtn) {

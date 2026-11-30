@@ -434,7 +434,7 @@ try {
             if ($n -match $excludeRe) { return $false }
             ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or
             ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) -or
-            ($_.Width -gt 0 -and [math]::Abs($_.Width - $wIn * 96) -le 12 -and [math]::Abs($_.Height - $hIn * 96) -le 12)
+            ($_.Width -gt 0 -and [math]::Abs($_.Width - $wIn * 96) -le 18 -and [math]::Abs($_.Height - $hIn * 96) -le 18)
           } | Sort-Object -Property @{ Expression = {
             $n = [string]$_.PageMediaSizeName
             $score = 0
@@ -446,9 +446,8 @@ try {
           } } | Select-Object -First 1
           if ($capMatch) { try { $pticket.PageMediaSize = $capMatch } catch {} }
         }
-        try {
-          $pticket.PageOrientation = if ($isLandscape) { [System.Printing.PageOrientation]::Landscape } else { [System.Printing.PageOrientation]::Portrait }
-        } catch {}
+        # Selalu gunakan Portrait di PrintTicket XPS & rotasi bitmap lanskap 90° agar anti double-rotate di driver Epson
+        try { $pticket.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
         if ($borderless) {
           try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
         }
@@ -471,9 +470,23 @@ try {
     }
   } catch {}
 
+  # Verifikasi ketat bahwa driver benar-benar menerima ukuran kertas yang diminta (cegah 5R dicetak di tiket 4x6!)
+  $ticketPaperOk = $false
+  $ticketW = $wIn * 96.0
+  $ticketH = $hIn * 96.0
+  if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
+    $tw = [double]$validatedTicket.PageMediaSize.Width
+    $th = [double]$validatedTicket.PageMediaSize.Height
+    if (([math]::Abs($tw - $wIn * 96.0) -le 20) -and ([math]::Abs($th - $hIn * 96.0) -le 20)) {
+      $ticketPaperOk = $true
+      $ticketW = $tw
+      $ticketH = $th
+    }
+  }
+
   # Jalur utama Windows 10/11 (STA): XPS DocumentWriter mengirimkan PrintTicket 5R + Borderless langsung per-job ke driver
   $xpsOk = $false
-  if ($pqueue -and $validatedTicket -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
+  if ($pqueue -and $validatedTicket -and $ticketPaperOk -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
     try {
       Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop
       $bi = New-Object System.Windows.Media.Imaging.BitmapImage
@@ -483,28 +496,33 @@ try {
       $bi.EndInit()
       $bi.Freeze()
 
-      $pageW = if ($isLandscape) { [math]::Max($wIn, $hIn) * 96.0 } else { [math]::Min($wIn, $hIn) * 96.0 }
-      $pageH = if ($isLandscape) { [math]::Min($wIn, $hIn) * 96.0 } else { [math]::Max($wIn, $hIn) * 96.0 }
+      $srcBmp = $bi
+      if ($isLandscape) {
+        $tb = New-Object System.Windows.Media.Imaging.TransformedBitmap($bi, (New-Object System.Windows.Media.RotateTransform(90)))
+        $tb.Freeze()
+        $srcBmp = $tb
+      }
+
       $fp = New-Object System.Windows.Documents.FixedPage
-      $fp.Width = $pageW
-      $fp.Height = $pageH
+      $fp.Width = $ticketW
+      $fp.Height = $ticketH
       $fp.Background = [System.Windows.Media.Brushes]::White
 
       $wpfImg = New-Object System.Windows.Controls.Image
-      $wpfImg.Source = $bi
-      $wpfImg.Width = $pageW
-      $wpfImg.Height = $pageH
-      $wpfImg.Stretch = [System.Windows.Media.Stretch]::Uniform
+      $wpfImg.Source = $srcBmp
+      $wpfImg.Width = $ticketW
+      $wpfImg.Height = $ticketH
+      $wpfImg.Stretch = [System.Windows.Media.Stretch]::Fill
       [void]$fp.Children.Add($wpfImg)
-      $sz = New-Object System.Windows.Size($pageW, $pageH)
+      $sz = New-Object System.Windows.Size($ticketW, $ticketH)
       $fp.Measure($sz)
-      $fp.Arrange((New-Object System.Windows.Rect(0, 0, $pageW, $pageH)))
+      $fp.Arrange((New-Object System.Windows.Rect(0, 0, $ticketW, $ticketH)))
       $fp.UpdateLayout()
 
       $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pqueue)
       $writer.Write($fp, $validatedTicket)
       $xpsOk = $true
-      Write-Output "WIN_SPOOL_OK XPS $($pageW)x$($pageH)"
+      Write-Output "WIN_SPOOL_OK XPS paper=$($validatedTicket.PageMediaSize.PageMediaSizeName) $([math]::Round($ticketW))x$([math]::Round($ticketH))"
     } catch {}
   }
 
@@ -523,8 +541,8 @@ try {
       if ($ps.PaperName -match $excludeRe) { continue }
       $okName4R = ($ps.PaperName -match $nameRe4r)
       $okName5R = ($ps.PaperName -match $nameRe5r)
-      $okNormal = ([math]::Abs($ps.Width - $wIn * 100) -le 10) -and ([math]::Abs($ps.Height - $hIn * 100) -le 10)
-      $okSwap   = ([math]::Abs($ps.Width - $hIn * 100) -le 10) -and ([math]::Abs($ps.Height - $wIn * 100) -le 10)
+      $okNormal = ([math]::Abs($ps.Width - $wIn * 100) -le 15) -and ([math]::Abs($ps.Height - $hIn * 100) -le 15)
+      $okSwap   = ([math]::Abs($ps.Width - $hIn * 100) -le 15) -and ([math]::Abs($ps.Height - $wIn * 100) -le 15)
       if (($want4r -and $okName4R) -or ($want5r -and $okName5R) -or $okNormal) { $normalPapers += $ps }
       elseif ($okSwap) { $swappedPapers += $ps }
     }
@@ -630,7 +648,9 @@ async function printWindows(file, job, printer) {
       }
     });
     if (!/WIN_SPOOL_OK/.test(stdout)) throw new Error('Windows spooler tidak mengonfirmasi cetak');
-    return { spoolerId: null, notes: [] };
+    const infoLine = stdout.split(/\r?\n/).find((l) => l.includes('WIN_SPOOL_OK'));
+    if (infoLine) log(`   ↳ ${infoLine.trim()}`);
+    return { spoolerId: null, notes: infoLine ? [infoLine.trim()] : [] };
   } finally {
     fs.unlink(scriptPath, () => {});
   }
@@ -772,6 +792,36 @@ async function tick() {
   }
 }
 
+function detectLocalImageOrientation(buf) {
+  try {
+    if (!buf || buf.length < 24) return null;
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      const w = buf.readUInt32BE(16);
+      const h = buf.readUInt32BE(20);
+      if (w > 0 && h > 0) return w > h ? 'landscape' : 'portrait';
+    }
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      let off = 2;
+      while (off + 9 < buf.length) {
+        if (buf[off] !== 0xff) { off++; continue; }
+        const marker = buf[off + 1];
+        if (marker === 0xd9 || marker === 0xda) break;
+        if (marker >= 0xc0 && marker <= 0xc3) {
+          const h = buf.readUInt16BE(off + 5);
+          const w = buf.readUInt16BE(off + 7);
+          if (w > 0 && h > 0) return w > h ? 'landscape' : 'portrait';
+          break;
+        }
+        if (off + 4 > buf.length) break;
+        const len = buf.readUInt16BE(off + 2);
+        if (len < 2) break;
+        off += 2 + len;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
 async function executeLocalPrintJob(payload) {
   if (!printersCache.length) {
     printersCache = await listPrinters();
@@ -780,6 +830,14 @@ async function executeLocalPrintJob(payload) {
   const rawPaper = String(payload.paperSize || '4x6');
   const paperWidthIn = Number(payload.paperWidthIn) || (rawPaper === '5x7' ? 5 : (rawPaper === '6x8' ? 6 : (rawPaper === 'A4' ? 8.27 : 4)));
   const paperHeightIn = Number(payload.paperHeightIn) || (rawPaper === '5x7' ? 7 : (rawPaper === '6x8' ? 8 : (rawPaper === 'A4' ? 11.69 : 6)));
+
+  const dataUrl = String(payload.imageDataUrl || '');
+  const m = dataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+  if (!m) throw new Error('Format gambar print lokal tidak valid');
+  const ext = m[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+  const imgBuf = Buffer.from(m[2], 'base64');
+  const detectedOrient = detectLocalImageOrientation(imgBuf);
+
   const job = {
     id: `local_${Date.now()}`,
     copies: Math.max(1, Math.min(20, parseInt(payload.copies, 10) || 1)),
@@ -789,7 +847,7 @@ async function executeLocalPrintJob(payload) {
       paperSize: rawPaper,
       paperWidthIn,
       paperHeightIn,
-      orientation: payload.orientation || 'portrait',
+      orientation: detectedOrient || payload.orientation || 'portrait',
       mediaType: payload.mediaType || 'photographic-glossy',
       borderless: payload.borderless !== false,
       highDpi: payload.highDpi !== false
@@ -798,24 +856,25 @@ async function executeLocalPrintJob(payload) {
   const printer = resolvePrinter(printersCache, job.options);
   if (!printer) throw new Error('Tidak ada printer terpasang di laptop ini');
 
-  const dataUrl = String(payload.imageDataUrl || '');
-  const m = dataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
-  if (!m) throw new Error('Format gambar print lokal tidak valid');
-  const ext = m[1].toLowerCase() === 'png' ? 'png' : 'jpg';
   const file = path.join(os.tmpdir(), `mafaza_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`);
-  fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
-  log(`🔌 [LOCAL PRINT] ${job.copies}× ${rawPaper} -> "${printer.name}"`);
-  try {
-    const result = await enqueueOsPrint(() => (
-      PLATFORM === 'win32'
-        ? printWindows(file, job, printer)
-        : printUnix(file, job, printer)
-    ));
-    log(`   ✅ [LOCAL PRINT] Sukses ke ${printer.name}`);
-    return { ok: true, printerName: printer.name, spoolerId: result.spoolerId, notes: result.notes };
-  } finally {
-    fs.unlink(file, () => {});
-  }
+  fs.writeFileSync(file, imgBuf);
+  log(`🔌 [LOCAL PRINT] ${job.copies}× ${rawPaper} (${job.options.orientation}) -> "${printer.name}"`);
+
+  // Masukkan ke antrean FIFO OS print secara non-blocking agar browser Admin & Kiosk langsung merespons <30ms tanpa blokir klik berikutnya
+  enqueueOsPrint(async () => {
+    try {
+      const result = PLATFORM === 'win32'
+        ? await printWindows(file, job, printer)
+        : await printUnix(file, job, printer);
+      log(`   ✅ [LOCAL PRINT] Sukses ke ${printer.name}${result.notes && result.notes.length ? ' (' + result.notes.join(', ') + ')' : ''}`);
+    } catch (err) {
+      log(`   ❌ [LOCAL PRINT] Gagal ke ${printer.name}: ${err.message}`);
+    } finally {
+      fs.unlink(file, () => {});
+    }
+  });
+
+  return { ok: true, queued: true, printerName: printer.name };
 }
 
 function startLocalPrintBridge() {

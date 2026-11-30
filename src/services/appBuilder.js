@@ -550,7 +550,7 @@ try {
           $sc
         } } | Select-Object -First 1
         if ($cm) { try { $pt.PageMediaSize = $cm } catch {} }
-        try { $pt.PageOrientation = if ($isLandscape) { [System.Printing.PageOrientation]::Landscape } else { [System.Printing.PageOrientation]::Portrait } } catch {}
+        try { $pt.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
         try { $pt.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
         try { $pt.CopyCount = [Math]::Max(1, $Copies) } catch {}
         try {
@@ -565,8 +565,17 @@ try {
     }
   } catch {}
 
+  $ticketPaperOk = $false
+  $ticketW = $wIn * 96.0; $ticketH = $hIn * 96.0
+  if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
+    $tw = [double]$validatedTicket.PageMediaSize.Width; $th = [double]$validatedTicket.PageMediaSize.Height
+    if (([Math]::Abs($tw - $wIn * 96.0) -le 20) -and ([Math]::Abs($th - $hIn * 96.0) -le 20)) {
+      $ticketPaperOk = $true; $ticketW = $tw; $ticketH = $th
+    }
+  }
+
   $xpsOk = $false
-  if ($pq -and $validatedTicket -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
+  if ($pq -and $validatedTicket -and $ticketPaperOk -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
     try {
       Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop
       $bi = New-Object System.Windows.Media.Imaging.BitmapImage
@@ -575,18 +584,22 @@ try {
       $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
       $bi.EndInit()
       $bi.Freeze()
-      $pageW = if ($isLandscape) { [Math]::Max($wIn, $hIn) * 96.0 } else { [Math]::Min($wIn, $hIn) * 96.0 }
-      $pageH = if ($isLandscape) { [Math]::Min($wIn, $hIn) * 96.0 } else { [Math]::Max($wIn, $hIn) * 96.0 }
+      $srcBmp = $bi
+      if ($isLandscape) {
+        $tb = New-Object System.Windows.Media.Imaging.TransformedBitmap($bi, (New-Object System.Windows.Media.RotateTransform(90)))
+        $tb.Freeze()
+        $srcBmp = $tb
+      }
       $fp = New-Object System.Windows.Documents.FixedPage
-      $fp.Width = $pageW; $fp.Height = $pageH
+      $fp.Width = $ticketW; $fp.Height = $ticketH
       $fp.Background = [System.Windows.Media.Brushes]::White
       $wpfImg = New-Object System.Windows.Controls.Image
-      $wpfImg.Source = $bi; $wpfImg.Width = $pageW; $wpfImg.Height = $pageH
-      $wpfImg.Stretch = [System.Windows.Media.Stretch]::Uniform
+      $wpfImg.Source = $srcBmp; $wpfImg.Width = $ticketW; $wpfImg.Height = $ticketH
+      $wpfImg.Stretch = [System.Windows.Media.Stretch]::Fill
       [void]$fp.Children.Add($wpfImg)
-      $sz = New-Object System.Windows.Size($pageW, $pageH)
+      $sz = New-Object System.Windows.Size($ticketW, $ticketH)
       $fp.Measure($sz)
-      $fp.Arrange((New-Object System.Windows.Rect(0, 0, $pageW, $pageH)))
+      $fp.Arrange((New-Object System.Windows.Rect(0, 0, $ticketW, $ticketH)))
       $fp.UpdateLayout()
       $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pq)
       $writer.Write($fp, $validatedTicket)
@@ -606,8 +619,8 @@ try {
     $normalPapers = @(); $swappedPapers = @()
     foreach ($ps in $doc.PrinterSettings.PaperSizes) {
       if ($ps.PaperName -match $excludeRe) { continue }
-      $okN = ([Math]::Abs($ps.Width - $wIn * 100) -le 10 -and [Math]::Abs($ps.Height - $hIn * 100) -le 10)
-      $okS = ([Math]::Abs($ps.Width - $hIn * 100) -le 10 -and [Math]::Abs($ps.Height - $wIn * 100) -le 10)
+      $okN = ([Math]::Abs($ps.Width - $wIn * 100) -le 15 -and [Math]::Abs($ps.Height - $hIn * 100) -le 15)
+      $okS = ([Math]::Abs($ps.Width - $hIn * 100) -le 15 -and [Math]::Abs($ps.Height - $wIn * 100) -le 15)
       $ok4 = ((-not $is5r) -and ($ps.PaperName -match $nameRe4r))
       $ok5 = ($is5r -and ($ps.PaperName -match $nameRe5r))
       if ($okN -or $ok4 -or $ok5) { $normalPapers += $ps } elseif ($okS) { $swappedPapers += $ps }

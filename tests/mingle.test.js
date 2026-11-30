@@ -3524,10 +3524,17 @@ test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recor
   assert.match(agentSrc, /\/sheet\?format=jpg/);
   assert.match(agentSrc, /timeoutMs:\s*30000/);
   assert.match(agentSrc, /function enqueueOsPrint\(/);
+  assert.match(agentSrc, /\$ticketPaperOk = \$true/);
+  assert.match(agentSrc, /TransformedBitmap[\s\S]*RotateTransform\(90\)/);
+  assert.match(agentSrc, /detectLocalImageOrientation/);
+  assert.match(agentSrc, /queued:\s*true/);
   assert.match(printSvcSrc, /AGENT_ONLINE_WINDOW_MS = 65000/);
+  assert.match(printSvcSrc, /\$ticketPaperOk = \$true/);
   assert.match(adminSrc, /dispatchAdminServerOrFastLocalPrint/);
   assert.match(adminSrc, /completedLocally:\s*printedLocallyFast/);
+  assert.match(adminSrc, /precheckedAgentOnline:\s*true/);
   assert.match(clientSrc, /browser-printed[\s\S]*window\.print\(\)/);
+  assert.match(clientSrc, /skipStatusCheck:\s*true/);
 });
 
 test('Hard Refresh button (Ctrl+Shift+R equivalent) exists across Admin, Kiosk, and Mingle and clears SW caches cleanly', async () => {

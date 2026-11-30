@@ -778,7 +778,7 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
                   if ($n -match $excludeRe) { return $false }
                   ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or
                   ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) -or
-                  ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 12 -and [Math]::Abs($_.Height - $hIn * 96) -le 12)
+                  ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 18 -and [Math]::Abs($_.Height - $hIn * 96) -le 18)
                 } | Sort-Object -Property @{ Expression = {
                   $n = [string]$_.PageMediaSizeName;
                   $sc = 0;
@@ -790,7 +790,7 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
                 } } | Select-Object -First 1;
                 if ($capMatch) { try { $pticket.PageMediaSize = $capMatch } catch {} }
               }
-              try { $pticket.PageOrientation = if ($isLandscape) { [System.Printing.PageOrientation]::Landscape } else { [System.Printing.PageOrientation]::Portrait } } catch {}
+              try { $pticket.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
               try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
               try { $pticket.CopyCount = $copies } catch {}
               try {
@@ -805,8 +805,17 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
           }
         } catch {}
 
+        $ticketPaperOk = $false;
+        $ticketW = $wIn * 96.0; $ticketH = $hIn * 96.0;
+        if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
+          $tw = [double]$validatedTicket.PageMediaSize.Width; $th = [double]$validatedTicket.PageMediaSize.Height;
+          if (([Math]::Abs($tw - $wIn * 96.0) -le 20) -and ([Math]::Abs($th - $hIn * 96.0) -le 20)) {
+            $ticketPaperOk = $true; $ticketW = $tw; $ticketH = $th;
+          }
+        }
+
         $xpsOk = $false;
-        if ($pqueue -and $validatedTicket -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
+        if ($pqueue -and $validatedTicket -and $ticketPaperOk -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
           try {
             Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop;
             $bi = New-Object System.Windows.Media.Imaging.BitmapImage;
@@ -815,18 +824,22 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
             $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad;
             $bi.EndInit();
             $bi.Freeze();
-            $pageW = if ($isLandscape) { [Math]::Max($wIn, $hIn) * 96.0 } else { [Math]::Min($wIn, $hIn) * 96.0 };
-            $pageH = if ($isLandscape) { [Math]::Min($wIn, $hIn) * 96.0 } else { [Math]::Max($wIn, $hIn) * 96.0 };
+            $srcBmp = $bi;
+            if ($isLandscape) {
+              $tb = New-Object System.Windows.Media.Imaging.TransformedBitmap($bi, (New-Object System.Windows.Media.RotateTransform(90)));
+              $tb.Freeze();
+              $srcBmp = $tb;
+            }
             $fp = New-Object System.Windows.Documents.FixedPage;
-            $fp.Width = $pageW; $fp.Height = $pageH;
+            $fp.Width = $ticketW; $fp.Height = $ticketH;
             $fp.Background = [System.Windows.Media.Brushes]::White;
             $wpfImg = New-Object System.Windows.Controls.Image;
-            $wpfImg.Source = $bi; $wpfImg.Width = $pageW; $wpfImg.Height = $pageH;
-            $wpfImg.Stretch = [System.Windows.Media.Stretch]::Uniform;
+            $wpfImg.Source = $srcBmp; $wpfImg.Width = $ticketW; $wpfImg.Height = $ticketH;
+            $wpfImg.Stretch = [System.Windows.Media.Stretch]::Fill;
             [void]$fp.Children.Add($wpfImg);
-            $sz = New-Object System.Windows.Size($pageW, $pageH);
+            $sz = New-Object System.Windows.Size($ticketW, $ticketH);
             $fp.Measure($sz);
-            $fp.Arrange((New-Object System.Windows.Rect(0, 0, $pageW, $pageH)));
+            $fp.Arrange((New-Object System.Windows.Rect(0, 0, $ticketW, $ticketH)));
             $fp.UpdateLayout();
             $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pqueue);
             $writer.Write($fp, $validatedTicket);
@@ -845,8 +858,8 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
           $normalPapers = @(); $swappedPapers = @();
           foreach ($ps in $doc.PrinterSettings.PaperSizes) {
             if ($ps.PaperName -match $excludeRe) { continue }
-            $okNorm = ([Math]::Abs($ps.Width - $targetW) -le 10 -and [Math]::Abs($ps.Height - $targetH) -le 10);
-            $okSwap = ([Math]::Abs($ps.Width - $targetH) -le 10 -and [Math]::Abs($ps.Height - $targetW) -le 10);
+            $okNorm = ([Math]::Abs($ps.Width - $targetW) -le 15 -and [Math]::Abs($ps.Height - $targetH) -le 15);
+            $okSwap = ([Math]::Abs($ps.Width - $targetH) -le 15 -and [Math]::Abs($ps.Height - $targetW) -le 15);
             $ok5r = ($want5r -and ($ps.PaperName -match $nameRe5r));
             $ok4r = ($want4r -and ($ps.PaperName -match $nameRe4r));
             if ($okNorm -or $ok5r -or $ok4r) { $normalPapers += $ps }
@@ -1152,7 +1165,7 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
   };
 }
 
-export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null) {
+export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null, extraOptions = {}) {
   const job = db.prepare(`
     SELECT pj.*, ma.file_path
     FROM print_jobs pj
@@ -1161,12 +1174,13 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null) {
   `).get(printJobId, tenantId);
   if (!job) throw new Error('Job cetak tidak ditemukan');
 
+  const completedLocally = Boolean(extraOptions && extraOptions.completedLocally);
   const options = parseJson(job.options_json || '{}', {});
   options.requiresPaperConfirm = false;
   options.paperConfirmedAt = new Date().toISOString();
 
-  db.prepare("UPDATE print_jobs SET state = 'queued', options_json = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(JSON.stringify(options), printJobId);
+  db.prepare("UPDATE print_jobs SET state = ?, options_json = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(completedLocally ? 'completed' : 'queued', JSON.stringify(options), printJobId);
 
   const isSimulator = /simulator|virtual/i.test(options.printerName || '') || /simulator|virtual/i.test(options.driverName || '');
   let absFilePath = null;
@@ -1176,7 +1190,7 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null) {
   }
 
   let dispatchedToOs = false;
-  if (absFilePath && !isSimulator) {
+  if (!completedLocally && absFilePath && !isSimulator) {
     const sheetOrientation = options.orientation || detectImageOrientation(absFilePath);
     const disp = dispatchPrintJobToOs(
       printJobId,
@@ -1189,7 +1203,7 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null) {
     dispatchedToOs = disp.dispatchedToOs;
   }
 
-  const awaitingAgent = !dispatchedToOs && !isSimulator && isAgentOnline(tenantId);
+  const awaitingAgent = !completedLocally && !dispatchedToOs && !isSimulator && isAgentOnline(tenantId);
 
   if (operatorId) {
     try {

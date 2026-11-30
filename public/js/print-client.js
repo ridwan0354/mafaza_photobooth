@@ -429,9 +429,11 @@
     }
   }
 
-  async function tryLocalPrintAgent(payload = {}) {
-    const online = await isLocalPrintAgentOnline();
-    if (!online) return { ok: false, reason: 'agent-offline' };
+  async function tryLocalPrintAgent(payload = {}, opts = {}) {
+    if (!opts || !opts.skipStatusCheck) {
+      const online = await isLocalPrintAgentOnline();
+      if (!online) return { ok: false, reason: 'agent-offline' };
+    }
 
     const defaults = readLocalPrinterOptions();
     const rawPaper = String(payload.paperSize || '4x6');
@@ -471,7 +473,7 @@
     return { ok: false, reason: 'agent-timeout' };
   }
 
-  async function printWithLocalAgentFallback({ imageUrl = null, imageDataUrl = null, copies = 1, job = null, toastMessage = null } = {}) {
+  async function printWithLocalAgentFallback({ imageUrl = null, imageDataUrl = null, copies = 1, job = null, toastMessage = null, precheckedAgentOnline = null } = {}) {
     const paper = await resolvePaper(job);
     const src = imageDataUrl || ((job && job.sheetUrl) ? job.sheetUrl : imageUrl);
     if (!src) {
@@ -479,7 +481,7 @@
       return { mode: 'error' };
     }
     const rawPaper = (job && job.paperSize) || ((Math.min(paper.w, paper.h) >= 4.9 && Math.max(paper.w, paper.h) >= 6.9) ? '5x7' : '4x6');
-    const online = await isLocalPrintAgentOnline();
+    const online = precheckedAgentOnline !== null ? Boolean(precheckedAgentOnline) : await isLocalPrintAgentOnline();
     if (online) {
       const resolvedDataUrl = imageDataUrl || await resolveImageDataUrl(src);
       if (resolvedDataUrl) {
@@ -492,7 +494,7 @@
           paperHeightIn: (job && job.paperHeightIn) || paper.h,
           orientation,
           borderless: (job && job.borderless !== undefined) ? job.borderless : paper.borderless
-        });
+        }, { skipStatusCheck: true });
         if (agentRes.ok) {
           const paperLabel = rawPaper === '5x7' ? '5R' : (rawPaper === '2x6' ? 'Strip 2×6' : '4R');
           toast(toastMessage || `⚡ ${copies}× ${paperLabel} langsung dicetak via Print Agent (${agentRes.printerName})`);

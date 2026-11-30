@@ -1626,7 +1626,8 @@ apiRouter.post('/print-jobs/:id/reprint', authMiddleware(), (req, res) => {
 
 apiRouter.post('/print-jobs/:id/confirm-paper', authMiddleware(), (req, res) => {
   try {
-    const result = printService.confirmPrintJobPaper(req.params.id, req.user.tenantId, req.user.userId);
+    const completedLocally = req.body?.completedLocally === true || req.body?.completedLocally === 'true';
+    const result = printService.confirmPrintJobPaper(req.params.id, req.user.tenantId, req.user.userId, { completedLocally });
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
