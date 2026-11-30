@@ -546,6 +546,47 @@
     });
   };
 
+  // Hard Refresh setara Ctrl+Shift+R untuk touchscreen, MacBook, iPad, dan Tablet Android:
+  // membersihkan cache Service Worker & unregister SW tanpa menghapus data offline/token lokal, lalu memuat ulang dari server.
+  window.pbHardReloadApp = async function pbHardReloadApp(btnEl = null) {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.dataset.origHtml = btnEl.innerHTML;
+      btnEl.innerHTML = '⏳ Memuat...';
+    }
+    try {
+      const tasks = [];
+      if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+        tasks.push(
+          caches.keys()
+            .then((keys) => Promise.all(keys.map((k) => caches.delete(k).catch(() => false))))
+            .catch(() => {})
+        );
+      }
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        tasks.push(
+          navigator.serviceWorker.getRegistrations()
+            .then((regs) => Promise.all(regs.map((r) => r.unregister().catch(() => false))))
+            .catch(() => {})
+        );
+      }
+      if (tasks.length > 0) {
+        await Promise.race([
+          Promise.all(tasks),
+          new Promise((resolve) => setTimeout(resolve, 1500))
+        ]);
+      }
+    } catch (e) {}
+
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('_r', String(Date.now()));
+      window.location.replace(nextUrl.toString());
+    } catch (e) {
+      window.location.reload();
+    }
+  };
+
   // Override native window.alert globally so NO ugly browser alert can ever appear!
   window.alert = function customAlertOverride(msg) {
     window.showAppNotify(msg);

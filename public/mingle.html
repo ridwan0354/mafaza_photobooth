@@ -1094,6 +1094,7 @@
           <button type="button" id="btnMingleEventPhotos" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800; border-color: #7B482E; color: #7B482E;" onclick="mingle.openEventPhotosModal()">🖼️ Hasil Foto</button>
           <button type="button" id="btnMingleOfflineGallery" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery()">📂 Antrean Offline</button>
           <button type="button" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px;" onclick="mingle.refreshAll()">🔄 Refresh</button>
+          <button type="button" id="btnMingleHardReload" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800;" onclick="window.pbHardReloadApp && window.pbHardReloadApp(this)" title="Muat Ulang Bersih (setara Ctrl+Shift+R)">⚡ Hard Refresh</button>
           <button type="button" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px;" onclick="mingle.toggleFullScreen()">⛶ Layar Penuh</button>
           <a href="/kiosk?fullscreen=1" class="btn btn-coral" style="padding: 7px 14px; font-size: 12px; text-decoration: none;">🖥️ Mode Kiosk</a>
         </div>
@@ -1115,6 +1116,9 @@
           </button>
           <button type="button" id="btnMingleWelcomeOfflineGallery" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery()" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
             📂 Antrean Offline
+          </button>
+          <button type="button" id="btnMingleWelcomeHardReload" onclick="window.pbHardReloadApp && window.pbHardReloadApp(this)" title="Muat Ulang Bersih (setara Ctrl+Shift+R)" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
+            ⚡ Hard Refresh
           </button>
           <button type="button" onclick="mingle.toggleFullScreen()" style="background: var(--cream-card); padding: 8px 16px; border-radius: var(--radius-pill); border: 2px solid var(--coral); font-size: 13px; font-weight: 800; color: var(--coral); cursor: pointer; box-shadow: 0 4px 12px rgba(230,120,107,0.18);">
             ⛶ Layar Penuh

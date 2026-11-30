@@ -3529,3 +3529,51 @@ test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recor
   assert.match(adminSrc, /completedLocally:\s*printedLocallyFast/);
   assert.match(clientSrc, /browser-printed[\s\S]*window\.print\(\)/);
 });
+
+test('Hard Refresh button (Ctrl+Shift+R equivalent) exists across Admin, Kiosk, and Mingle and clears SW caches cleanly', async () => {
+  const vm = (await import('node:vm')).default;
+  const notifySrc = fs.readFileSync(path.join(process.cwd(), 'public/js/notify.js'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(process.cwd(), 'public/admin.html'), 'utf8');
+  const kioskHtml = fs.readFileSync(path.join(process.cwd(), 'public/kiosk.html'), 'utf8');
+  const mingleHtml = fs.readFileSync(path.join(process.cwd(), 'public/mingle.html'), 'utf8');
+
+  assert.match(adminHtml, /id="btnAdminHardReload"[\s\S]*pbHardReloadApp/);
+  assert.match(kioskHtml, /id="btnKioskHardReload"[\s\S]*pbHardReloadApp/);
+  assert.match(mingleHtml, /id="btnMingleHardReload"[\s\S]*pbHardReloadApp/);
+  assert.match(mingleHtml, /id="btnMingleWelcomeHardReload"[\s\S]*pbHardReloadApp/);
+
+  const deletedCaches = [];
+  let unregisteredCount = 0;
+  let replacedUrl = '';
+  const ctx = vm.createContext({
+    URL,
+    Promise,
+    Date,
+    setTimeout,
+    clearTimeout,
+    document: { head: { appendChild() {} }, body: { appendChild() {} }, getElementById: () => null, createElement: () => ({}) },
+    caches: {
+      keys: async () => ['mafaza-offline-v4.39', 'mafaza-offline-v4.40'],
+      delete: async (k) => { deletedCaches.push(k); return true; }
+    },
+    navigator: {
+      serviceWorker: {
+        getRegistrations: async () => [{ unregister: async () => { unregisteredCount++; return true; } }]
+      }
+    },
+    window: {
+      location: {
+        href: 'https://mafaza.galipatsistem.com/kiosk?fullscreen=1',
+        replace: (u) => { replacedUrl = u; },
+        reload: () => {}
+      }
+    }
+  });
+  vm.runInContext(notifySrc, ctx);
+
+  const btn = { disabled: false, innerHTML: '⚡ Hard Refresh', dataset: {} };
+  await ctx.window.pbHardReloadApp(btn);
+  assert.deepEqual(deletedCaches, ['mafaza-offline-v4.39', 'mafaza-offline-v4.40']);
+  assert.equal(unregisteredCount, 1);
+  assert.match(replacedUrl, /^https:\/\/mafaza\.galipatsistem\.com\/kiosk\?fullscreen=1&_r=\d+$/);
+});
