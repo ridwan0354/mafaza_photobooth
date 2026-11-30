@@ -205,7 +205,15 @@ async function printOfflineSessionPhoto(sessionId) {
     return;
   }
   const copies = target.printCopies || 1;
-  window.pbPrintViaBrowser({ imageUrl: target.finalImage, copies });
+  const rawPaper = target.printPaperSize || '4x6';
+  const is5r = /^(5r|5x7)$/i.test(String(rawPaper));
+  const paperSize = is5r ? '5x7' : '4x6';
+  const job = { paperSize, paperWidthIn: is5r ? 5 : 4, paperHeightIn: is5r ? 7 : 6, borderless: true };
+  if (typeof window.pbPrintWithLocalAgentFallback === 'function') {
+    await window.pbPrintWithLocalAgentFallback({ imageDataUrl: target.finalImage, copies, job });
+  } else {
+    window.pbPrintViaBrowser({ imageUrl: target.finalImage, copies, job });
+  }
 }
 
 async function syncSingleOfflineSession(sessionId) {
@@ -4384,55 +4392,111 @@ window.showEventQrModal = showEventQrModal;
 window.closeEventQrModal = closeEventQrModal;
 window.copyEventQrGalleryLink = copyEventQrGalleryLink;
 
-async function executeModalReprint() {
-  if (!activeModalPhoto) return;
-  const copies = parseInt(document.getElementById('modalPrintCopies')?.value) || 1;
-  const paperSize = modalPrintPaperChoice === '5R' ? '5x7' : '4x6';
-  const paperConfirmed = modalPrintPaperChoice === '5R'
-    ? Boolean(document.getElementById('modalPaperAlreadyReadyCheck')?.checked)
-    : true;
-  const btn = document.getElementById('modalBtnReprint');
-  if (btn) btn.textContent = `⏳ Mengirim ${copies}× ${modalPrintPaperChoice}...`;
+let adminPrintBusy = false;
 
-  const imgSrc = activeModalPhoto.file_path || activeModalPhoto.media_url;
-
+// Helper terpadu: jika Print Agent berjalan langsung di laptop yang sama (127.0.0.1:19899),
+// cetak seketika via jalur lokal JPEG cepat & tandai completedLocally=true agar tidak dobel/delay.
+async function dispatchAdminServerOrFastLocalPrint({ assetId, printJobId, imgSrc, copies, paperSize, paperLabel, paperConfirmed }) {
+  if (adminPrintBusy) return;
+  adminPrintBusy = true;
   try {
+    const canLocalFast = (paperLabel !== '5R' || paperConfirmed)
+      && typeof window.pbIsLocalPrintAgentOnline === 'function'
+      && await window.pbIsLocalPrintAgentOnline();
+
+    let printedLocallyFast = false;
+    if (canLocalFast && typeof window.pbPrintWithLocalAgentFallback === 'function') {
+      const sheetUrl = assetId
+        ? `/api/photos/${encodeURIComponent(assetId)}/sheet?paperSize=${encodeURIComponent(paperSize)}&format=jpg`
+        : (printJobId ? `/api/print-jobs/${encodeURIComponent(printJobId)}/sheet?paperSize=${encodeURIComponent(paperSize)}&format=jpg` : null);
+      if (sheetUrl) {
+        const is5r = paperLabel === '5R';
+        const localRes = await window.pbPrintWithLocalAgentFallback({
+          imageUrl: imgSrc,
+          copies,
+          job: { sheetUrl, paperSize, paperWidthIn: is5r ? 5 : 4, paperHeightIn: is5r ? 7 : 6, borderless: true }
+        });
+        if (localRes && localRes.mode === 'local-agent') {
+          printedLocallyFast = true;
+        }
+      }
+    }
+
     let printJob = null;
-    if (activeModalPhoto.print_job_id) {
-      const res = await fetch(`/api/print-jobs/${activeModalPhoto.print_job_id}/reprint`, {
+    const payload = { copies, paperSize, paperConfirmed, completedLocally: printedLocallyFast };
+    if (printJobId) {
+      const res = await fetch(`/api/print-jobs/${encodeURIComponent(printJobId)}/reprint`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ copies, paperSize, paperConfirmed })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal mengirim reprint');
       printJob = data;
-    } else if (activeModalPhoto.asset_id) {
-      const res = await fetch(`/api/photos/${activeModalPhoto.asset_id}/print`, {
+    } else if (assetId) {
+      const res = await fetch(`/api/photos/${encodeURIComponent(assetId)}/print`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ copies, paperSize, paperConfirmed })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal mengirim print');
+      if (!res.ok) throw new Error(data.error || 'Gagal mencetak');
       printJob = data.printJob;
     } else {
       throw new Error('Informasi aset foto tidak lengkap untuk dicetak');
     }
 
-    closePhotoPreviewModal();
     markPrintJobSeen(printJob);
-    if (printJob && (printJob.requiresPaperConfirm || printJob.state === 'awaiting_paper')) {
-      window.pbToast(`📄 Antrean 5R (${copies}×) dikirim! Menunggu konfirmasi ganti kertas 5R.`, 'warn', 4200);
-    } else {
-      await window.pbSmartPrint(printJob, imgSrc, copies);
+    if (!printedLocallyFast) {
+      if (printJob && (printJob.requiresPaperConfirm || printJob.state === 'awaiting_paper')) {
+        window.pbToast(`📄 Antrean 5R (${copies}×) dikirim! Menunggu konfirmasi ganti kertas 5R.`, 'warn', 4200);
+      } else {
+        await window.pbSmartPrint(printJob, imgSrc, copies);
+      }
     }
-    await loadPrintJobs();
-    await loadRecentPhotos();
+    loadPrintJobs();
+    loadRecentPhotos();
+    return printJob;
+  } finally {
+    adminPrintBusy = false;
+  }
+}
+
+async function executeModalReprint() {
+  if (!activeModalPhoto) return;
+  const copies = parseInt(document.getElementById('modalPrintCopies')?.value) || 1;
+  const paperSize = modalPrintPaperChoice === '5R' ? '5x7' : '4x6';
+  const paperLabel = modalPrintPaperChoice;
+  const paperConfirmed = paperLabel === '5R'
+    ? Boolean(document.getElementById('modalPaperAlreadyReadyCheck')?.checked)
+    : true;
+  const btn = document.getElementById('modalBtnReprint');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ Mencetak ${copies}× ${paperLabel}...`;
+  }
+
+  const targetPhoto = activeModalPhoto;
+  const imgSrc = targetPhoto.file_path || targetPhoto.media_url;
+  closePhotoPreviewModal();
+
+  try {
+    await dispatchAdminServerOrFastLocalPrint({
+      assetId: targetPhoto.asset_id,
+      printJobId: targetPhoto.print_job_id,
+      imgSrc,
+      copies,
+      paperSize,
+      paperLabel,
+      paperConfirmed
+    });
   } catch (err) {
     window.pbToast(`Error cetak: ${err.message}`, 'error');
   } finally {
-    if (btn) btn.textContent = '🚀 Kirim Cetak ke Server';
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🚀 Kirim Cetak ke Server';
+    }
   }
 }
 
@@ -4579,7 +4643,7 @@ async function executeQuickPrint() {
   const btn = document.getElementById('btnConfirmQuickPrint');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = `⏳ Mengirim ${copies} Lembar ${quickPrintPaperChoice}...`;
+    btn.textContent = `⏳ Mencetak ${copies} Lembar ${quickPrintPaperChoice}...`;
   }
 
   const photo = pendingQuickPrintPhoto;
@@ -4587,38 +4651,15 @@ async function executeQuickPrint() {
   closeQuickPrintModal();
 
   try {
-    let printJob = null;
-    if (photo.print_job_id) {
-      const res = await fetch(`/api/print-jobs/${photo.print_job_id}/reprint`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ copies, paperSize, paperConfirmed })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal mengirim cetak');
-      printJob = data;
-    } else if (photo.asset_id) {
-      const res = await fetch(`/api/photos/${photo.asset_id}/print`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ copies, paperSize, paperConfirmed })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal mencetak');
-      printJob = data.printJob;
-    }
-
-    if (printJob) {
-      markPrintJobSeen(printJob);
-      if (printJob.requiresPaperConfirm || printJob.state === 'awaiting_paper') {
-        window.pbToast(`📄 Antrean 5R (${copies}×) dikirim! Menunggu konfirmasi ganti kertas 5R.`, 'warn', 4200);
-      } else {
-        await window.pbSmartPrint(printJob, photo.file_path, copies);
-        window.pbToast(`✅ Sukses mengirim ${copies} lembar ${paperLabel} ke antrean cetak!`, 'ok');
-      }
-      await loadPrintJobs();
-      await loadRecentPhotos();
-    }
+    await dispatchAdminServerOrFastLocalPrint({
+      assetId: photo.asset_id,
+      printJobId: photo.print_job_id,
+      imgSrc: photo.file_path,
+      copies,
+      paperSize,
+      paperLabel,
+      paperConfirmed
+    });
   } catch (err) {
     window.pbToast(`Error cetak: ${err.message}`, 'error');
   } finally {
@@ -4643,8 +4684,8 @@ async function executeQuickPrintBrowser() {
   }
   const paperSize = is5r ? '5x7' : '4x6';
   const sheetUrl = photo.asset_id
-    ? `/api/photos/${encodeURIComponent(photo.asset_id)}/sheet?paperSize=${encodeURIComponent(paperSize)}`
-    : (photo.print_job_id ? `/api/print-jobs/${photo.print_job_id}/sheet?paperSize=${encodeURIComponent(paperSize)}` : null);
+    ? `/api/photos/${encodeURIComponent(photo.asset_id)}/sheet?paperSize=${encodeURIComponent(paperSize)}&format=jpg`
+    : (photo.print_job_id ? `/api/print-jobs/${photo.print_job_id}/sheet?paperSize=${encodeURIComponent(paperSize)}&format=jpg` : null);
   const job = {
     ...(sheetUrl ? { sheetUrl } : {}),
     paperSize,
@@ -5709,8 +5750,8 @@ async function printModalPhotoViaDevice() {
   const is5r = modalPrintPaperChoice === '5R';
   const paperSize = is5r ? '5x7' : '4x6';
   const sheetUrl = activeModalPhoto.asset_id
-    ? `/api/photos/${encodeURIComponent(activeModalPhoto.asset_id)}/sheet?paperSize=${encodeURIComponent(paperSize)}`
-    : (activeModalPhoto.print_job_id ? `/api/print-jobs/${activeModalPhoto.print_job_id}/sheet?paperSize=${encodeURIComponent(paperSize)}` : null);
+    ? `/api/photos/${encodeURIComponent(activeModalPhoto.asset_id)}/sheet?paperSize=${encodeURIComponent(paperSize)}&format=jpg`
+    : (activeModalPhoto.print_job_id ? `/api/print-jobs/${activeModalPhoto.print_job_id}/sheet?paperSize=${encodeURIComponent(paperSize)}&format=jpg` : null);
   const job = {
     ...(sheetUrl ? { sheetUrl } : {}),
     paperSize,
@@ -7810,7 +7851,7 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
     const canvas = await renderSpecialGalleryCanvas(true);
     if (!canvas) throw new Error('Kanvas foto belum siap');
 
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) throw new Error('Gagal merender gambar frame baru');
 
     const paperSize = sgState.paperChoice === '5R' ? '5x7' : '4x6';
@@ -7818,7 +7859,7 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
     const paperConfirmed = sgState.paperChoice === '5R' && Boolean(document.getElementById('specialGallery5rConfirmed')?.checked);
 
     const form = new FormData();
-    form.append('finalImage', blob, `special_reframe_${Date.now()}.png`);
+    form.append('finalImage', blob, `special_reframe_${Date.now()}.jpg`);
     form.append('templateId', tpl.id);
     form.append('paperSize', paperSize);
     form.append('copies', String(copies));
@@ -7837,7 +7878,8 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
       let objectUrlToRevoke = null;
       if (data.sheetUrl) {
         try {
-          const sheetRes = await fetch(data.sheetUrl);
+          const fastSheetUrl = `${data.sheetUrl}${String(data.sheetUrl).includes('?') ? '&' : '?'}format=jpg`;
+          const sheetRes = await fetch(fastSheetUrl);
           if (sheetRes.ok) {
             const sheetBlob = await sheetRes.blob();
             objectUrlToRevoke = URL.createObjectURL(sheetBlob);

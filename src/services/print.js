@@ -424,7 +424,7 @@ export function buildPrintOptions(tenantId, copies = 1, paperSizeOverride = null
 // ==========================================
 // PRINT AGENT (aplikasi cetak otomatis di komputer studio)
 // ==========================================
-const AGENT_ONLINE_WINDOW_MS = 25000;
+const AGENT_ONLINE_WINDOW_MS = 65000;
 const AGENT_JOB_MAX_AGE_MIN = 15;
 const agentSeen = new Map(); // tenantId -> { at, host, platform, printers }
 
@@ -541,7 +541,7 @@ export function markJobPrintedByBrowser(jobId, tenantId = null) {
 }
 
   // Lokasi file lembar siap cetak untuk sebuah job (sudah termasuk susunan 2 strip per lembar)
-export function getPrintSheetForJob(jobId, paperSizeOverride = null) {
+export function getPrintSheetForJob(jobId, paperSizeOverride = null, extraOptions = {}) {
   const job = db.prepare(`
     SELECT pj.id, pj.options_json, ma.file_path
     FROM print_jobs pj JOIN media_assets ma ON pj.media_asset_id = ma.id
@@ -562,6 +562,7 @@ export function getPrintSheetForJob(jobId, paperSizeOverride = null) {
     options.layout = resolved.layout;
     cacheKey = `${job.id}_ov_${cleanOverride.replace(/[^a-z0-9]/gi, '')}`;
   }
+  if (extraOptions && extraOptions.format) options.format = extraOptions.format;
   return { path: buildPrintSheetFile(abs, options, cacheKey), options };
 }
 
@@ -583,6 +584,7 @@ export function getPrintSheetForAsset(assetId, tenantId, extraOptions = {}) {
     options.qrTemplateWidth = qrCfg.qrTemplateWidth;
     options.qrTemplateHeight = qrCfg.qrTemplateHeight;
   }
+  if (extraOptions.format) options.format = extraOptions.format;
   const sheetCacheKey = `asset_${assetId}_${String(options.paperSize || '4x6').replace(/[^a-z0-9]/gi, '')}${extraOptions.templateId ? `_tpl_${String(extraOptions.templateId).replace(/[^a-z0-9_-]/gi, '')}` : ''}`;
   const sheetPath = buildPrintSheetFile(abs, options, sheetCacheKey);
   return { path: sheetPath, options };
@@ -645,7 +647,7 @@ function resolveCupsDriverOptions(cupsQueueId, options) {
   return res;
 }
 
-export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePath, options, copies = 1, sheetOrientation = 'portrait') {
+export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBuilder, options, copies = 1, sheetOrientation = 'portrait') {
   const platform = os.platform();
   const printerName = options.printerName;
   const driverName = options.driverName;
@@ -653,14 +655,16 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePath, opt
   let resolvedQueueId = null;
   let resolvedPrinterName = printerName;
 
-  if (!absFilePath || !printFilePath || process.env.PRINT_MODE === 'agent') {
+  if (!absFilePath || !printFilePathOrBuilder || process.env.PRINT_MODE === 'agent') {
     return { dispatchedToOs, resolvedQueueId, resolvedPrinterName };
   }
+  const resolvePrintFile = () => (typeof printFilePathOrBuilder === 'function' ? printFilePathOrBuilder() : printFilePathOrBuilder);
 
   if (platform === 'darwin' || platform === 'linux') {
     try {
       const { cupsQueueId, printerObj } = resolveCupsQueueId(printerName, driverName);
       if (cupsQueueId) {
+        const printFilePath = resolvePrintFile();
         resolvedQueueId = cupsQueueId;
         if (printerObj && printerObj.name) {
           resolvedPrinterName = printerObj.name;
@@ -733,6 +737,7 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePath, opt
   } else if (platform === 'win32') {
     try {
       const { printerObj, sys } = resolveCupsQueueId(printerName, driverName);
+      const printFilePath = resolvePrintFile();
       const targetWinPrinter = (printerObj && printerObj.name) ? printerObj.name : (sys.defaultPrinter || printerName);
       resolvedPrinterName = targetWinPrinter;
       resolvedQueueId = printerObj ? printerObj.id : targetWinPrinter;
@@ -1049,9 +1054,10 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
   const isSimulator = /simulator|virtual/i.test(printerName) || /simulator|virtual/i.test(driverName);
 
   // 5R (13x18 cm) wajib menunggu konfirmasi pergantian kertas di Laptop Printer / Admin kecuali sudah dicentang siap
-  const requiresPaperConfirm = is5rPaperSize(options.paperSize) && !extraOptions.paperConfirmed && !isUnitTestSession;
+  const completedLocally = Boolean(extraOptions.completedLocally);
+  const requiresPaperConfirm = !completedLocally && is5rPaperSize(options.paperSize) && !extraOptions.paperConfirmed && !isUnitTestSession;
   options.requiresPaperConfirm = requiresPaperConfirm;
-  const initialState = requiresPaperConfirm ? 'awaiting_paper' : 'queued';
+  const initialState = completedLocally ? 'completed' : (requiresPaperConfirm ? 'awaiting_paper' : 'queued');
 
   let absFilePath = null;
   if (asset && asset.file_path) {
@@ -1061,9 +1067,9 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
     }
   }
 
-  // File lembar siap cetak (mis. 2 strip 2x6 disusun berdampingan di kertas 4x6, portrait/landscape sesuai frame)
-  const printFilePath = absFilePath ? buildPrintSheetFile(absFilePath, options, printJobId) : null;
-  const sheetOrientation = detectImageOrientation(printFilePath || absFilePath);
+  // Orientasi dibaca instan dari header file agar POST cetak cepat tanpa render PNG penuh di cloud VPS;
+  // sheet 300 DPI dirender hanya saat ada printer lokal OS atau saat Print Agent/browser memintanya lewat /sheet.
+  const sheetOrientation = absFilePath ? detectImageOrientation(absFilePath) : 'portrait';
   options.orientation = sheetOrientation;
 
   db.prepare(`
@@ -1087,8 +1093,15 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
   let resolvedQueueId = null;
   let resolvedPrinterName = printerName;
 
-  if (!requiresPaperConfirm && absFilePath && !isUnitTestSession && !isSimulator) {
-    const disp = dispatchPrintJobToOs(printJobId, absFilePath, printFilePath, options, safeCopies, sheetOrientation);
+  if (!completedLocally && !requiresPaperConfirm && absFilePath && !isUnitTestSession && !isSimulator) {
+    const disp = dispatchPrintJobToOs(
+      printJobId,
+      absFilePath,
+      () => buildPrintSheetFile(absFilePath, options, printJobId),
+      options,
+      safeCopies,
+      sheetOrientation
+    );
     dispatchedToOs = disp.dispatchedToOs;
     resolvedQueueId = disp.resolvedQueueId;
     resolvedPrinterName = disp.resolvedPrinterName;
@@ -1096,9 +1109,9 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
 
   // Server ada di cloud (tanpa printer). Jika Print Agent aktif di komputer studio,
   // biarkan job berstatus 'queued' (atau 'awaiting_paper' untuk 5R) agar diproses agent setelah siap.
-  const awaitingAgent = !requiresPaperConfirm && !dispatchedToOs && !!absFilePath && !isUnitTestSession && !isSimulator && isAgentOnline(tenantId);
+  const awaitingAgent = !completedLocally && !requiresPaperConfirm && !dispatchedToOs && !!absFilePath && !isUnitTestSession && !isSimulator && isAgentOnline(tenantId);
 
-  if (!requiresPaperConfirm && !dispatchedToOs && (isUnitTestSession || isSimulator)) {
+  if (!completedLocally && !requiresPaperConfirm && !dispatchedToOs && (isUnitTestSession || isSimulator)) {
     // Simulate print spooling progression asynchronously ONLY for unit tests / virtual simulator printers
     setTimeout(() => {
       try {
@@ -1164,9 +1177,15 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null) {
 
   let dispatchedToOs = false;
   if (absFilePath && !isSimulator) {
-    const printFilePath = buildPrintSheetFile(absFilePath, options, printJobId);
-    const sheetOrientation = options.orientation || detectImageOrientation(printFilePath || absFilePath);
-    const disp = dispatchPrintJobToOs(printJobId, absFilePath, printFilePath, options, job.copies || 1, sheetOrientation);
+    const sheetOrientation = options.orientation || detectImageOrientation(absFilePath);
+    const disp = dispatchPrintJobToOs(
+      printJobId,
+      absFilePath,
+      () => buildPrintSheetFile(absFilePath, options, printJobId),
+      options,
+      job.copies || 1,
+      sheetOrientation
+    );
     dispatchedToOs = disp.dispatchedToOs;
   }
 
@@ -1256,6 +1275,7 @@ export function reprintJob(printJobId, tenantId, operatorId, copies = null, extr
     {
       paperSize: extraOptions.paperSize || origOpts.paperSize || null,
       paperConfirmed: !!extraOptions.paperConfirmed,
+      completedLocally: !!extraOptions.completedLocally,
       baseUrl: resolvedBaseUrl,
       qrUrl: resolvedQrUrl,
       qrPosition: hasLiveSessionTemplate ? null : (origOpts.qrPosition || null),

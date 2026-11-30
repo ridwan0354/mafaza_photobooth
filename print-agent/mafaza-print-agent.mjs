@@ -639,12 +639,12 @@ async function printWindows(file, job, printer) {
 // ---------------------------------------------------------------------------
 // Komunikasi dengan server
 // ---------------------------------------------------------------------------
-async function api(pathname, { method = 'GET', body } = {}) {
+async function api(pathname, { method = 'GET', body, timeoutMs = 15000 } = {}) {
   const res = await fetch(`${CONFIG.server}${pathname}`, {
     method,
     headers: { 'Content-Type': 'application/json', 'x-agent-key': CONFIG.key },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(8000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
   if (res.status === 401) throw new Error('Kunci Print Agent ditolak server. Unduh ulang aplikasi dari menu Printer.');
   if (!res.ok) throw new Error(`Server membalas ${res.status}`);
@@ -652,7 +652,7 @@ async function api(pathname, { method = 'GET', body } = {}) {
 }
 
 async function downloadSheet(job) {
-  const res = await api(`/api/print-jobs/${job.id}/sheet`);
+  const res = await api(`/api/print-jobs/${job.id}/sheet?format=jpg`, { timeoutMs: 30000 });
   const contentType = String(res.headers.get('content-type') || '').toLowerCase();
   if (contentType.includes('svg')) {
     throw new Error('Format SVG tidak didukung untuk print langsung; gunakan PNG/JPEG');
@@ -664,12 +664,41 @@ async function downloadSheet(job) {
   return file;
 }
 
+// Antrean FIFO OS print: menjamin cetak Kiosk lokal (19899) & Print Agent server tidak pernah tabrakan di driver printer
+let printMutexChain = Promise.resolve();
+function enqueueOsPrint(fn) {
+  const next = printMutexChain.then(fn, fn);
+  printMutexChain = next.catch(() => {});
+  return next;
+}
+
 let printersCache = [];
 let lastPrinterScan = 0;
 let lastPrintersHash = '';
 let printersNeedSend = true;
+let scanningPrinters = false;
 let busy = false;
+let pollTimer = null;
 let lastError = '';
+
+function refreshPrintersInBackground() {
+  if (scanningPrinters) return;
+  scanningPrinters = true;
+  listPrinters()
+    .then((fresh) => {
+      if (Array.isArray(fresh) && fresh.length > 0) {
+        printersCache = fresh;
+        const nextHash = JSON.stringify(printersCache.map(p => [p.id, p.status, p.isDefault]));
+        if (nextHash !== lastPrintersHash) {
+          lastPrintersHash = nextHash;
+          printersNeedSend = true;
+        }
+      }
+      lastPrinterScan = Date.now();
+    })
+    .catch(() => {})
+    .finally(() => { scanningPrinters = false; });
+}
 
 async function handleJob(job) {
   const o = job.options || {};
@@ -681,9 +710,11 @@ async function handleJob(job) {
     if (!printer) throw new Error('Tidak ada printer terpasang di komputer ini');
     log(`   Printer terpilih: ${printer.name}`);
 
-    const result = PLATFORM === 'win32'
-      ? await printWindows(file, job, printer)
-      : await printUnix(file, job, printer);
+    const result = await enqueueOsPrint(() => (
+      PLATFORM === 'win32'
+        ? printWindows(file, job, printer)
+        : printUnix(file, job, printer)
+    ));
 
     await api(`/api/print-agent/jobs/${job.id}/result`, { method: 'POST', body: { ok: true, spoolerId: result.spoolerId } });
     log(`   ✅ Terkirim ke printer ${result.notes && result.notes.length ? '(' + result.notes.join(', ') + ')' : ''}`);
@@ -701,17 +732,15 @@ async function handleJob(job) {
 async function tick() {
   if (busy) return;
   busy = true;
+  let processedJobsCount = 0;
   try {
     const hadReadyPhysical = getReadyPhysicalPrinters(printersCache).length > 0;
     const scanIntervalMs = hadReadyPhysical ? 120000 : 15000;
-    if (Date.now() - lastPrinterScan > scanIntervalMs) {
+    if (!printersCache.length) {
       printersCache = await listPrinters();
       lastPrinterScan = Date.now();
-      const nextHash = JSON.stringify(printersCache.map(p => [p.id, p.status, p.isDefault]));
-      if (nextHash !== lastPrintersHash) {
-        lastPrintersHash = nextHash;
-        printersNeedSend = true;
-      }
+    } else if (Date.now() - lastPrinterScan > scanIntervalMs) {
+      refreshPrintersInBackground();
     }
     const readyPhysical = getReadyPhysicalPrinters(printersCache);
     const canClaim = readyPhysical.length > 0;
@@ -727,7 +756,9 @@ async function tick() {
       lastError = '';
     }
     const { jobs } = await res.json();
-    for (const job of jobs || []) await handleJob(job);
+    const list = jobs || [];
+    processedJobsCount = list.length;
+    for (const job of list) await handleJob(job);
   } catch (err) {
     if (err.message !== lastError) {
       log(`⚠️  ${err.message}`);
@@ -735,6 +766,9 @@ async function tick() {
     }
   } finally {
     busy = false;
+    if (processedJobsCount > 0 && !pollTimer) {
+      pollTimer = setTimeout(() => { pollTimer = null; tick(); }, 150);
+    }
   }
 }
 
@@ -772,9 +806,11 @@ async function executeLocalPrintJob(payload) {
   fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
   log(`🔌 [LOCAL PRINT] ${job.copies}× ${rawPaper} -> "${printer.name}"`);
   try {
-    const result = PLATFORM === 'win32'
-      ? await printWindows(file, job, printer)
-      : await printUnix(file, job, printer);
+    const result = await enqueueOsPrint(() => (
+      PLATFORM === 'win32'
+        ? printWindows(file, job, printer)
+        : printUnix(file, job, printer)
+    ));
     log(`   ✅ [LOCAL PRINT] Sukses ke ${printer.name}`);
     return { ok: true, printerName: printer.name, spoolerId: result.spoolerId, notes: result.notes };
   } finally {
@@ -877,6 +913,15 @@ async function main() {
   if (!localOnly && CONFIG.server && CONFIG.key) {
     await tick();
     setInterval(tick, Math.max(1000, CONFIG.intervalMs));
+    // Heartbeat ringan saat agent sedang sibuk mencetak batch agar status di VPS tetap online
+    setInterval(() => {
+      if (!busy) return;
+      api('/api/print-agent/poll', {
+        method: 'POST',
+        body: { host: os.hostname(), platform: PLATFORM, canClaim: false },
+        timeoutMs: 8000
+      }).catch(() => {});
+    }, 15000);
   }
 }
 

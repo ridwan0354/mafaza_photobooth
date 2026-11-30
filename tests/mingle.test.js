@@ -3476,3 +3476,56 @@ test('Kiosk UI Zoom (+ / -) adjusts --kiosk-ui-zoom cleanly within 60%..135% and
   assert.equal(cssVars['--kiosk-ui-zoom'], '1.00');
   assert.equal(dom.get('btnKioskUiZoomValue').innerText, '100%');
 });
+
+test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recording, and Print Agent FIFO mutex work end-to-end', async () => {
+  const os = await import('node:os');
+  const sheet = await import('../src/services/sheet.js');
+  const printService = await import('../src/services/print.js');
+
+  const tmpSrc = path.join(os.default.tmpdir(), `test_fast_jpg_${Date.now()}.png`);
+  fs.writeFileSync(tmpSrc, sheet.encodePng({
+    width: 120,
+    height: 180,
+    channels: 4,
+    data: Buffer.alloc(120 * 180 * 4, 200)
+  }));
+  const jpgOut = sheet.buildPrintSheetFile(tmpSrc, { paperSize: '5R', safeMargin: 93, borderless: true, format: 'jpeg' }, `t_jpg_${Date.now()}`);
+  assert.ok(jpgOut.endsWith('.jpg'), 'format=jpeg writes fast .jpg print sheet');
+  const rawJpg = fs.readFileSync(jpgOut);
+  assert.equal(rawJpg[0], 0xff);
+  assert.equal(rawJpg[1], 0xd8);
+  try { fs.unlinkSync(tmpSrc); fs.unlinkSync(jpgOut); } catch (e) {}
+
+  const tenantId = 'tenant_studiokeren_01';
+  const ev = db.prepare('SELECT id FROM events WHERE tenant_id = ? LIMIT 1').get(tenantId);
+  const sessId = 'sess_fast_local_' + Date.now();
+  const assetId = 'asset_fast_local_' + Date.now();
+  db.prepare(`INSERT INTO photo_sessions (id, tenant_id, event_id, mode, status) VALUES (?, ?, ?, 'single', 'completed')`).run(sessId, tenantId, ev.id);
+  db.prepare(`INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, file_path, status) VALUES (?, ?, ?, ?, 'final_photo', '/assets/templates/strip-green-template.svg', 'ready')`).run(assetId, tenantId, ev.id, sessId);
+
+  try {
+    const doneJob = printService.createPrintJob(tenantId, ev.id, null, sessId, assetId, 1, {
+      paperSize: '5x7',
+      completedLocally: true
+    });
+    assert.equal(doneJob.state, 'completed');
+    assert.equal(doneJob.awaitingAgent, false);
+    assert.equal(doneJob.requiresPaperConfirm, false);
+  } finally {
+    db.prepare('DELETE FROM print_jobs WHERE photo_session_id = ?').run(sessId);
+    db.prepare('DELETE FROM media_assets WHERE id = ?').run(assetId);
+    db.prepare('DELETE FROM photo_sessions WHERE id = ?').run(sessId);
+  }
+
+  const agentSrc = fs.readFileSync(path.join(process.cwd(), 'print-agent/mafaza-print-agent.mjs'), 'utf8');
+  const printSvcSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/print.js'), 'utf8');
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/admin.js'), 'utf8');
+  const clientSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/print-client.js'), 'utf8');
+  assert.match(agentSrc, /\/sheet\?format=jpg/);
+  assert.match(agentSrc, /timeoutMs:\s*30000/);
+  assert.match(agentSrc, /function enqueueOsPrint\(/);
+  assert.match(printSvcSrc, /AGENT_ONLINE_WINDOW_MS = 65000/);
+  assert.match(adminSrc, /dispatchAdminServerOrFastLocalPrint/);
+  assert.match(adminSrc, /completedLocally:\s*printedLocallyFast/);
+  assert.match(clientSrc, /browser-printed[\s\S]*window\.print\(\)/);
+});

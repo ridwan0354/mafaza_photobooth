@@ -174,15 +174,52 @@ export function encodePng({ width, height, channels, data }) {
     chunk('IHDR', ihdr),
     chunk('sRGB', srgb),
     chunk('pHYs', phys),
-    chunk('IDAT', zlib.deflateSync(raw, { level: 6 })),
+    chunk('IDAT', zlib.deflateSync(raw, { level: 2 })),
     chunk('IEND', Buffer.alloc(0))
   ]);
+}
+
+export function encodeJpeg({ width, height, channels, data }, quality = 93) {
+  let rgba = data;
+  if (channels !== 4) {
+    rgba = Buffer.alloc(width * height * 4, 255);
+    for (let i = 0, j = 0; i < width * height; i++, j += channels) {
+      rgba[i * 4] = data[j];
+      rgba[i * 4 + 1] = channels > 1 ? data[j + 1] : data[j];
+      rgba[i * 4 + 2] = channels > 2 ? data[j + 2] : data[j];
+    }
+  }
+  return jpeg.encode({ width, height, data: rgba }, quality).data;
 }
 
 // Sebuah strip photobooth bentuknya tinggi (rasio tinggi/lebar sekitar 3:1)
 export function isStripShaped(width, height) {
   const ratio = height / width;
   return ratio >= 2.4 && ratio <= 3.6;
+}
+
+function readJpegDimensions(buf) {
+  if (!buf || buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 9 < buf.length) {
+    if (buf[offset] !== 0xff) {
+      offset++;
+      continue;
+    }
+    const marker = buf[offset + 1];
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      const h = buf.readUInt16BE(offset + 5);
+      const w = buf.readUInt16BE(offset + 7);
+      if (w > 0 && h > 0) return { width: w, height: h };
+      return null;
+    }
+    if (offset + 4 > buf.length) break;
+    const segLen = buf.readUInt16BE(offset + 2);
+    if (segLen < 2) break;
+    offset += 2 + segLen;
+  }
+  return null;
 }
 
 export function detectImageOrientation(filePath) {
@@ -193,6 +230,10 @@ export function detectImageOrientation(filePath) {
       const w = buf.readUInt32BE(16);
       const h = buf.readUInt32BE(20);
       if (w > 0 && h > 0) return (!isStripShaped(w, h) && w > h) ? 'landscape' : 'portrait';
+    }
+    const jpgDim = readJpegDimensions(buf);
+    if (jpgDim) {
+      return (!isStripShaped(jpgDim.width, jpgDim.height) && jpgDim.width > jpgDim.height) ? 'landscape' : 'portrait';
     }
     const decoded = decodeImage(buf);
     if (decoded && decoded.width > 0 && decoded.height > 0) {
@@ -550,7 +591,7 @@ export function cleanupOldPrintSheets(maxAgeMs = 3600 * 1000, force = false) {
     const tmpDir = os.tmpdir();
     const files = fs.readdirSync(tmpDir);
     for (const name of files) {
-      if (!/^mafaza_sheet_.*\.png$/i.test(name)) continue;
+      if (!/^mafaza_sheet_.*\.(png|jpe?g)$/i.test(name)) continue;
       scannedCount++;
       const fullPath = path.join(tmpDir, name);
       try {
@@ -608,7 +649,9 @@ export function buildPrintSheetFile(srcPath, options = {}, cacheKey = 'sheet') {
       ? `_qr_${qrSpecHash}_${crypto.createHash('md5').update(options.qrUrl).digest('hex').slice(0, 8)}`
       : '';
     const orientKey = isLandscapeImg ? '_ls' : '';
-    const outPath = path.join(os.tmpdir(), `mafaza_sheet_${cacheKey}_p${targetW}x${targetH}_m${marginKey}${orientKey}${qrKey}.png`);
+    const wantJpeg = String(options.format || '').toLowerCase() === 'jpeg' || String(options.format || '').toLowerCase() === 'jpg';
+    const ext = wantJpeg ? 'jpg' : 'png';
+    const outPath = path.join(os.tmpdir(), `mafaza_sheet_${cacheKey}_p${targetW}x${targetH}_m${marginKey}${orientKey}${qrKey}.${ext}`);
     if (fs.existsSync(outPath) && fs.statSync(outPath).mtimeMs >= fs.statSync(srcPath).mtimeMs) {
       return outPath;
     }
@@ -650,7 +693,7 @@ export function buildPrintSheetFile(srcPath, options = {}, cacheKey = 'sheet') {
       finalImg = applySafeMargin(baseImg, targetW, targetH, 1.0);
     }
 
-    const composed = encodePng(finalImg);
+    const composed = wantJpeg ? encodeJpeg(finalImg, 93) : encodePng(finalImg);
     if (img) img.data = null;
     baseImg = null;
     finalImg = null;

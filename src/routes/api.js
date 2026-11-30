@@ -1593,7 +1593,8 @@ apiRouter.get('/print-agent/download/:os', authMiddleware(), async (req, res) =>
 
 // Gambar lembar siap cetak (2 strip per lembar bila diatur). ID job acak sehingga aman dipakai publik.
 apiRouter.get('/print-jobs/:id/sheet', (req, res) => {
-  const sheet = printService.getPrintSheetForJob(req.params.id, req.query.paperSize || null);
+  const fmt = (req.query.format === 'jpg' || req.query.format === 'jpeg') ? 'jpeg' : 'png';
+  const sheet = printService.getPrintSheetForJob(req.params.id, req.query.paperSize || null, { format: fmt });
   if (!sheet) return res.status(404).json({ error: 'Lembar cetak tidak ditemukan' });
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(sheet.path);
@@ -1614,8 +1615,9 @@ apiRouter.post('/print-jobs/:id/reprint', authMiddleware(), (req, res) => {
     const copies = parseInt(req.body?.copies) || null;
     const paperSize = req.body?.paperSize || null;
     const paperConfirmed = req.body?.paperConfirmed === true || req.body?.paperConfirmed === 'true';
+    const completedLocally = req.body?.completedLocally === true || req.body?.completedLocally === 'true';
     const baseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
-    const result = printService.reprintJob(req.params.id, req.user.tenantId, req.user.userId, copies, { paperSize, paperConfirmed, baseUrl });
+    const result = printService.reprintJob(req.params.id, req.user.tenantId, req.user.userId, copies, { paperSize, paperConfirmed, completedLocally, baseUrl });
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -2107,6 +2109,7 @@ apiRouter.post('/photos/:assetId/print', authMiddleware(), (req, res) => {
     const copies = parseInt(req.body.copies) || 1;
     const paperSize = req.body.paperSize || null;
     const paperConfirmed = req.body.paperConfirmed === true || req.body.paperConfirmed === 'true';
+    const completedLocally = req.body.completedLocally === true || req.body.completedLocally === 'true';
     const baseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
     const printJob = printService.createPrintJob(
       tenantId,
@@ -2115,7 +2118,7 @@ apiRouter.post('/photos/:assetId/print', authMiddleware(), (req, res) => {
       asset.photo_session_id,
       asset.id,
       copies,
-      { baseUrl, paperSize, paperConfirmed, autoIssuePass: true }
+      { baseUrl, paperSize, paperConfirmed, completedLocally, autoIssuePass: true }
     );
     res.json({
       success: true,
@@ -2130,9 +2133,11 @@ apiRouter.post('/photos/:assetId/print', authMiddleware(), (req, res) => {
 apiRouter.get('/photos/:assetId/sheet', authMiddleware(), (req, res) => {
   try {
     const baseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
+    const fmt = (req.query.format === 'jpg' || req.query.format === 'jpeg') ? 'jpeg' : 'png';
     const sheet = printService.getPrintSheetForAsset(req.params.assetId, req.user.tenantId, {
       paperSize: req.query.paperSize || null,
       templateId: req.query.templateId ? String(req.query.templateId).trim() : null,
+      format: fmt,
       baseUrl
     });
     if (!sheet) return res.status(404).json({ error: 'Lembar cetak tidak ditemukan' });

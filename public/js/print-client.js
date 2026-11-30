@@ -110,11 +110,21 @@
     };
   }
 
+  function buildSheetFetchUrl(url) {
+    if (!url) return '';
+    const str = String(url);
+    const hasSheetPath = str.includes('/sheet');
+    if (!hasSheetPath) return str;
+    const sep = str.includes('?') ? '&' : '?';
+    const withFmt = /[?&]format=/.test(str) ? str : `${str}${sep}format=jpg`;
+    return `${withFmt}&t=${Date.now()}`;
+  }
+
   // Dialog cetak browser (cadangan). Ukuran & orientasi kertas otomatis mengikuti frame (portrait / landscape) tanpa tepian.
   async function printViaBrowser({ imageUrl, copies = 1, job = null }) {
     const paper = await resolvePaper(job);
     const src = (job && job.sheetUrl)
-      ? `${job.sheetUrl}${String(job.sheetUrl).includes('?') ? '&' : '?'}t=${Date.now()}`
+      ? buildSheetFetchUrl(job.sheetUrl)
       : imageUrl;
     if (!src) {
       toast('File gambar tidak ditemukan untuk dicetak.', 'error');
@@ -204,6 +214,9 @@
           };
           window.addEventListener('afterprint', finishPrint, { once: true });
           try {
+            if (job && job.printJobId && navigator.onLine !== false) {
+              fetch(`/api/print-jobs/${job.printJobId}/browser-printed`, { method: 'POST' }).catch(() => {});
+            }
             window.focus();
             if (window.MafazaAndroidBridge && typeof window.MafazaAndroidBridge.printPageWithOptions === 'function') {
               const androidPaper = (Math.min(page.w, page.h) >= 4.9 && Math.max(page.w, page.h) >= 6.9)
@@ -212,9 +225,6 @@
               window.MafazaAndroidBridge.printPageWithOptions(androidPaper, Boolean(page.orientation === 'landscape'));
             } else {
               window.print();
-            }
-            if (job && job.printJobId && navigator.onLine !== false) {
-              fetch(`/api/print-jobs/${job.printJobId}/browser-printed`, { method: 'POST' }).catch(() => {});
             }
           } finally {
             setTimeout(finishPrint, 8000);
@@ -380,7 +390,11 @@
     if (!src) return null;
     if (String(src).startsWith('data:image/')) return src;
     try {
-      const res = await fetch(src, { cache: 'no-store' });
+      const fetchUrl = buildSheetFetchUrl(src);
+      let token = null;
+      try { token = localStorage.getItem('pb_admin_token'); } catch (e) {}
+      const headers = token && String(fetchUrl).startsWith('/api/') ? { Authorization: `Bearer ${token}` } : undefined;
+      const res = await fetch(fetchUrl, { cache: 'no-store', headers });
       if (!res.ok) return null;
       const blob = await res.blob();
       return await new Promise((resolve) => {
@@ -394,9 +408,9 @@
     }
   }
 
-  async function tryLocalPrintAgent(payload = {}) {
+  async function isLocalPrintAgentOnline() {
     if (typeof window !== 'undefined' && window.MafazaAndroidBridge && typeof window.MafazaAndroidBridge.printPageWithOptions === 'function') {
-      return { ok: false, reason: 'android-bridge' };
+      return false;
     }
     try {
       const stCtrl = new AbortController();
@@ -407,12 +421,17 @@
         signal: stCtrl.signal
       });
       clearTimeout(stTimer);
-      if (!stRes.ok) return { ok: false, reason: 'agent-offline' };
+      if (!stRes.ok) return false;
       const stJson = await stRes.json().catch(() => null);
-      if (!stJson || !stJson.ok) return { ok: false, reason: 'agent-offline' };
+      return Boolean(stJson && stJson.ok);
     } catch (e) {
-      return { ok: false, reason: 'agent-offline' };
+      return false;
     }
+  }
+
+  async function tryLocalPrintAgent(payload = {}) {
+    const online = await isLocalPrintAgentOnline();
+    if (!online) return { ok: false, reason: 'agent-offline' };
 
     const defaults = readLocalPrinterOptions();
     const rawPaper = String(payload.paperSize || '4x6');
@@ -460,32 +479,36 @@
       return { mode: 'error' };
     }
     const rawPaper = (job && job.paperSize) || ((Math.min(paper.w, paper.h) >= 4.9 && Math.max(paper.w, paper.h) >= 6.9) ? '5x7' : '4x6');
-    const resolvedDataUrl = imageDataUrl || await resolveImageDataUrl(src);
-    if (resolvedDataUrl) {
-      const orientation = (job && job.orientation) || 'portrait';
-      const agentRes = await tryLocalPrintAgent({
-        imageDataUrl: resolvedDataUrl,
-        copies,
-        paperSize: rawPaper,
-        paperWidthIn: (job && job.paperWidthIn) || paper.w,
-        paperHeightIn: (job && job.paperHeightIn) || paper.h,
-        orientation,
-        borderless: (job && job.borderless !== undefined) ? job.borderless : paper.borderless
-      });
-      if (agentRes.ok) {
-        const paperLabel = rawPaper === '5x7' ? '5R' : (rawPaper === '2x6' ? 'Strip 2×6' : '4R');
-        toast(toastMessage || `⚡ ${copies}× ${paperLabel} langsung dicetak via Print Agent (${agentRes.printerName})`);
-        return { mode: 'local-agent', printerName: agentRes.printerName };
+    const online = await isLocalPrintAgentOnline();
+    if (online) {
+      const resolvedDataUrl = imageDataUrl || await resolveImageDataUrl(src);
+      if (resolvedDataUrl) {
+        const orientation = (job && job.orientation) || 'portrait';
+        const agentRes = await tryLocalPrintAgent({
+          imageDataUrl: resolvedDataUrl,
+          copies,
+          paperSize: rawPaper,
+          paperWidthIn: (job && job.paperWidthIn) || paper.w,
+          paperHeightIn: (job && job.paperHeightIn) || paper.h,
+          orientation,
+          borderless: (job && job.borderless !== undefined) ? job.borderless : paper.borderless
+        });
+        if (agentRes.ok) {
+          const paperLabel = rawPaper === '5x7' ? '5R' : (rawPaper === '2x6' ? 'Strip 2×6' : '4R');
+          toast(toastMessage || `⚡ ${copies}× ${paperLabel} langsung dicetak via Print Agent (${agentRes.printerName})`);
+          return { mode: 'local-agent', printerName: agentRes.printerName };
+        }
       }
     }
 
-    await printViaBrowser({ imageUrl: imageUrl || resolvedDataUrl, copies, job });
+    await printViaBrowser({ imageUrl: imageUrl || imageDataUrl, copies, job });
     return { mode: 'browser' };
   }
 
   window.pbToast = toast;
   window.pbSmartPrint = smartPrint;
   window.pbPrintViaBrowser = printViaBrowser;
+  window.pbIsLocalPrintAgentOnline = isLocalPrintAgentOnline;
   window.pbTryLocalPrintAgent = tryLocalPrintAgent;
   window.pbPrintWithLocalAgentFallback = printWithLocalAgentFallback;
   window.pbResolvePrintPageDimensions = resolvePageDimensions;
