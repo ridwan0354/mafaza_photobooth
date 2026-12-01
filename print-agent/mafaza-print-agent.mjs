@@ -37,7 +37,7 @@ function loadConfig() {
 const CONFIG = loadConfig();
 const DRY_RUN = process.env.PB_DRY_RUN === '1';
 const PLATFORM = os.platform();
-const AGENT_VERSION = '2026-12-01-borderless-v2';
+const AGENT_VERSION = '2026-12-01-borderless-v3';
 const LOG_FILE = path.join(__dirname, 'print-agent.log');
 const recentLogs = [];
 let lastPrintDiagnostic = null;
@@ -452,7 +452,7 @@ function Get-TicketFeatureOpt($t, [string]$featLocalName) {
 
 function New-CleanDeltaTicket(
   [string]$extraNsDecl,
-  [string]$sizeOpt,
+  $sizeObj,
   [string]$mediaOpt,
   [bool]$wantBL,
   [array]$extraBLFeats,
@@ -465,9 +465,20 @@ function New-CleanDeltaTicket(
   [void]$sb.Append('<psf:PrintTicket xmlns:psf="http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework" xmlns:psk="http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"')
   if ($extraNsDecl) { [void]$sb.Append(' ' + $extraNsDecl) }
   [void]$sb.Append(' version="1">')
-  if ($sizeOpt) {
-    $e = [System.Security.SecurityElement]::Escape($sizeOpt)
-    [void]$sb.Append('<psf:Feature name="psk:PageMediaSize"><psf:Option name="' + $e + '"/></psf:Feature>')
+  if ($sizeObj) {
+    $szName = if ($sizeObj -is [string]) { $sizeObj } else { [string]$sizeObj.Name }
+    if ($szName) {
+      $e = [System.Security.SecurityElement]::Escape($szName)
+      $scoredXml = if ($sizeObj -isnot [string] -and $sizeObj.ScoredXml) { [string]$sizeObj.ScoredXml } else { '' }
+      if (-not $scoredXml -and $sizeObj -isnot [string] -and $sizeObj.WUm -gt 0 -and $sizeObj.HUm -gt 0) {
+        $scoredXml = '<psf:ScoredProperty name="psk:MediaSizeWidth"><psf:Value xsi:type="xsd:integer">' + [int]$sizeObj.WUm + '</psf:Value></psf:ScoredProperty><psf:ScoredProperty name="psk:MediaSizeHeight"><psf:Value xsi:type="xsd:integer">' + [int]$sizeObj.HUm + '</psf:Value></psf:ScoredProperty>'
+      }
+      if ($scoredXml) {
+        [void]$sb.Append('<psf:Feature name="psk:PageMediaSize"><psf:Option name="' + $e + '">' + $scoredXml + '</psf:Option></psf:Feature>')
+      } else {
+        [void]$sb.Append('<psf:Feature name="psk:PageMediaSize"><psf:Option name="' + $e + '"/></psf:Feature>')
+      }
+    }
   }
   if ($includeOrientation) {
     [void]$sb.Append('<psf:Feature name="psk:PageOrientation"><psf:Option name="psk:Portrait"/></psf:Feature>')
@@ -505,21 +516,29 @@ function New-CleanDeltaTicket(
 }
 
 function Get-BorderlessScore($pqueue, $ticket, [double]$wIn, [double]$hIn, [bool]$wantBL) {
+  $want5r = ([math]::Round($wIn) -eq 5 -and [math]::Round($hIn) -eq 7)
+  $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
   $paperOk = $false
   $tw = $wIn * 96.0
   $th = $hIn * 96.0
   $paperName = ''
+  $sizeXml = Get-TicketFeatureOpt $ticket 'PageMediaSize'
   if ($ticket -and $ticket.PageMediaSize -and $ticket.PageMediaSize.Width -gt 0 -and $ticket.PageMediaSize.Height -gt 0) {
     $candW = [double]$ticket.PageMediaSize.Width
     $candH = [double]$ticket.PageMediaSize.Height
     $paperName = [string]$ticket.PageMediaSize.PageMediaSizeName
-    if (([math]::Abs($candW - $wIn * 96.0) -le 20) -and ([math]::Abs($candH - $hIn * 96.0) -le 20)) {
+    if (-not $paperName -or $paperName -eq 'Unknown') { $paperName = $sizeXml }
+    $badName = $false
+    if ($want4r -and ("$paperName $sizeXml" -match 'a6|isoa6|hagaki|postcard|a4|a5|b6|letter')) { $badName = $true }
+    if ($want5r -and ("$paperName $sizeXml" -match 'a4|a5|a6|isoa6|b6|hagaki|postcard|4x6|letter')) { $badName = $true }
+    $tolW = if ($want4r) { 10.0 } else { 15.0 }
+    $tolH = if ($want4r) { 12.0 } else { 15.0 }
+    if ((-not $badName) -and ([math]::Abs($candW - $wIn * 96.0) -le $tolW) -and ([math]::Abs($candH - $hIn * 96.0) -le $tolH)) {
       $paperOk = $true
       $tw = $candW
       $th = $candH
     }
   }
-  $sizeXml = Get-TicketFeatureOpt $ticket 'PageMediaSize'
   if (-not $paperName -or $paperName -eq 'Unknown') { $paperName = $sizeXml }
   $blXml = Get-TicketFeatureOpt $ticket 'PageBorderless'
   $mediaXml = Get-TicketFeatureOpt $ticket 'PageMediaType'
@@ -560,7 +579,7 @@ function Get-BorderlessScore($pqueue, $ticket, [double]$wIn, [double]$hIn, [bool
   if ($wantBL) {
     if ($trueBL) { $score += 600.0 }
     if ($blFlag) { $score += 200.0 }
-    if ($mediaXml -match 'Glossy|Photo|SemiGloss|Luster' -and $mediaXml -notmatch 'Plain|Matte|InkJet') { $score += 80.0 }
+    if ($mediaXml -match 'Glossy|HighGloss|SemiGloss|HighResolution|Photo|Luster' -and $mediaXml -notmatch 'Plain|Matte|Bond|InkJet|Letterhead|Label') { $score += 80.0 }
     $score -= $marginPenalty
   }
 
@@ -591,6 +610,7 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
   $res = @{
     ExtraNsDecl = ''
     Sizes = @()
+    AllSizes = @()
     AllMedia = @()
     RankedMedia = @()
     ExtraBLFeats = @()
@@ -618,8 +638,9 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
     }
     $res.ExtraNsDecl = ($nsParts -join ' ')
 
-    # 1. PageMediaSize options (both psk:* and vendor ns0000:*, excluding Hagaki/B6/A4/etc.)
+    # 1. PageMediaSize options (both psk:* and vendor ns0000:*, preserving ScoredProperty children!)
     $szList = @()
+    $allSz = @()
     $szNodes = $capXml.SelectNodes("//psf:Feature[@name='psk:PageMediaSize' or contains(@name,':PageMediaSize')]/psf:Option", $nm)
     if ($szNodes) {
       foreach ($opt in $szNodes) {
@@ -632,6 +653,14 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
         $mw = 0; $mh = 0
         if ($mwNode) { [void][int]::TryParse([string]$mwNode.InnerText, [ref]$mw) }
         if ($mhNode) { [void][int]::TryParse([string]$mhNode.InnerText, [ref]$mh) }
+        $cons = [string]$opt.GetAttribute('constrained')
+        $spNodes = $opt.SelectNodes("psf:ScoredProperty", $nm)
+        $spParts = @()
+        if ($spNodes) {
+          foreach ($sp in $spNodes) { $spParts += $sp.OuterXml }
+        }
+        $scoredXml = ($spParts -join '')
+        $allSz += [PSCustomObject]@{ Name = $on; DisplayName = $dn; WUm = $mw; HUm = $mh; Constrained = $cons }
         $label = "$on $dn"
         if ($label -match $excludeRe) { continue }
         $matchName = ($want5r -and ($label -match $nameRe5r)) -or ($want4r -and ($label -match $nameRe4r))
@@ -641,13 +670,15 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
           if ($label -match 'borderless|tanpa\s*tepi|no\s*margin|bleed|nmgn|full') { $sc -= 220.0 }
           if ($matchName) { $sc -= 120.0 }
           if ($mw -gt 0 -and $mh -gt 0) { $sc += (([math]::Abs($mw - $tgtWUm) + [math]::Abs($mh - $tgtHUm)) / 1000.0) }
-          $szList += [PSCustomObject]@{ Name = $on; DisplayName = $dn; WUm = $mw; HUm = $mh; Score = $sc }
+          if ($cons -and $cons -ne 'psk:None') { $sc += 80.0 }
+          $szList += [PSCustomObject]@{ Name = $on; DisplayName = $dn; WUm = $mw; HUm = $mh; ScoredXml = $scoredXml; Score = $sc }
         }
       }
     }
+    $res.AllSizes = @($allSz)
     $res.Sizes = @($szList | Sort-Object Score | Select-Object -First 4)
 
-    # 2. PageMediaType options (including Epson native ns0000:EPSON* options via DisplayName)
+    # 2. PageMediaType options (including Epson native ns0000:EpsonPhotoPaperGlossy, psk:PhotographicHighGloss, psk:HighResolution)
     $allMt = @()
     $mtNodes = $capXml.SelectNodes("//psf:Feature[@name='psk:PageMediaType' or contains(@name,':PageMediaType')]/psf:Option", $nm)
     if ($mtNodes) {
@@ -659,22 +690,22 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
         $cons = [string]$opt.GetAttribute('constrained')
         $label = "$on $dn"
         $sc = 500.0
-        $skip = ($label -match 'plain|biasa|envelope|amplop|disc|cd|dvd|iron|transfer|transparency|hagaki|postcard|business|velvet')
+        $skip = ($label -match 'plain|biasa|letterhead|envelope|amplop|disc|cd|dvd|iron|transfer|transparency|hagaki|postcard|business|velvet|label|sticker|bond|ink\s*jet')
         if (-not $skip) {
           if ($wantMatte) {
             if ($label -match 'matte') { $sc = -300.0 }
-            elseif ($label -match 'glossy|mengkilap|kilap') { $sc = -150.0 }
+            elseif ($label -match 'glossy|highgloss|mengkilap|kilap') { $sc = -150.0 }
             elseif ($label -match 'photo|foto') { $sc = -80.0 }
           } else {
-            if ($label -match 'premium.*glossy|ultra.*glossy') { $sc = -320.0 }
-            elseif ($label -match 'glossy|mengkilap|kilap' -and $label -notmatch 'matte') { $sc = -260.0 }
-            elseif ($label -match 'semi.?gloss|luster|satin') { $sc = -200.0 }
+            if ($label -match 'premium.*glossy|highgloss') { $sc = -340.0 }
+            elseif ($label -match 'ultra.*glossy') { $sc = -310.0 }
+            elseif ($label -match 'glossy|mengkilap|kilap' -and $label -notmatch 'matte') { $sc = -270.0 }
+            elseif ($label -match 'semi.?gloss|luster|satin') { $sc = -210.0 }
             elseif ($label -match 'photo|foto' -and $label -notmatch 'matte|ink\s*jet|quality') { $sc = -120.0 }
-            elseif ($label -match 'matte') { $sc = 50.0 }
-            else { $sc = 150.0 }
+            elseif ($label -match 'matte') { $sc = 90.0 }
+            else { $sc = 180.0 }
           }
           if ($cons -and $cons -ne 'psk:None') { $sc += 250.0 }
-          if ($on -match '^ns\d+:') { $sc -= 15.0 }
         }
         $allMt += [PSCustomObject]@{ Name = $on; DisplayName = $dn; Constrained = $cons; Skip = $skip; Score = $sc }
       }
@@ -689,14 +720,14 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
       foreach ($ft in $featNodes) {
         $fn = [string]$ft.GetAttribute('name')
         if (-not $fn -or $fn -eq 'psk:PageBorderless') { continue }
-        $fdnNode = $ft.SelectSingleNode("psf:Property[@name='psk:DisplayName']/psf:Value", $nm)
+        $fdnNode = $ft.SelectSingleNode("psf:Property[@name='psk:DisplayName' or contains(@name,':DisplayName')]/psf:Value", $nm)
         $fdn = if ($fdnNode) { [string]$fdnNode.InnerText } else { '' }
         if (("$fn $fdn") -notmatch 'borderless|tanpa\s*tepi|full\s*bleed|edge\s*to\s*edge|auto\s*expand') { continue }
         $fOpts = $ft.SelectNodes("psf:Option", $nm)
         if ($fOpts) {
           foreach ($fo in $fOpts) {
             $fon = [string]$fo.GetAttribute('name')
-            $fodnNode = $fo.SelectSingleNode("psf:Property[@name='psk:DisplayName']/psf:Value", $nm)
+            $fodnNode = $fo.SelectSingleNode("psf:Property[@name='psk:DisplayName' or contains(@name,':DisplayName')]/psf:Value", $nm)
             $fodn = if ($fodnNode) { [string]$fodnNode.InnerText } else { '' }
             $flbl = "$fon $fodn"
             if (($flbl -match 'borderless|auto\s*expand|expand|on\b|enable|true|standard|max') -and ($flbl -notmatch 'none|off\b|disable|false|retain|min')) {
@@ -715,7 +746,7 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
 function Resolve-MafazaPrintTicket($pqueue, [double]$wIn, [double]$hIn, [bool]$wantBL, [string]$mediaHint, [int]$copies, [bool]$highDpi) {
   $want5r = ([math]::Round($wIn) -eq 5 -and [math]::Round($hIn) -eq 7)
   $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
-  $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki|postcard' }
+  $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|isoa6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|a6|isoa6|hagaki|postcard' }
   $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
   $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
 
@@ -728,41 +759,58 @@ function Resolve-MafazaPrintTicket($pqueue, [double]$wIn, [double]$hIn, [bool]$w
 
   $parsed = Parse-CapXmlOptions $pqueue $null $wIn $hIn $excludeRe $nameRe4r $nameRe5r $mediaHint
   $extraNs = $parsed.ExtraNsDecl
-  $sizeCandidates = @($parsed.Sizes | ForEach-Object { $_.Name })
+
+  # Probe driver capabilities under Glossy media FIRST! (Epson L8050 hides 5x7 / 13x18 when userTicket is Epson Matte / A6)
+  $glossyTicket = $null
+  $topGlossy = if ($parsed.RankedMedia.Count -gt 0) { $parsed.RankedMedia[0].Name } else { 'psk:PhotographicHighGloss' }
+  try {
+    $gBase = if ($defClean) { $defClean } elseif ($userClean) { $userClean } else { $defPt }
+    if ($gBase) {
+      $gDelta = New-CleanDeltaTicket $extraNs $null $topGlossy $wantBL @() 1 $false $true
+      $gvr = $pqueue.MergeAndValidatePrintTicket($gBase, $gDelta)
+      if ($gvr -and $gvr.ValidatedPrintTicket) {
+        $glossyTicket = $gvr.ValidatedPrintTicket
+        $glossyParsed = Parse-CapXmlOptions $pqueue $glossyTicket $wIn $hIn $excludeRe $nameRe4r $nameRe5r $mediaHint
+        if ($glossyParsed.ExtraNsDecl) { $extraNs = $glossyParsed.ExtraNsDecl }
+        if ($glossyParsed.AllSizes.Count -gt 0) { $parsed.AllSizes = $glossyParsed.AllSizes }
+        if ($glossyParsed.Sizes.Count -gt 0) {
+          $seenSz = @{}
+          $mergedSz = @()
+          foreach ($s in @($glossyParsed.Sizes) + @($parsed.Sizes)) {
+            if ($s -and $s.Name -and (-not $seenSz.ContainsKey($s.Name))) {
+              $seenSz[$s.Name] = $true
+              $mergedSz += $s
+            }
+          }
+          $parsed.Sizes = @($mergedSz | Sort-Object Score | Select-Object -First 4)
+        }
+        if ($glossyParsed.RankedMedia.Count -gt 0) { $parsed.RankedMedia = $glossyParsed.RankedMedia }
+        if ($glossyParsed.AllMedia.Count -gt 0) { $parsed.AllMedia = $glossyParsed.AllMedia }
+        if ($glossyParsed.ExtraBLFeats.Count -gt 0) { $parsed.ExtraBLFeats = $glossyParsed.ExtraBLFeats }
+      }
+    }
+  } catch {}
+
+  $sizeCandidates = @($parsed.Sizes)
   if ($sizeCandidates.Count -eq 0) {
     $sizeCandidates = @($null)
   }
 
-  # Probe paper-specific XML capabilities so Epson reports unconstrained media & borderless options for THIS exact paper (4x6 / 5x7)
-  if ($sizeCandidates[0]) {
-    try {
-      $probeBase = if ($userClean) { $userClean } elseif ($defClean) { $defClean } else { $userPt }
-      if ($probeBase) {
-        $probeDelta = New-CleanDeltaTicket $extraNs $sizeCandidates[0] $null $false @() 1 $false $true
-        $pvr = $pqueue.MergeAndValidatePrintTicket($probeBase, $probeDelta)
-        if ($pvr -and $pvr.ValidatedPrintTicket) {
-          $paperParsed = Parse-CapXmlOptions $pqueue $pvr.ValidatedPrintTicket $wIn $hIn $excludeRe $nameRe4r $nameRe5r $mediaHint
-          if ($paperParsed.ExtraNsDecl) { $extraNs = $paperParsed.ExtraNsDecl }
-          if ($paperParsed.RankedMedia.Count -gt 0) { $parsed.RankedMedia = $paperParsed.RankedMedia }
-          if ($paperParsed.AllMedia.Count -gt 0) { $parsed.AllMedia = $paperParsed.AllMedia }
-          if ($paperParsed.ExtraBLFeats.Count -gt 0) { $parsed.ExtraBLFeats = $paperParsed.ExtraBLFeats }
-        }
-      }
-    } catch {}
-  }
-
   $extraBLFeats = @($parsed.ExtraBLFeats)
-  # Urutan media: 1) $null (pertahankan setting user jika sudah cocok), 2) opsi Glossy/Photo asli dari XML driver (termasuk ns0000:EPSON*), 3) fallback psk:PhotographicGlossy
-  $mediaCandidates = @($null)
+  # Prioritaskan opsi Glossy asli dari XML driver (psk:PhotographicHighGloss, ns0000:EpsonPhotoPaperGlossy, psk:HighResolution, dll) SEBELUM $null agar tidak terikat Matte/Plain userTicket!
+  $mediaCandidates = @()
   foreach ($m in $parsed.RankedMedia) {
     if ($m.Name -and ($mediaCandidates -notcontains $m.Name)) { $mediaCandidates += $m.Name }
   }
+  if ($mediaCandidates -notcontains 'psk:PhotographicHighGloss') { $mediaCandidates += 'psk:PhotographicHighGloss' }
   if ($mediaCandidates -notcontains 'psk:PhotographicGlossy') { $mediaCandidates += 'psk:PhotographicGlossy' }
+  $mediaCandidates += $null
 
+  # Prioritaskan defClean / userClean (tanpa PageDevmodeSnapshot lama yang bisa menimpa XML!) sebelum userRaw
   $bases = @()
-  if ($userPt) { $bases += [PSCustomObject]@{ Tag = 'userRaw'; Ticket = $userPt } }
-  if ($userClean) { $bases += [PSCustomObject]@{ Tag = 'userClean'; Ticket = $userClean } }
   if ($defClean) { $bases += [PSCustomObject]@{ Tag = 'defClean'; Ticket = $defClean } }
+  if ($userClean) { $bases += [PSCustomObject]@{ Tag = 'userClean'; Ticket = $userClean } }
+  if ($userPt) { $bases += [PSCustomObject]@{ Tag = 'userRaw'; Ticket = $userPt } }
   if ($bases.Count -eq 0 -and $defPt) { $bases += [PSCustomObject]@{ Tag = 'defRaw'; Ticket = $defPt } }
 
   $bestTicket = $null
@@ -770,20 +818,18 @@ function Resolve-MafazaPrintTicket($pqueue, [double]$wIn, [double]$hIn, [bool]$w
   $bestStrat = ''
   $foundPerfect = $false
 
-  foreach ($szOpt in $sizeCandidates) {
+  foreach ($szObj in $sizeCandidates) {
     if ($foundPerfect) { break }
     $mIdx = 0
     foreach ($mtOpt in $mediaCandidates) {
       if ($foundPerfect) { break }
       $mIdx++
-      # Jika media list panjang, batasi percobaan media tambahan hanya pada ukuran pertama
-      if ($szOpt -ne $sizeCandidates[0] -and $mIdx -gt 4) { break }
+      if ($szObj -ne $sizeCandidates[0] -and $mIdx -gt 4) { break }
       foreach ($bItem in $bases) {
         if ($foundPerfect) { break }
-        # Pada media urutan > 3 cukup coba clean base saja agar cepat (<150ms)
         if ($mIdx -gt 3 -and $bItem.Tag -eq 'userRaw') { continue }
         try {
-          $delta1 = New-CleanDeltaTicket $extraNs $szOpt $mtOpt $wantBL $extraBLFeats $copies $highDpi $true
+          $delta1 = New-CleanDeltaTicket $extraNs $szObj $mtOpt $wantBL $extraBLFeats $copies $highDpi $true
           $vr1 = $pqueue.MergeAndValidatePrintTicket($bItem.Ticket, $delta1)
           if ($vr1 -and $vr1.ValidatedPrintTicket) {
             $cand1 = $vr1.ValidatedPrintTicket
@@ -801,7 +847,7 @@ function Resolve-MafazaPrintTicket($pqueue, [double]$wIn, [double]$hIn, [bool]$w
         # 2-step merge khusus driver Epson V3: set Size+Media dahulu -> hapus PageDevmodeSnapshot -> lalu aktifkan PageBorderless
         if ($wantBL -and ($bItem.Tag -ne 'userRaw')) {
           try {
-            $deltaStep1 = New-CleanDeltaTicket $extraNs $szOpt $mtOpt $false @() $copies $highDpi $true
+            $deltaStep1 = New-CleanDeltaTicket $extraNs $szObj $mtOpt $false @() $copies $highDpi $true
             $vrS1 = $pqueue.MergeAndValidatePrintTicket($bItem.Ticket, $deltaStep1)
             if ($vrS1 -and $vrS1.ValidatedPrintTicket) {
               $midClean = Remove-DevmodeSnapshot $vrS1.ValidatedPrintTicket
@@ -825,39 +871,53 @@ function Resolve-MafazaPrintTicket($pqueue, [double]$wIn, [double]$hIn, [bool]$w
     }
   }
 
-  # Fallback .NET PageMediaSizeCapability jika XML tidak menemukan ukuran kertas
-  if ((-not $bestEval) -or (-not $bestEval.PaperOk)) {
+  # Strategi C: .NET PageMediaSizeCapability (dari glossyTicket + default) & standar NorthAmerica4x6/5x7/Japan2LPhoto jika XML belum mencapai TrueBorderless
+  if ((-not $bestEval) -or (-not $bestEval.PaperOk) -or ($wantBL -and (-not $bestEval.TrueBorderless))) {
     try {
-      $caps = $pqueue.GetPrintCapabilities()
-      $pticket = if ($userClean) { $userClean.Clone() } elseif ($userPt) { $userPt.Clone() } elseif ($defPt) { $defPt.Clone() } else { $null }
-      if ($pticket -and $caps -and $caps.PageMediaSizeCapability) {
-        $capMatch = $caps.PageMediaSizeCapability | Where-Object {
-          $n = [string]$_.PageMediaSizeName
-          if ($n -match $excludeRe) { return $false }
-          ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or
-          ($want4r -and ($n -match '4x6|10x15|102x152')) -or
-          ($_.Width -gt 0 -and [math]::Abs($_.Width - $wIn * 96) -le 12 -and [math]::Abs($_.Height - $hIn * 96) -le 12)
-        } | Sort-Object -Property @{ Expression = {
-          $n = [string]$_.PageMediaSizeName
-          $sc = 0
-          if ($want5r -and ($n -match '5x7|2L|127x178|13x18')) { $sc -= 100 }
-          if ($want4r -and ($n -match '4x6|10x15|102x152')) { $sc -= 100 }
-          if ($n -match 'borderless|full|nmgn') { $sc -= 50 }
-          if ($_.Width -gt 0) { $sc += ([math]::Abs($_.Width - $wIn * 96) + [math]::Abs($_.Height - $hIn * 96)) }
-          $sc
-        } } | Select-Object -First 1
-        if ($capMatch) { try { $pticket.PageMediaSize = $capMatch } catch {} }
-        try { $pticket.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
-        if ($wantBL) { try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {} }
-        if ($highDpi) { try { $pticket.OutputQuality = [System.Printing.OutputQuality]::High } catch {} }
-        try { $pticket.CopyCount = $copies } catch {}
-        $baseFallback = if ($userClean) { $userClean } elseif ($defClean) { $defClean } else { $pqueue.DefaultPrintTicket }
-        $vrF = $pqueue.MergeAndValidatePrintTicket($baseFallback, $pticket)
-        $candF = if ($vrF -and $vrF.ValidatedPrintTicket) { $vrF.ValidatedPrintTicket } else { $pticket }
-        $evF = Get-BorderlessScore $pqueue $candF $wIn $hIn $wantBL
-        if ((-not $bestEval) -or ($evF.Score -gt $bestEval.Score)) {
-          $bestTicket = $candF; $bestEval = $evF; $bestStrat = 'dotnet-fallback'
+      $capsList = @()
+      if ($glossyTicket) { try { $capsList += $pqueue.GetPrintCapabilities($glossyTicket) } catch {} }
+      try { $capsList += $pqueue.GetPrintCapabilities() } catch {}
+      $dnSizes = @()
+      foreach ($caps in $capsList) {
+        if ($caps -and $caps.PageMediaSizeCapability) {
+          foreach ($msz in $caps.PageMediaSizeCapability) {
+            $n = [string]$msz.PageMediaSizeName
+            if ($n -match $excludeRe) { continue }
+            $tol = if ($want4r) { 10 } else { 15 }
+            $okN = ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or ($want4r -and ($n -match '4x6|10x15|102x152'))
+            $okD = ($msz.Width -gt 0 -and [math]::Abs($msz.Width - $wIn * 96) -le $tol -and [math]::Abs($msz.Height - $hIn * 96) -le $tol)
+            if ($okN -or $okD) { $dnSizes += $msz }
+          }
         }
+      }
+      if ($want4r) {
+        try { $dnSizes += New-Object System.Printing.PageMediaSize([System.Printing.PageMediaSizeName]::NorthAmerica4x6) } catch {}
+      }
+      if ($want5r) {
+        try { $dnSizes += New-Object System.Printing.PageMediaSize([System.Printing.PageMediaSizeName]::NorthAmerica5x7) } catch {}
+        try { $dnSizes += New-Object System.Printing.PageMediaSize([System.Printing.PageMediaSizeName]::Japan2LPhoto) } catch {}
+      }
+      $baseDn = if ($glossyTicket) { Remove-DevmodeSnapshot $glossyTicket } elseif ($defClean) { $defClean } else { $pqueue.DefaultPrintTicket }
+      foreach ($dnSz in $dnSizes) {
+        if ($foundPerfect) { break }
+        try {
+          $pticket = $baseDn.Clone()
+          $pticket.PageMediaSize = $dnSz
+          try { $pticket.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
+          if ($wantBL) { try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {} }
+          if ($highDpi) { try { $pticket.OutputQuality = [System.Printing.OutputQuality]::High } catch {} }
+          try { $pticket.CopyCount = $copies } catch {}
+          $vrF = $pqueue.MergeAndValidatePrintTicket($baseDn, $pticket)
+          $candF = if ($vrF -and $vrF.ValidatedPrintTicket) { $vrF.ValidatedPrintTicket } else { $pticket }
+          $evF = Get-BorderlessScore $pqueue $candF $wIn $hIn $wantBL
+          if ((-not $bestEval) -or ($evF.Score -gt $bestEval.Score)) {
+            $bestTicket = $candF; $bestEval = $evF; $bestStrat = "dotnet/$($dnSz.PageMediaSizeName)"
+          }
+          if ($evF.PaperOk -and ((-not $wantBL) -or $evF.TrueBorderless)) {
+            $foundPerfect = $true
+            break
+          }
+        } catch {}
       }
     } catch {}
   }
@@ -885,7 +945,7 @@ $mediaHint = [string]$env:PB_MEDIA_TYPE
 $want5r = ([math]::Round($wIn) -eq 5 -and [math]::Round($hIn) -eq 7)
 $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
 $copies = [Math]::Max(1, [int]$env:PB_COPIES)
-$excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki|postcard' }
+$excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|isoa6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|a6|isoa6|hagaki|postcard' }
 $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
 $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
 
@@ -906,18 +966,14 @@ try {
   }
 } catch {}
 
-# Verifikasi ketat bahwa driver benar-benar menerima ukuran kertas yang diminta (cegah 5R dicetak di tiket 4x6!)
+# Verifikasi ketat bahwa driver benar-benar menerima ukuran kertas yang diminta (cegah 4R di ISOA6 dan 5R di ISOA4/4x6!)
 $ticketPaperOk = $false
 $ticketW = $wIn * 96.0
 $ticketH = $hIn * 96.0
-if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
-  $tw = [double]$validatedTicket.PageMediaSize.Width
-  $th = [double]$validatedTicket.PageMediaSize.Height
-  if (([math]::Abs($tw - $wIn * 96.0) -le 20) -and ([math]::Abs($th - $hIn * 96.0) -le 20)) {
-    $ticketPaperOk = $true
-    $ticketW = $tw
-    $ticketH = $th
-  }
+if ($bestEval -and $bestEval.PaperOk) {
+  $ticketPaperOk = $true
+  $ticketW = $bestEval.TicketW
+  $ticketH = $bestEval.TicketH
 }
 
 # Jalur utama Windows 10/11 (STA): XPS DocumentWriter mengirimkan PrintTicket per-job TANPA mengubah/merusak UserPrintTicket Windows!
@@ -1135,6 +1191,7 @@ $out = [PSCustomObject]@{
   }
   sizes4R = @($r4.Parsed.Sizes | ForEach-Object { @{ name = $_.Name; display = $_.DisplayName; wUm = $_.WUm; hUm = $_.HUm } })
   sizes5R = @($r5.Parsed.Sizes | ForEach-Object { @{ name = $_.Name; display = $_.DisplayName; wUm = $_.WUm; hUm = $_.HUm } })
+  allSizes = @($r5.Parsed.AllSizes | ForEach-Object { @{ name = $_.Name; display = $_.DisplayName; wUm = $_.WUm; hUm = $_.HUm } })
   mediaTypes = @($r4.Parsed.AllMedia | ForEach-Object { @{ name = $_.Name; display = $_.DisplayName; constrained = $_.Constrained; skip = $_.Skip } })
   borderlessFeatures = @($r4.Parsed.ExtraBLFeats | ForEach-Object { @{ feature = $_.Feature; option = $_.Option; display = $_.DisplayName } })
   test4R = $test4R

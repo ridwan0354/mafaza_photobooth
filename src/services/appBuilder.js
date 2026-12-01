@@ -517,7 +517,7 @@ $is5r = ($PaperSize -match '5r|5x7')
 $wIn = if ($is5r) { 5.0 } else { 4.0 }
 $hIn = if ($is5r) { 7.0 } else { 6.0 }
 $copiesSafe = [Math]::Max(1, $Copies)
-$excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki|postcard' }
+$excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|isoa6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|a6|isoa6|hagaki|postcard' }
 $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
 $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
 
@@ -536,11 +536,8 @@ try {
 
 $ticketPaperOk = $false
 $ticketW = $wIn * 96.0; $ticketH = $hIn * 96.0
-if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
-  $tw = [double]$validatedTicket.PageMediaSize.Width; $th = [double]$validatedTicket.PageMediaSize.Height
-  if (([Math]::Abs($tw - $wIn * 96.0) -le 20) -and ([Math]::Abs($th - $hIn * 96.0) -le 20)) {
-    $ticketPaperOk = $true; $ticketW = $tw; $ticketH = $th
-  }
+if ($bestEval -and $bestEval.PaperOk) {
+  $ticketPaperOk = $true; $ticketW = $bestEval.TicketW; $ticketH = $bestEval.TicketH
 }
 
 $xpsOk = $false

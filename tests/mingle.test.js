@@ -3531,8 +3531,11 @@ test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recor
   assert.match(agentSrc, /detectLocalImageOrientation/);
   assert.match(agentSrc, /queued:\s*true/);
   assert.match(agentSrc, /PB_MEDIA_TYPE/);
-  assert.match(agentSrc, /a5\|hagaki/);
+  assert.match(agentSrc, /a5\|a6\|isoa6\|hagaki/);
   assert.match(agentSrc, /\/inspect/);
+  assert.match(WIN_TICKET_HELPER_PS, /ScoredProperty/);
+  assert.match(WIN_TICKET_HELPER_PS, /PhotographicHighGloss/);
+  assert.match(agentSrc, /allSizes/);
   assert.ok(!WIN_SCRIPT.includes('\x08'), 'WIN_SCRIPT regexes must not contain corrupted JS \\b backspace characters');
   assert.ok(!WIN_SCRIPT.includes('4s*'), 'WIN_SCRIPT regexes must preserve PowerShell \\s whitespace tokens');
   assert.ok(WIN_SCRIPT.includes(String.raw`4\s*[x×\*]\s*6`), 'WIN_SCRIPT preserves 4R regex');
