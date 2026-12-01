@@ -1311,14 +1311,14 @@ pause
 
   const restartAllBat = `@echo off
 chcp 65001 >nul
-title Restart & Update Layanan Mafaza Photobooth
+title Restart ^& Update Layanan Mafaza Photobooth
 cd /d "%~dp0"
 taskkill /f /im MafazaCanonBridge.exe >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*mafaza-print-agent.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { $cfg = Get-Content -Raw 'print-agent\\config.json' | ConvertFrom-Json; if ($cfg.server -and $cfg.key) { $u = $cfg.server.TrimEnd('/') + '/api/print-agent/script'; $txt = Invoke-RestMethod -Uri $u -Headers @{ 'x-agent-key' = $cfg.key } -TimeoutSec 6; if ($txt -and $txt.Length -gt 2000 -and $txt -match 'resolvePrinter') { Set-Content -Path 'print-agent\\mafaza-print-agent.mjs' -Value $txt -Encoding UTF8 } } } catch {}" >nul 2>&1
 timeout /t 1 /nobreak >nul
 wscript.exe "%~dp0Mafaza-AutoStart-Services.vbs"
-echo [OK] Mafaza Print Agent & Canon Bridge sudah diperbarui dan dinyalakan ulang!
+echo [OK] Mafaza Print Agent ^& Canon Bridge sudah diperbarui dan dinyalakan ulang!
 pause
 `.replace(/\n/g, '\r\n');
 
