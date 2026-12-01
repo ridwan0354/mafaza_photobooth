@@ -37,7 +37,7 @@ function loadConfig() {
 const CONFIG = loadConfig();
 const DRY_RUN = process.env.PB_DRY_RUN === '1';
 const PLATFORM = os.platform();
-const AGENT_VERSION = '2026-12-01-borderless-v3';
+const AGENT_VERSION = '2026-12-01-borderless-v4';
 const LOG_FILE = path.join(__dirname, 'print-agent.log');
 const recentLogs = [];
 let lastPrintDiagnostic = null;
@@ -529,8 +529,8 @@ function Get-BorderlessScore($pqueue, $ticket, [double]$wIn, [double]$hIn, [bool
     $paperName = [string]$ticket.PageMediaSize.PageMediaSizeName
     if (-not $paperName -or $paperName -eq 'Unknown') { $paperName = $sizeXml }
     $badName = $false
-    if ($want4r -and ("$paperName $sizeXml" -match 'a6|isoa6|hagaki|postcard|a4|a5|b6|letter')) { $badName = $true }
-    if ($want5r -and ("$paperName $sizeXml" -match 'a4|a5|a6|isoa6|b6|hagaki|postcard|4x6|letter')) { $badName = $true }
+    if ($want4r -and ("$paperName $sizeXml" -match 'isoa[456]\b|(?<![a-z])a[456]\b|hagaki|postcard|(?<![a-z])b6\b|letter')) { $badName = $true }
+    if ($want5r -and ("$paperName $sizeXml" -match 'isoa[456]\b|(?<![a-z])a[456]\b|(?<![a-z])b6\b|hagaki|postcard|4x6|letter')) { $badName = $true }
     $tolW = if ($want4r) { 10.0 } else { 15.0 }
     $tolH = if ($want4r) { 12.0 } else { 15.0 }
     if ((-not $badName) -and ([math]::Abs($candW - $wIn * 96.0) -le $tolW) -and ([math]::Abs($candH - $hIn * 96.0) -le $tolH)) {
@@ -746,7 +746,7 @@ function Parse-CapXmlOptions($pqueue, $probeTicket, [double]$wIn, [double]$hIn, 
 function Resolve-MafazaPrintTicket($pqueue, [double]$wIn, [double]$hIn, [bool]$wantBL, [string]$mediaHint, [int]$copies, [bool]$highDpi) {
   $want5r = ([math]::Round($wIn) -eq 5 -and [math]::Round($hIn) -eq 7)
   $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
-  $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|isoa6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|a6|isoa6|hagaki|postcard' }
+  $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|(?<![a-z])b6\b|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|isoa[456]\b|(?<![a-z])a[456]\b|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|(?<![a-z])b6\b|jis|statement|letter|legal|isoa[456]\b|(?<![a-z])a[456]\b|hagaki|postcard' }
   $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
   $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
 
@@ -945,7 +945,7 @@ $mediaHint = [string]$env:PB_MEDIA_TYPE
 $want5r = ([math]::Round($wIn) -eq 5 -and [math]::Round($hIn) -eq 7)
 $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
 $copies = [Math]::Max(1, [int]$env:PB_COPIES)
-$excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|isoa6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|a6|isoa6|hagaki|postcard' }
+$excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|(?<![a-z])b6\b|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|isoa[456]\b|(?<![a-z])a[456]\b|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|(?<![a-z])b6\b|jis|statement|letter|legal|isoa[456]\b|(?<![a-z])a[456]\b|hagaki|postcard' }
 $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
 $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
 

@@ -3380,7 +3380,7 @@ test('4R illustrated frames on 5R extend full-bleed without white border, Kiosk/
   assert.match(kioskSrc, /pbTryLocalPrintAgent/);
   assert.match(mingleSrc, /pbTryLocalPrintAgent/);
   assert.match(agentSrc, /CreateXpsDocumentWriter[\s\S]*-Sta/);
-  assert.match(agentSrc, /b6\|jis\|iso\\s\*b/);
+  assert.match(agentSrc, /b6\\b\|jis\|iso\\s\*b/);
 
   // 2. All-in-One Windows ZIP includes updated 5R Print Agent, 5R Print-Bridge-Windows.ps1, and /api/print-agent/script sync
   const aioZip = appBuilder.buildWindowsAllInOneZip('https://mafaza.galipatsistem.com', 'http://192.168.1.10:3000', 'pa_test_key');
@@ -3531,11 +3531,23 @@ test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recor
   assert.match(agentSrc, /detectLocalImageOrientation/);
   assert.match(agentSrc, /queued:\s*true/);
   assert.match(agentSrc, /PB_MEDIA_TYPE/);
-  assert.match(agentSrc, /a5\|a6\|isoa6\|hagaki/);
+  assert.match(agentSrc, /isoa\[456\]\\b\|.*a\[456\]\\b\|hagaki/);
   assert.match(agentSrc, /\/inspect/);
   assert.match(WIN_TICKET_HELPER_PS, /ScoredProperty/);
   assert.match(WIN_TICKET_HELPER_PS, /PhotographicHighGloss/);
   assert.match(agentSrc, /allSizes/);
+  // Verify exact Epson L8050 excludeRe never blocks psk:NorthAmerica5x7 (contains 'a5') or psk:NorthAmerica4x6 (contains 'a4'), while blocking ISOA4/A5/A6 & Postcard100x148
+  const ex5m = WIN_TICKET_HELPER_PS.match(/\$excludeRe = if \(\$want5r\) \{ '([^']+)' \} else \{ '([^']+)' \}/);
+  assert.ok(ex5m, 'WIN_TICKET_HELPER_PS defines excludeRe for 5R and 4R');
+  const re5 = new RegExp(ex5m[1], 'i');
+  const re4 = new RegExp(ex5m[2], 'i');
+  assert.equal(re5.test('psk:NorthAmerica5x7 13 x 18 cm (5 x 7 in)'), false, '5R excludeRe must NOT block psk:NorthAmerica5x7');
+  assert.equal(re4.test('ns0000:Fullsize4x6 10 x 15 cm (4 x 6 in)'), false, '4R excludeRe must NOT block ns0000:Fullsize4x6');
+  assert.equal(re4.test('psk:NorthAmerica4x6 4 x 6 in'), false, '4R excludeRe must NOT block psk:NorthAmerica4x6');
+  assert.equal(re4.test('psk:ISOA6 A6 105 x 148 mm'), true, '4R excludeRe must block ISOA6');
+  assert.equal(re4.test('ns0000:Postcard100x148 100 x 148 mm'), true, '4R excludeRe must block Postcard100x148');
+  assert.equal(re5.test('psk:ISOA4 A4 210 x 297 mm'), true, '5R excludeRe must block ISOA4');
+  assert.equal(re5.test('psk:ISOA5 A5 148 x 210 mm'), true, '5R excludeRe must block ISOA5');
   assert.ok(!WIN_SCRIPT.includes('\x08'), 'WIN_SCRIPT regexes must not contain corrupted JS \\b backspace characters');
   assert.ok(!WIN_SCRIPT.includes('4s*'), 'WIN_SCRIPT regexes must preserve PowerShell \\s whitespace tokens');
   assert.ok(WIN_SCRIPT.includes(String.raw`4\s*[x×\*]\s*6`), 'WIN_SCRIPT preserves 4R regex');

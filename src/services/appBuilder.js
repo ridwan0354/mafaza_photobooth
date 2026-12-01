@@ -517,7 +517,7 @@ $is5r = ($PaperSize -match '5r|5x7')
 $wIn = if ($is5r) { 5.0 } else { 4.0 }
 $hIn = if ($is5r) { 7.0 } else { 6.0 }
 $copiesSafe = [Math]::Max(1, $Copies)
-$excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|isoa6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|a6|isoa6|hagaki|postcard' }
+$excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|(?<![a-z])b6\b|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|isoa[456]\b|(?<![a-z])a[456]\b|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|(?<![a-z])b6\b|jis|statement|letter|legal|isoa[456]\b|(?<![a-z])a[456]\b|hagaki|postcard' }
 $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
 $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
 
