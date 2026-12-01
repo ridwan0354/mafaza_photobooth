@@ -3317,7 +3317,7 @@ test('5R printing composes 2-up strips & 1500x2100 sheets cleanly, prevents brow
   assert.match(adminJs, /paperSize=\$\{encodeURIComponent\(paperSize\)\}/);
   assert.match(kioskHtml, /onclick="kiosk\.openPrintOptionsModal\('direct'\)"/);
   assert.match(agentSrc, /PageMediaSizeCapability[\s\S]*5x7\|2L\|127x178\|13x18[\s\S]*PrinterSettings\.DefaultPageSettings\.PaperSize = \$paper/);
-  assert.match(printJs, /PageMediaSizeCapability[\s\S]*5x7\|2L\|127x178\|13x18[\s\S]*PrinterSettings\.DefaultPageSettings\.PaperSize = \$chosen/);
+  assert.match(printJs, /import\s*\{\s*WIN_SCRIPT\s*\}\s*from\s*'\.\.\/\.\.\/print-agent\/mafaza-print-agent\.mjs'[\s\S]*WIN_SCRIPT[\s\S]*PB_W_IN[\s\S]*PB_H_IN/);
 });
 
 test('4R illustrated frames on 5R extend full-bleed without white border, Kiosk/Mingle/Admin use local Print Agent 19899 first, and Windows All-in-One bundles 5R Print Agent & Bridge', async () => {
@@ -3519,8 +3519,10 @@ test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recor
 
   const agentSrc = fs.readFileSync(path.join(process.cwd(), 'print-agent/mafaza-print-agent.mjs'), 'utf8');
   const printSvcSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/print.js'), 'utf8');
+  const appBuilderSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/appBuilder.js'), 'utf8');
   const adminSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/admin.js'), 'utf8');
   const clientSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/print-client.js'), 'utf8');
+  const { WIN_SCRIPT, WIN_TICKET_HELPER_PS } = await import('../print-agent/mafaza-print-agent.mjs');
   assert.match(agentSrc, /\/sheet\?format=jpg/);
   assert.match(agentSrc, /timeoutMs:\s*30000/);
   assert.match(agentSrc, /function enqueueOsPrint\(/);
@@ -3530,9 +3532,22 @@ test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recor
   assert.match(agentSrc, /queued:\s*true/);
   assert.match(agentSrc, /PB_MEDIA_TYPE/);
   assert.match(agentSrc, /a5\|hagaki/);
+  assert.match(agentSrc, /\/inspect/);
+  assert.ok(!WIN_SCRIPT.includes('\x08'), 'WIN_SCRIPT regexes must not contain corrupted JS \\b backspace characters');
+  assert.ok(!WIN_SCRIPT.includes('4s*'), 'WIN_SCRIPT regexes must preserve PowerShell \\s whitespace tokens');
+  assert.ok(WIN_SCRIPT.includes(String.raw`4\s*[x×\*]\s*6`), 'WIN_SCRIPT preserves 4R regex');
+  assert.ok(WIN_SCRIPT.includes(String.raw`5\s*[x×\*]\s*7`), 'WIN_SCRIPT preserves 5R regex');
+  assert.match(WIN_TICKET_HELPER_PS, /Remove-DevmodeSnapshot/);
+  assert.match(WIN_TICKET_HELPER_PS, /GetPrintCapabilitiesAsXml/);
+  assert.match(WIN_TICKET_HELPER_PS, /PageImageableArea/);
+  assert.match(WIN_TICKET_HELPER_PS, /TrueBorderless/);
+  assert.match(WIN_TICKET_HELPER_PS, /xml2\//);
+  assert.doesNotMatch(WIN_SCRIPT.split('if (-not $xpsOk)')[0], /UserPrintTicket\s*=/, 'XPS path must never overwrite/poison Windows UserPrintTicket');
   assert.match(printSvcSrc, /AGENT_ONLINE_WINDOW_MS = 65000/);
-  assert.match(printSvcSrc, /\$ticketPaperOk = \$true/);
-  assert.match(printSvcSrc, /a4\|a5\|hagaki/);
+  assert.match(printSvcSrc, /import\s*\{\s*WIN_SCRIPT\s*\}\s*from\s*'\.\.\/\.\.\/print-agent\/mafaza-print-agent\.mjs'/);
+  assert.match(printSvcSrc, /PB_MEDIA_TYPE/);
+  assert.doesNotMatch(appBuilderSrc, /const is5r\s*=/, 'Print-Bridge-Windows.ps1 must use PowerShell $is5r variable');
+  assert.match(appBuilderSrc, /Resolve-MafazaPrintTicket/);
   assert.match(adminSrc, /dispatchAdminServerOrFastLocalPrint/);
   assert.match(adminSrc, /completedLocally:\s*printedLocallyFast/);
   assert.match(adminSrc, /precheckedAgentOnline:\s*true/);

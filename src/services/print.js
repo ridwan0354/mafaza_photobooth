@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { db } from '../db/database.js';
 import { resolvePaper, buildPrintSheetFile, detectImageOrientation } from './sheet.js';
 import * as qrService from './qr.js';
+import { WIN_SCRIPT } from '../../print-agent/mafaza-print-agent.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -745,190 +746,25 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
 
       db.prepare("UPDATE print_jobs SET state = 'processing', updated_at = datetime('now') WHERE id = ?").run(printJobId);
 
-      const psScript = `
-        Add-Type -AssemblyName System.Drawing;
-        $img = [System.Drawing.Image]::FromFile($env:PB_FILE);
-        $wIn = [double]$env:PB_PAPER_W; $hIn = [double]$env:PB_PAPER_H;
-        $targetW = [int][Math]::Round($wIn * 100); $targetH = [int][Math]::Round($hIn * 100);
-        $want5r = ([Math]::Round($wIn) -eq 5 -and [Math]::Round($hIn) -eq 7);
-        $want4r = ([Math]::Round($wIn) -eq 4 -and [Math]::Round($hIn) -eq 6);
-        $isLandscape = ($img.Width -gt $img.Height);
-        $copies = [Math]::Max(1, [int]$env:PB_COPIES);
-        $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|iso\\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\\s*[x×\\*]\\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki' };
-        $nameRe5r = '5\\s*[x×\\*]\\s*7|13\\s*[x×\\*]\\s*18|127\\s*[x×\\*]\\s*178|130\\s*[x×\\*]\\s*180|5r\\b|(?<![a-z0-9])2l\\b';
-        $nameRe4r = '4\\s*[x×\\*]\\s*6|10\\s*[x×\\*]\\s*15|100\\s*[x×\\*]\\s*150|102\\s*[x×\\*]\\s*152|4r\\b|(?<![a-z0-9])kg\\b';
+      const safeJobId = String(printJobId || Date.now()).replace(/[^A-Za-z0-9_-]/g, '');
+      const psScriptPath = path.join(os.tmpdir(), `mafaza_srv_print_${safeJobId}.ps1`);
+      fs.writeFileSync(psScriptPath, '\ufeff' + WIN_SCRIPT, 'utf8');
 
-        $pqueue = $null; $validatedTicket = $null;
-        try {
-          Add-Type -AssemblyName System.Printing -ErrorAction SilentlyContinue;
-          $pserver = New-Object System.Printing.LocalPrintServer;
-          $defaultName = (New-Object System.Drawing.Printing.PrintDocument).PrinterSettings.PrinterName;
-          $targetName = if ($env:PB_PRINTER) { $env:PB_PRINTER } else { $defaultName };
-          $pqueue = $pserver.GetPrintQueue($targetName);
-          if ($pqueue) {
-            $pticket = $null;
-            try { if ($pqueue.UserPrintTicket) { $pticket = $pqueue.UserPrintTicket.Clone() } } catch {}
-            if (-not $pticket) { try { $pticket = $pqueue.DefaultPrintTicket.Clone() } catch {} }
-            $caps = $null;
-            try { $caps = $pqueue.GetPrintCapabilities() } catch {}
-            if ($pticket) {
-              if ($caps -and $caps.PageMediaSizeCapability) {
-                $capMatch = $caps.PageMediaSizeCapability | Where-Object {
-                  $n = [string]$_.PageMediaSizeName;
-                  if ($n -match $excludeRe) { return $false }
-                  ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or
-                  ($want4r -and ($n -match '4x6|10x15|102x152')) -or
-                  ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 12 -and [Math]::Abs($_.Height - $hIn * 96) -le 12)
-                } | Sort-Object -Property @{ Expression = {
-                  $n = [string]$_.PageMediaSizeName;
-                  $sc = 0;
-                  if ($want5r -and ($n -match '5x7|2L|127x178|13x18')) { $sc -= 100 }
-                  if ($want4r -and ($n -match '4x6|10x15|102x152')) { $sc -= 100 }
-                  if ($n -match 'borderless|full|nmgn') { $sc -= 50 }
-                  if ($_.Width -gt 0) { $sc += ([Math]::Abs($_.Width - $wIn * 96) + [Math]::Abs($_.Height - $hIn * 96)) }
-                  $sc
-                } } | Select-Object -First 1;
-                if ($capMatch) { try { $pticket.PageMediaSize = $capMatch } catch {} }
-              }
-              try { $pticket.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
-              $setMediaOk = $false;
-              if ($caps -and $caps.PageMediaTypeCapability) {
-                try {
-                  $mtMatch = $caps.PageMediaTypeCapability | Where-Object { [string]$_ -match 'Glossy|Photo' } | Select-Object -First 1;
-                  if ($mtMatch) { $pticket.PageMediaType = $mtMatch; $setMediaOk = $true }
-                } catch {}
-              }
-              if (-not $setMediaOk) {
-                try { $pticket.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy } catch {
-                  try { $pticket.PageMediaType = [System.Printing.PageMediaType]::Photographic } catch {}
-                }
-              }
-              try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
-              try { $pticket.CopyCount = $copies } catch {}
-              try {
-                $vr = $pqueue.MergeAndValidatePrintTicket($pqueue.DefaultPrintTicket, $pticket);
-                if ($vr -and $vr.ValidatedPrintTicket) { $validatedTicket = $vr.ValidatedPrintTicket }
-              } catch { $validatedTicket = $pticket }
-              try {
-                $pqueue.UserPrintTicket = if ($validatedTicket) { $validatedTicket } else { $pticket };
-                $pqueue.Commit();
-              } catch {}
-            }
-          }
-        } catch {}
-
-        $ticketPaperOk = $false;
-        $ticketW = $wIn * 96.0; $ticketH = $hIn * 96.0;
-        if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
-          $tw = [double]$validatedTicket.PageMediaSize.Width; $th = [double]$validatedTicket.PageMediaSize.Height;
-          if (([Math]::Abs($tw - $wIn * 96.0) -le 20) -and ([Math]::Abs($th - $hIn * 96.0) -le 20)) {
-            $ticketPaperOk = $true; $ticketW = $tw; $ticketH = $th;
-          }
-        }
-
-        $xpsOk = $false;
-        if ($pqueue -and $validatedTicket -and $ticketPaperOk -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
-          try {
-            Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop;
-            $bi = New-Object System.Windows.Media.Imaging.BitmapImage;
-            $bi.BeginInit();
-            $bi.UriSource = New-Object System.Uri($env:PB_FILE);
-            $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad;
-            $bi.EndInit();
-            $bi.Freeze();
-            $srcBmp = $bi;
-            if ($isLandscape) {
-              $tb = New-Object System.Windows.Media.Imaging.TransformedBitmap($bi, (New-Object System.Windows.Media.RotateTransform(90)));
-              $tb.Freeze();
-              $srcBmp = $tb;
-            }
-            $fp = New-Object System.Windows.Documents.FixedPage;
-            $fp.Width = $ticketW; $fp.Height = $ticketH;
-            $fp.Background = [System.Windows.Media.Brushes]::White;
-            $wpfImg = New-Object System.Windows.Controls.Image;
-            $wpfImg.Source = $srcBmp; $wpfImg.Width = $ticketW; $wpfImg.Height = $ticketH;
-            $wpfImg.Stretch = [System.Windows.Media.Stretch]::Fill;
-            [void]$fp.Children.Add($wpfImg);
-            $sz = New-Object System.Windows.Size($ticketW, $ticketH);
-            $fp.Measure($sz);
-            $fp.Arrange((New-Object System.Windows.Rect(0, 0, $ticketW, $ticketH)));
-            $fp.UpdateLayout();
-            $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pqueue);
-            $writer.Write($fp, $validatedTicket);
-            $xpsOk = $true;
-            Write-Output "WIN_SPOOL_OK";
-          } catch {}
-        }
-
-        if (-not $xpsOk) {
-          $doc = New-Object System.Drawing.Printing.PrintDocument;
-          $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController;
-          if ($env:PB_PRINTER) { $doc.PrinterSettings.PrinterName = $env:PB_PRINTER };
-          $doc.PrinterSettings.Copies = [int16]$copies;
-          $doc.OriginAtMargins = $false;
-          $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0);
-          $normalPapers = @(); $swappedPapers = @();
-          foreach ($ps in $doc.PrinterSettings.PaperSizes) {
-            if ($ps.PaperName -match $excludeRe) { continue }
-            $okNorm = ([Math]::Abs($ps.Width - $targetW) -le 15 -and [Math]::Abs($ps.Height - $targetH) -le 15);
-            $okSwap = ([Math]::Abs($ps.Width - $targetH) -le 15 -and [Math]::Abs($ps.Height - $targetW) -le 15);
-            $ok5r = ($want5r -and ($ps.PaperName -match $nameRe5r));
-            $ok4r = ($want4r -and ($ps.PaperName -match $nameRe4r));
-            if ($okNorm -or $ok5r -or $ok4r) { $normalPapers += $ps }
-            elseif ($okSwap) { $swappedPapers += $ps }
-          }
-          $matching = if ($normalPapers.Count -gt 0) { $normalPapers } else { $swappedPapers };
-          $chosen = $null;
-          if ($matching.Count -gt 0) {
-            $chosen = $matching | Sort-Object -Property @{ Expression = {
-              $sc = 0; $n = [string]$_.PaperName;
-              if ($want5r -and ($n -match $nameRe5r)) { $sc -= 200 }
-              if ($want4r -and ($n -match $nameRe4r)) { $sc -= 200 }
-              if ($n -match 'borderless|tanpa\\s*tepi|full|nmgn') { $sc -= 80 }
-              $sc += ([Math]::Abs($_.Width - $targetW) + [Math]::Abs($_.Height - $targetH));
-              $sc
-            } } | Select-Object -First 1;
-            $doc.PrinterSettings.DefaultPageSettings.PaperSize = $chosen;
-            $doc.DefaultPageSettings.PaperSize = $chosen;
-          }
-          $doc.PrinterSettings.DefaultPageSettings.Landscape = $isLandscape;
-          $doc.DefaultPageSettings.Landscape = $isLandscape;
-          $doc.add_QueryPageSettings({
-            param($s, $q)
-            if ($chosen) { $q.PageSettings.PaperSize = $chosen }
-            $q.PageSettings.Landscape = $isLandscape;
-            $q.PageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0);
-          });
-          $doc.add_PrintPage({
-            param($sender, $e)
-            $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;
-            $pw = [single]$e.PageBounds.Width; $ph = [single]$e.PageBounds.Height;
-            $mx = [single]$e.PageSettings.HardMarginX; $my = [single]$e.PageSettings.HardMarginY;
-            $ratio = [Math]::Min($pw / $img.Width, $ph / $img.Height);
-            $w = [single]($img.Width * $ratio);
-            $h = [single]($img.Height * $ratio);
-            $x = [single](($pw - $w) / 2 - $mx);
-            $y = [single](($ph - $h) / 2 - $my);
-            $e.Graphics.DrawImage($img, $x, $y, $w, $h);
-            $e.HasMorePages = $false;
-          });
-          $doc.Print();
-          Write-Output "WIN_SPOOL_OK";
-        }
-        $img.Dispose();
-      `;
-
-      execFile('powershell', ['-Sta', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript], {
-        timeout: 30000,
+      execFile('powershell', ['-Sta', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath], {
+        timeout: 60000,
         env: {
           ...process.env,
           PB_FILE: printFilePath,
           PB_PRINTER: targetWinPrinter || '',
           PB_COPIES: String(Math.max(1, copies || 1)),
-          PB_PAPER_W: String(options.paperWidthIn || 4),
-          PB_PAPER_H: String(options.paperHeightIn || 6)
+          PB_W_IN: String(options.paperWidthIn || 4),
+          PB_H_IN: String(options.paperHeightIn || 6),
+          PB_BORDERLESS: options.borderless !== false ? '1' : '0',
+          PB_HIGH: options.highDpi ? '1' : '0',
+          PB_MEDIA_TYPE: String(options.mediaType || 'photographic-glossy')
         }
       }, (err, stdout, stderr) => {
+        try { fs.unlinkSync(psScriptPath); } catch (e) {}
         if (err || !String(stdout || '').includes('WIN_SPOOL_OK')) {
           try {
             db.prepare("UPDATE print_jobs SET state = 'failed', error_message = ?, updated_at = datetime('now') WHERE id = ?")

@@ -5,6 +5,7 @@ import { execSync, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import QRCode from 'qrcode';
+import { WIN_TICKET_HELPER_PS } from '../../print-agent/mafaza-print-agent.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -501,8 +502,8 @@ echo [BERHASIL] Shortcut "Photobooth Kiosk (Full Screen)" sudah muncul di layar 
 pause
 `.replace(/\n/g, '\r\n');
 
-  const winPrintBridgePs1 = `# =====================================================================
-# WINDOWS NATIVE PHOTO PRINT BRIDGE (.NET System.Drawing.Printing 4R & 5R)
+  const winPrintBridgePs1 = (String.raw`# =====================================================================
+# WINDOWS NATIVE PHOTO PRINT BRIDGE (XPS XML Borderless + GDI Fallback 4R & 5R)
 # =====================================================================
 param(
   [Parameter(Mandatory=$true)][string]$FilePath,
@@ -510,121 +511,95 @@ param(
   [int]$Copies = 1,
   [string]$PaperSize = "4x6"
 )
+` + WIN_TICKET_HELPER_PS + String.raw`
 Add-Type -AssemblyName System.Drawing
-$img = [System.Drawing.Image]::FromFile($FilePath)
+$is5r = ($PaperSize -match '5r|5x7')
+$wIn = if ($is5r) { 5.0 } else { 4.0 }
+$hIn = if ($is5r) { 7.0 } else { 6.0 }
+$copiesSafe = [Math]::Max(1, $Copies)
+$excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|postcard|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki|postcard' }
+$nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
+$nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
+
+$pq = $null; $validatedTicket = $null; $bestEval = $null
 try {
-  const is5r = ($PaperSize -match '5r|5x7')
-  $wIn = if ($is5r) { 5.0 } else { 4.0 }
-  $hIn = if ($is5r) { 7.0 } else { 6.0 }
-  $isLandscape = ($img.Width -gt $img.Height)
-  $excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|iso\\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\\s*[x×\\*]\\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki' }
-  $nameRe5r = '5\\s*[x×\\*]\\s*7|13\\s*[x×\\*]\\s*18|127\\s*[x×\\*]\\s*178|130\\s*[x×\\*]\\s*180|5r\\b|(?<![a-z0-9])2l\\b'
-  $nameRe4r = '4\\s*[x×\\*]\\s*6|10\\s*[x×\\*]\\s*15|102\\s*[x×\\*]\\s*152|4r\\b|(?<![a-z0-9])kg\\b'
+  Add-Type -AssemblyName System.Printing, ReachFramework -ErrorAction Stop
+  $psvr = New-Object System.Printing.LocalPrintServer
+  $tname = if ($PrinterName -ne "") { $PrinterName } else { (New-Object System.Drawing.Printing.PrintDocument).PrinterSettings.PrinterName }
+  $pq = $psvr.GetPrintQueue($tname)
+  if ($pq) {
+    $resolved = Resolve-MafazaPrintTicket $pq $wIn $hIn $true 'epson-premium-glossy' $copiesSafe $false
+    $validatedTicket = $resolved.Ticket
+    $bestEval = $resolved.Eval
+  }
+} catch {}
 
-  $pq = $null; $validatedTicket = $null
+$ticketPaperOk = $false
+$ticketW = $wIn * 96.0; $ticketH = $hIn * 96.0
+if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
+  $tw = [double]$validatedTicket.PageMediaSize.Width; $th = [double]$validatedTicket.PageMediaSize.Height
+  if (([Math]::Abs($tw - $wIn * 96.0) -le 20) -and ([Math]::Abs($th - $hIn * 96.0) -le 20)) {
+    $ticketPaperOk = $true; $ticketW = $tw; $ticketH = $th
+  }
+}
+
+$xpsOk = $false
+if ($pq -and $validatedTicket -and $ticketPaperOk -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
   try {
-    Add-Type -AssemblyName System.Printing -ErrorAction SilentlyContinue
-    $psvr = New-Object System.Printing.LocalPrintServer
-    $tname = if ($PrinterName -ne "") { $PrinterName } else { (New-Object System.Drawing.Printing.PrintDocument).PrinterSettings.PrinterName }
-    $pq = $psvr.GetPrintQueue($tname)
-    if ($pq) {
-      $pt = $null
-      try { if ($pq.UserPrintTicket) { $pt = $pq.UserPrintTicket.Clone() } } catch {}
-      if (-not $pt) { try { $pt = $pq.DefaultPrintTicket.Clone() } catch {} }
-      $caps = $null
-      try { $caps = $pq.GetPrintCapabilities() } catch {}
-      if ($pt -and $caps -and $caps.PageMediaSizeCapability) {
-        $cm = $caps.PageMediaSizeCapability | Where-Object {
-          $n = [string]$_.PageMediaSizeName
-          if ($n -match $excludeRe) { return $false }
-          ($is5r -and ($n -match '5x7|2L|127x178|13x18')) -or
-          ((-not $is5r) -and ($n -match '4x6|10x15|102x152')) -or
-          ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 12 -and [Math]::Abs($_.Height - $hIn * 96) -le 12)
-        } | Sort-Object -Property @{ Expression = {
-          $n = [string]$_.PageMediaSizeName
-          $sc = 0
-          if ($is5r -and ($n -match '5x7|2L|127x178|13x18')) { $sc -= 100 }
-          if ((-not $is5r) -and ($n -match '4x6|10x15|102x152')) { $sc -= 100 }
-          if ($n -match 'borderless|full|nmgn') { $sc -= 50 }
-          if ($_.Width -gt 0) { $sc += ([Math]::Abs($_.Width - $wIn * 96) + [Math]::Abs($_.Height - $hIn * 96)) }
-          $sc
-        } } | Select-Object -First 1
-        if ($cm) { try { $pt.PageMediaSize = $cm } catch {} }
-        try { $pt.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
-        $setMtOk = $false
-        if ($caps.PageMediaTypeCapability) {
-          try {
-            $mtM = $caps.PageMediaTypeCapability | Where-Object { [string]$_ -match 'Glossy|Photo' } | Select-Object -First 1
-            if ($mtM) { $pt.PageMediaType = $mtM; $setMtOk = $true }
-          } catch {}
-        }
-        if (-not $setMtOk) {
-          try { $pt.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy } catch {
-            try { $pt.PageMediaType = [System.Printing.PageMediaType]::Photographic } catch {}
-          }
-        }
-        try { $pt.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
-        try { $pt.CopyCount = [Math]::Max(1, $Copies) } catch {}
-        try {
-          $vr = $pq.MergeAndValidatePrintTicket($pq.DefaultPrintTicket, $pt)
-          if ($vr -and $vr.ValidatedPrintTicket) { $validatedTicket = $vr.ValidatedPrintTicket }
-        } catch { $validatedTicket = $pt }
-        try {
-          $pq.UserPrintTicket = if ($validatedTicket) { $validatedTicket } else { $pt }
-          $pq.Commit()
-        } catch {}
-      }
+    Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop
+    $imgBytes = [System.IO.File]::ReadAllBytes($FilePath)
+    $imgMs = New-Object System.IO.MemoryStream
+    $imgMs.Write($imgBytes, 0, $imgBytes.Length)
+    $imgMs.Position = 0
+    $bi = New-Object System.Windows.Media.Imaging.BitmapImage
+    $bi.BeginInit()
+    $bi.StreamSource = $imgMs
+    $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+    $bi.EndInit()
+    $bi.Freeze()
+    $imgMs.Dispose()
+    $isLandscape = ($bi.PixelWidth -gt $bi.PixelHeight)
+    $srcBmp = $bi
+    if ($isLandscape) {
+      $tb = New-Object System.Windows.Media.Imaging.TransformedBitmap($bi, (New-Object System.Windows.Media.RotateTransform(90)))
+      $tb.Freeze()
+      $srcBmp = $tb
     }
+    $fp = New-Object System.Windows.Documents.FixedPage
+    $fp.Width = $ticketW; $fp.Height = $ticketH
+    $fp.Background = [System.Windows.Media.Brushes]::White
+    $wpfImg = New-Object System.Windows.Controls.Image
+    $wpfImg.Source = $srcBmp; $wpfImg.Width = $ticketW; $wpfImg.Height = $ticketH
+    $wpfImg.Stretch = [System.Windows.Media.Stretch]::Fill
+    [void]$fp.Children.Add($wpfImg)
+    $sz = New-Object System.Windows.Size($ticketW, $ticketH)
+    $fp.Measure($sz)
+    $fp.Arrange((New-Object System.Windows.Rect(0, 0, $ticketW, $ticketH)))
+    $fp.UpdateLayout()
+    $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pq)
+    $writer.Write($fp, $validatedTicket)
+    $xpsOk = $true
+    Write-Output "PRINTED_OK"
   } catch {}
+}
 
-  $ticketPaperOk = $false
-  $ticketW = $wIn * 96.0; $ticketH = $hIn * 96.0
-  if ($validatedTicket -and $validatedTicket.PageMediaSize -and $validatedTicket.PageMediaSize.Width -gt 0 -and $validatedTicket.PageMediaSize.Height -gt 0) {
-    $tw = [double]$validatedTicket.PageMediaSize.Width; $th = [double]$validatedTicket.PageMediaSize.Height
-    if (([Math]::Abs($tw - $wIn * 96.0) -le 20) -and ([Math]::Abs($th - $hIn * 96.0) -le 20)) {
-      $ticketPaperOk = $true; $ticketW = $tw; $ticketH = $th
+if (-not $xpsOk) {
+  $img = [System.Drawing.Image]::FromFile($FilePath)
+  $origUserPt = $null; $appliedTempPt = $false
+  try {
+    if ($pq -and $validatedTicket -and $bestEval -and $bestEval.PaperOk -and $bestEval.TrueBorderless) {
+      try {
+        if ($pq.UserPrintTicket) { $origUserPt = $pq.UserPrintTicket.Clone() }
+        $pq.UserPrintTicket = $validatedTicket
+        $pq.Commit()
+        $appliedTempPt = $true
+      } catch {}
     }
-  }
-
-  $xpsOk = $false
-  if ($pq -and $validatedTicket -and $ticketPaperOk -and ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA')) {
-    try {
-      Add-Type -AssemblyName PresentationCore, PresentationFramework, ReachFramework -ErrorAction Stop
-      $bi = New-Object System.Windows.Media.Imaging.BitmapImage
-      $bi.BeginInit()
-      $bi.UriSource = New-Object System.Uri($FilePath)
-      $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-      $bi.EndInit()
-      $bi.Freeze()
-      $srcBmp = $bi
-      if ($isLandscape) {
-        $tb = New-Object System.Windows.Media.Imaging.TransformedBitmap($bi, (New-Object System.Windows.Media.RotateTransform(90)))
-        $tb.Freeze()
-        $srcBmp = $tb
-      }
-      $fp = New-Object System.Windows.Documents.FixedPage
-      $fp.Width = $ticketW; $fp.Height = $ticketH
-      $fp.Background = [System.Windows.Media.Brushes]::White
-      $wpfImg = New-Object System.Windows.Controls.Image
-      $wpfImg.Source = $srcBmp; $wpfImg.Width = $ticketW; $wpfImg.Height = $ticketH
-      $wpfImg.Stretch = [System.Windows.Media.Stretch]::Fill
-      [void]$fp.Children.Add($wpfImg)
-      $sz = New-Object System.Windows.Size($ticketW, $ticketH)
-      $fp.Measure($sz)
-      $fp.Arrange((New-Object System.Windows.Rect(0, 0, $ticketW, $ticketH)))
-      $fp.UpdateLayout()
-      $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($pq)
-      $writer.Write($fp, $validatedTicket)
-      $xpsOk = $true
-      Write-Output "PRINTED_OK"
-    } catch {}
-  }
-
-  if (-not $xpsOk) {
+    $isLandscape = ($img.Width -gt $img.Height)
     $doc = New-Object System.Drawing.Printing.PrintDocument
     $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
     if ($PrinterName -ne "") { $doc.PrinterSettings.PrinterName = $PrinterName }
-    $doc.PrinterSettings.Copies = [int16]$Copies
+    $doc.PrinterSettings.Copies = [int16]$copiesSafe
     $doc.OriginAtMargins = $false
     $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0,0,0,0)
 
@@ -644,7 +619,7 @@ try {
         $sc = 0; $n = [string]$_.PaperName
         if ($is5r -and ($n -match $nameRe5r)) { $sc -= 200 }
         if ((-not $is5r) -and ($n -match $nameRe4r)) { $sc -= 200 }
-        if ($n -match 'borderless|tanpa\\s*tepi|full|nmgn') { $sc -= 80 }
+        if ($n -match 'borderless|tanpa\s*tepi|full|nmgn') { $sc -= 80 }
         $sc += ([Math]::Abs($_.Width - $wIn * 100) + [Math]::Abs($_.Height - $hIn * 100))
         $sc
       } } | Select-Object -First 1
@@ -673,11 +648,14 @@ try {
     })
     $doc.Print()
     Write-Output "PRINTED_OK"
+  } finally {
+    if ($appliedTempPt -and $origUserPt -and $pq) {
+      try { $pq.UserPrintTicket = $origUserPt; $pq.Commit() } catch {}
+    }
+    $img.Dispose()
   }
-} finally {
-  $img.Dispose()
 }
-`.replace(/\n/g, '\r\n');
+`).replace(/\n/g, '\r\n');
 
   const readmeWin = `======================================================================
 APLIKASI PHOTOBOOTH KIOSK FULL-SCREEN — EDISI WINDOWS 10 / 11
