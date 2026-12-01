@@ -3528,8 +3528,11 @@ test('Admin fast JPEG sheet (?format=jpg), completedLocally anti-collision recor
   assert.match(agentSrc, /TransformedBitmap[\s\S]*RotateTransform\(90\)/);
   assert.match(agentSrc, /detectLocalImageOrientation/);
   assert.match(agentSrc, /queued:\s*true/);
+  assert.match(agentSrc, /PB_MEDIA_TYPE/);
+  assert.match(agentSrc, /a5\|hagaki/);
   assert.match(printSvcSrc, /AGENT_ONLINE_WINDOW_MS = 65000/);
   assert.match(printSvcSrc, /\$ticketPaperOk = \$true/);
+  assert.match(printSvcSrc, /a4\|a5\|hagaki/);
   assert.match(adminSrc, /dispatchAdminServerOrFastLocalPrint/);
   assert.match(adminSrc, /completedLocally:\s*printedLocallyFast/);
   assert.match(adminSrc, /precheckedAgentOnline:\s*true/);

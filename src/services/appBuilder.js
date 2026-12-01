@@ -517,9 +517,9 @@ try {
   $wIn = if ($is5r) { 5.0 } else { 4.0 }
   $hIn = if ($is5r) { 7.0 } else { 6.0 }
   $isLandscape = ($img.Width -gt $img.Height)
-  $excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|iso\\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\\s*[x×\\*]\\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|statement|letter|legal|a4|a5' }
+  $excludeRe = if ($is5r) { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|iso\\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\\s*[x×\\*]\\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki' }
   $nameRe5r = '5\\s*[x×\\*]\\s*7|13\\s*[x×\\*]\\s*18|127\\s*[x×\\*]\\s*178|130\\s*[x×\\*]\\s*180|5r\\b|(?<![a-z0-9])2l\\b'
-  $nameRe4r = '4\\s*[x×\\*]\\s*6|10\\s*[x×\\*]\\s*15|102\\s*[x×\\*]\\s*152|4r\\b|(?<![a-z0-9])kg\\b|hagaki'
+  $nameRe4r = '4\\s*[x×\\*]\\s*6|10\\s*[x×\\*]\\s*15|102\\s*[x×\\*]\\s*152|4r\\b|(?<![a-z0-9])kg\\b'
 
   $pq = $null; $validatedTicket = $null
   try {
@@ -538,19 +538,31 @@ try {
           $n = [string]$_.PageMediaSizeName
           if ($n -match $excludeRe) { return $false }
           ($is5r -and ($n -match '5x7|2L|127x178|13x18')) -or
-          ((-not $is5r) -and ($n -match '4x6|HagakiPostcard|10x15')) -or
+          ((-not $is5r) -and ($n -match '4x6|10x15|102x152')) -or
           ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 12 -and [Math]::Abs($_.Height - $hIn * 96) -le 12)
         } | Sort-Object -Property @{ Expression = {
           $n = [string]$_.PageMediaSizeName
           $sc = 0
           if ($is5r -and ($n -match '5x7|2L|127x178|13x18')) { $sc -= 100 }
-          if ((-not $is5r) -and ($n -match '4x6|HagakiPostcard|10x15')) { $sc -= 100 }
+          if ((-not $is5r) -and ($n -match '4x6|10x15|102x152')) { $sc -= 100 }
           if ($n -match 'borderless|full|nmgn') { $sc -= 50 }
           if ($_.Width -gt 0) { $sc += ([Math]::Abs($_.Width - $wIn * 96) + [Math]::Abs($_.Height - $hIn * 96)) }
           $sc
         } } | Select-Object -First 1
         if ($cm) { try { $pt.PageMediaSize = $cm } catch {} }
         try { $pt.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
+        $setMtOk = $false
+        if ($caps.PageMediaTypeCapability) {
+          try {
+            $mtM = $caps.PageMediaTypeCapability | Where-Object { [string]$_ -match 'Glossy|Photo' } | Select-Object -First 1
+            if ($mtM) { $pt.PageMediaType = $mtM; $setMtOk = $true }
+          } catch {}
+        }
+        if (-not $setMtOk) {
+          try { $pt.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy } catch {
+            try { $pt.PageMediaType = [System.Printing.PageMediaType]::Photographic } catch {}
+          }
+        }
         try { $pt.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
         try { $pt.CopyCount = [Math]::Max(1, $Copies) } catch {}
         try {

@@ -754,9 +754,9 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
         $want4r = ([Math]::Round($wIn) -eq 4 -and [Math]::Round($hIn) -eq 6);
         $isLandscape = ($img.Width -gt $img.Height);
         $copies = [Math]::Max(1, [int]$env:PB_COPIES);
-        $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|iso\\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\\s*[x×\\*]\\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|statement|letter|legal|a4|a5' };
+        $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|iso\\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\\s*[x×\\*]\\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki' };
         $nameRe5r = '5\\s*[x×\\*]\\s*7|13\\s*[x×\\*]\\s*18|127\\s*[x×\\*]\\s*178|130\\s*[x×\\*]\\s*180|5r\\b|(?<![a-z0-9])2l\\b';
-        $nameRe4r = '4\\s*[x×\\*]\\s*6|10\\s*[x×\\*]\\s*15|100\\s*[x×\\*]\\s*150|102\\s*[x×\\*]\\s*152|4r\\b|(?<![a-z0-9])kg\\b|hagaki';
+        $nameRe4r = '4\\s*[x×\\*]\\s*6|10\\s*[x×\\*]\\s*15|100\\s*[x×\\*]\\s*150|102\\s*[x×\\*]\\s*152|4r\\b|(?<![a-z0-9])kg\\b';
 
         $pqueue = $null; $validatedTicket = $null;
         try {
@@ -777,13 +777,13 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
                   $n = [string]$_.PageMediaSizeName;
                   if ($n -match $excludeRe) { return $false }
                   ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or
-                  ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) -or
-                  ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 18 -and [Math]::Abs($_.Height - $hIn * 96) -le 18)
+                  ($want4r -and ($n -match '4x6|10x15|102x152')) -or
+                  ($_.Width -gt 0 -and [Math]::Abs($_.Width - $wIn * 96) -le 12 -and [Math]::Abs($_.Height - $hIn * 96) -le 12)
                 } | Sort-Object -Property @{ Expression = {
                   $n = [string]$_.PageMediaSizeName;
                   $sc = 0;
                   if ($want5r -and ($n -match '5x7|2L|127x178|13x18')) { $sc -= 100 }
-                  if ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) { $sc -= 100 }
+                  if ($want4r -and ($n -match '4x6|10x15|102x152')) { $sc -= 100 }
                   if ($n -match 'borderless|full|nmgn') { $sc -= 50 }
                   if ($_.Width -gt 0) { $sc += ([Math]::Abs($_.Width - $wIn * 96) + [Math]::Abs($_.Height - $hIn * 96)) }
                   $sc
@@ -791,6 +791,18 @@ export function dispatchPrintJobToOs(printJobId, absFilePath, printFilePathOrBui
                 if ($capMatch) { try { $pticket.PageMediaSize = $capMatch } catch {} }
               }
               try { $pticket.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
+              $setMediaOk = $false;
+              if ($caps -and $caps.PageMediaTypeCapability) {
+                try {
+                  $mtMatch = $caps.PageMediaTypeCapability | Where-Object { [string]$_ -match 'Glossy|Photo' } | Select-Object -First 1;
+                  if ($mtMatch) { $pticket.PageMediaType = $mtMatch; $setMediaOk = $true }
+                } catch {}
+              }
+              if (-not $setMediaOk) {
+                try { $pticket.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy } catch {
+                  try { $pticket.PageMediaType = [System.Printing.PageMediaType]::Photographic } catch {}
+                }
+              }
               try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
               try { $pticket.CopyCount = $copies } catch {}
               try {

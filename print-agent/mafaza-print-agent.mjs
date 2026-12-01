@@ -409,9 +409,9 @@ try {
   $want4r = ([math]::Round($wIn) -eq 4 -and [math]::Round($hIn) -eq 6)
   $isLandscape = ($img.Width -gt $img.Height)
   $copies = [Math]::Max(1, [int]$env:PB_COPIES)
-  $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5' }
+  $excludeRe = if ($want5r) { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|iso\s*b|statement|letter|legal|ledger|tabloid|executive|folio|a4|a5|a6|hagaki|4\s*[x×\*]\s*6' } else { 'envelope|amplop|disc|cd|dvd|roll|card\s*id|b6|jis|statement|letter|legal|a4|a5|hagaki' }
   $nameRe5r = '5\s*[x×\*]\s*7|13\s*[x×\*]\s*18|127\s*[x×\*]\s*178|130\s*[x×\*]\s*180|5r\b|(?<![a-z0-9])2l\b'
-  $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b|hagaki'
+  $nameRe4r = '4\s*[x×\*]\s*6|10\s*[x×\*]\s*15|100\s*[x×\*]\s*150|102\s*[x×\*]\s*152|4r\b|(?<![a-z0-9])kg\b'
 
   # Sinkronisasi PrintTicket via System.Printing (per-properti aman, tidak batal bila driver menolak salah satu opsi)
   $pqueue = $null
@@ -433,13 +433,13 @@ try {
             $n = [string]$_.PageMediaSizeName
             if ($n -match $excludeRe) { return $false }
             ($want5r -and ($n -match '5x7|2L|127x178|13x18')) -or
-            ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) -or
-            ($_.Width -gt 0 -and [math]::Abs($_.Width - $wIn * 96) -le 18 -and [math]::Abs($_.Height - $hIn * 96) -le 18)
+            ($want4r -and ($n -match '4x6|10x15|102x152')) -or
+            ($_.Width -gt 0 -and [math]::Abs($_.Width - $wIn * 96) -le 12 -and [math]::Abs($_.Height - $hIn * 96) -le 12)
           } | Sort-Object -Property @{ Expression = {
             $n = [string]$_.PageMediaSizeName
             $score = 0
             if ($want5r -and ($n -match '5x7|2L|127x178|13x18')) { $score -= 100 }
-            if ($want4r -and ($n -match '4x6|HagakiPostcard|10x15')) { $score -= 100 }
+            if ($want4r -and ($n -match '4x6|10x15|102x152')) { $score -= 100 }
             if ($n -match 'borderless|full|nmgn') { $score -= 50 }
             if ($_.Width -gt 0) { $score += ([math]::Abs($_.Width - $wIn * 96) + [math]::Abs($_.Height - $hIn * 96)) }
             $score
@@ -448,11 +448,29 @@ try {
         }
         # Selalu gunakan Portrait di PrintTicket XPS & rotasi bitmap lanskap 90° agar anti double-rotate di driver Epson
         try { $pticket.PageOrientation = [System.Printing.PageOrientation]::Portrait } catch {}
+        # Driver Epson menolak Borderless jika PageMediaType masih PlainPaper — pasang Photo/Glossy lebih dulu saat borderless aktif (walau highDpi=false)
+        $mediaHint = [string]$env:PB_MEDIA_TYPE
+        if ($borderless -or ($mediaHint -match 'glossy|photo|luster|satin|matte')) {
+          $setMediaOk = $false
+          if ($caps -and $caps.PageMediaTypeCapability) {
+            try {
+              $wantMatte = ($mediaHint -match 'matte')
+              $mtMatch = $caps.PageMediaTypeCapability | Where-Object {
+                if ($wantMatte) { [string]$_ -match 'Matte|Photo' } else { [string]$_ -match 'Glossy|Photo' }
+              } | Select-Object -First 1
+              if ($mtMatch) { $pticket.PageMediaType = $mtMatch; $setMediaOk = $true }
+            } catch {}
+          }
+          if (-not $setMediaOk) {
+            try { $pticket.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy } catch {
+              try { $pticket.PageMediaType = [System.Printing.PageMediaType]::Photographic } catch {}
+            }
+          }
+        }
         if ($borderless) {
           try { $pticket.PageBorderless = [System.Printing.PageBorderless]::Borderless } catch {}
         }
         if ($env:PB_HIGH -eq '1') {
-          try { $pticket.PageMediaType = [System.Printing.PageMediaType]::PhotographicGlossy } catch {}
           try { $pticket.OutputQuality = [System.Printing.OutputQuality]::High } catch {}
         }
         try { $pticket.CopyCount = $copies } catch {}
@@ -644,7 +662,8 @@ async function printWindows(file, job, printer) {
         PB_W_IN: String(o.paperWidthIn),
         PB_H_IN: String(o.paperHeightIn),
         PB_BORDERLESS: o.borderless ? '1' : '0',
-        PB_HIGH: o.highDpi ? '1' : '0'
+        PB_HIGH: o.highDpi ? '1' : '0',
+        PB_MEDIA_TYPE: String(o.mediaType || 'photographic-glossy')
       }
     });
     if (!/WIN_SPOOL_OK/.test(stdout)) throw new Error('Windows spooler tidak mengonfirmasi cetak');
