@@ -386,6 +386,12 @@ function sanitizeEventForPublic(event, isAuthed) {
   };
 }
 
+apiRouter.get('/events/retention-alerts', authMiddleware(), (req, res) => {
+  const warningDays = parseInt(req.query.warningDays, 10) || 30;
+  const alerts = eventService.getExpiringOrExpiredEvents(req.user.tenantId, warningDays);
+  res.json({ alerts });
+});
+
 apiRouter.get('/events/:id', (req, res) => {
   const { tenantId, isAuthed } = resolveOptionalAuth(req);
   const event = eventService.getEventById(req.params.id, tenantId);
@@ -730,6 +736,32 @@ apiRouter.get('/events/:id/sessions', authMiddleware(), (req, res) => {
 apiRouter.post('/events/cleanup-expired', authMiddleware(), (req, res) => {
   const result = eventService.cleanupExpiredEventPhotos();
   res.json({ success: true, ...result });
+});
+
+apiRouter.post('/events/:id/extend-retention', authMiddleware(), (req, res) => {
+  try {
+    const { addDays, forever } = req.body || {};
+    const updated = eventService.extendEventRetention(req.params.id, req.user.tenantId, {
+      addDays: addDays ? parseInt(addDays, 10) : 365,
+      forever: Boolean(forever)
+    });
+    res.json({ success: true, event: updated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+apiRouter.post('/events/:id/delete-photos', authMiddleware(), (req, res) => {
+  try {
+    const result = eventService.cleanupExpiredEventPhotos({
+      eventId: req.params.id,
+      tenantId: req.user.tenantId,
+      force: true
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 // Active Event State for Tenant (accessible by both Admin & Kiosk)

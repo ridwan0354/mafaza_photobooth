@@ -485,6 +485,7 @@ async function loadEvents() {
       renderEventsTable();
       populateSelectedEventConfig();
       if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter();
+      loadEventRetentionAlerts();
       return;
     }
   } catch (e) {
@@ -504,6 +505,112 @@ async function loadEvents() {
       if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter();
     }
   } catch (err) {}
+}
+
+async function loadEventRetentionAlerts() {
+  const banner = document.getElementById('eventRetentionAlertsBanner');
+  if (!banner) return;
+  try {
+    const res = await fetch('/api/events/retention-alerts?warningDays=30');
+    if (!res.ok) return;
+    const data = await res.json();
+    const alerts = data.alerts || [];
+    if (alerts.length === 0) {
+      banner.style.display = 'none';
+      banner.innerHTML = '';
+      return;
+    }
+
+    const expiredCount = alerts.filter(a => a.status === 'expired').length;
+    const cardsHtml = alerts.map(a => {
+      const isExpired = a.status === 'expired';
+      const expDateStr = a.expiresAt ? new Date(a.expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
+      const statusBadge = isExpired
+        ? `<span style="background: #B3402F; color: #fff; font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px;">🔴 Habis Masa Aktif (${Math.abs(a.daysRemaining)} hari lalu)</span>`
+        : `<span style="background: #D4A754; color: #3D271B; font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px;">🟡 Segera Berakhir (${a.daysRemaining} hari lagi)</span>`;
+
+      const safeName = String(a.eventName || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+      return `
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; background: #ffffff; border: 1.5px solid ${isExpired ? 'rgba(179,64,47,0.4)' : 'rgba(212,167,84,0.6)'}; border-radius: 12px;">
+          <div style="min-width: 220px; flex: 1;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
+              <strong style="font-size: 14px; color: var(--caramel-brown);">${a.eventName}</strong>
+              ${statusBadge}
+            </div>
+            <div style="font-size: 12px; color: var(--text-muted);">
+              📅 Tgl Acara: <strong>${a.eventDate || '-'}</strong> • Masa aktif s/d: <strong>${expDateStr}</strong> • 📦 ${a.sessionsCount} sesi (${a.mediaCount} file foto/video)
+            </div>
+          </div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+            <button type="button" class="btn btn-teal" style="font-size: 11.5px; padding: 6px 11px;" onclick="extendEventRetentionFromAlert('${a.eventId}', 365, false)">➕ +1 Tahun</button>
+            <button type="button" class="btn btn-secondary" style="font-size: 11.5px; padding: 6px 11px;" onclick="extendEventRetentionFromAlert('${a.eventId}', 730, false)">➕ +2 Tahun</button>
+            <button type="button" class="btn btn-secondary" style="font-size: 11.5px; padding: 6px 11px;" onclick="extendEventRetentionFromAlert('${a.eventId}', 0, true)">♾️ Selamanya</button>
+            <button type="button" class="btn btn-secondary" style="font-size: 11.5px; padding: 6px 11px; background: rgba(179,64,47,0.1); color: #B3402F; border-color: rgba(179,64,47,0.35);" onclick="deleteExpiredEventPhotosManual('${a.eventId}', '${safeName}')">🗑️ Hapus Foto</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    banner.style.display = 'block';
+    banner.innerHTML = `
+      <div style="padding: 16px 18px; border-radius: 16px; border: 2px solid ${expiredCount > 0 ? 'rgba(179,64,47,0.45)' : 'rgba(212,167,84,0.6)'}; background: ${expiredCount > 0 ? 'linear-gradient(135deg, #FFF5F3 0%, #FFFBF5 100%)' : 'linear-gradient(135deg, #FFFBF2 0%, #FFF6E6 100%)'};">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+          <div>
+            <div style="font-size: 15px; font-weight: 800; color: ${expiredCount > 0 ? '#B3402F' : '#7A4B0E'};">
+              🔔 Pemberitahuan Masa Aktif Foto Event (${alerts.length} Event)
+            </div>
+            <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 2px;">
+              Foto tidak dihapus otomatis. Anda dapat menawarkan perpanjangan (add-on) ke customer atau menghapus foto secara manual jika sudah tidak diperlukan.
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          ${cardsHtml}
+        </div>
+      </div>
+    `;
+  } catch (e) {}
+}
+
+async function extendEventRetentionFromAlert(eventId, addDays, forever) {
+  const label = forever ? 'Selamanya' : `+${Math.round(addDays / 365)} Tahun`;
+  if (!confirm(`Perpanjang masa aktif galeri & foto event ini menjadi ${label}?`)) return;
+  try {
+    const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/extend-retention`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ addDays, forever })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memperpanjang masa aktif');
+    if (window.pbNotify) {
+      window.pbNotify.success(`Masa aktif event berhasil diperpanjang (${label})!`, { title: 'Masa Aktif Diperpanjang' });
+    } else {
+      alert(`✅ Masa aktif event berhasil diperpanjang (${label})!`);
+    }
+    await loadEvents();
+  } catch (err) {
+    alert('Gagal memperpanjang masa aktif: ' + err.message);
+  }
+}
+
+async function deleteExpiredEventPhotosManual(eventId, eventName) {
+  if (!confirm(`⚠️ PERHATIAN: Semua foto & sesi tamu untuk event "${eventName}" akan dihapus permanen dari server.\n\nLanjutkan hapus foto?`)) return;
+  try {
+    const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/delete-photos`, {
+      method: 'POST'
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menghapus foto event');
+    if (window.pbNotify) {
+      window.pbNotify.success(`Foto event "${eventName}" berhasil dihapus (${data.deletedMediaCount || 0} item).`, { title: 'Foto Event Dihapus' });
+    } else {
+      alert(`✅ Foto event "${eventName}" berhasil dihapus.`);
+    }
+    await loadEvents();
+  } catch (err) {
+    alert('Gagal menghapus foto event: ' + err.message);
+  }
 }
 
 function renderEventsTable() {
@@ -526,10 +633,17 @@ function renderEventsTable() {
       dateFormatted = new Date(ev.starts_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
     }
 
-    // Tanggal Hapus Otomatis (1 Tahun)
+    // Masa Aktif Foto & Galeri
     let autoDeleteFormatted = '1 Tahun';
-    if (ev.config && ev.config.autoDeleteAt) {
+    if (ev.config && (ev.config.galleryExpiryMode === 'forever' || ev.config.galleryExpiry === 'forever')) {
+      autoDeleteFormatted = '♾️ Selamanya';
+    } else if (ev.config && ev.config.autoDeleteAt) {
       autoDeleteFormatted = new Date(ev.config.autoDeleteAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+    } else if (ev.config && ev.config.galleryExpiryDate) {
+      autoDeleteFormatted = new Date(ev.config.galleryExpiryDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+    } else if (ev.config && ev.config.galleryExpiryDays) {
+      const d = parseInt(ev.config.galleryExpiryDays, 10);
+      autoDeleteFormatted = d >= 365 && d % 365 === 0 ? `${d / 365} Tahun` : `${d} Hari`;
     }
 
     const shotsCount = ev.config?.shotsCount || 3;
@@ -655,11 +769,13 @@ function populateSelectedEventConfig() {
   // Update retention badge display
   const retBadge = document.getElementById('cfgRetentionBadge');
   if (retBadge) {
-    if (cfg.autoDeleteAt) {
+    if (cfg.galleryExpiryMode === 'forever' || cfg.galleryExpiry === 'forever') {
+      retBadge.innerText = '♾️ Masa Aktif: Selamanya';
+    } else if (cfg.autoDeleteAt) {
       const delStr = new Date(cfg.autoDeleteAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
-      retBadge.innerText = `🗑️ Retensi: Hapus Otomatis ${delStr}`;
+      retBadge.innerText = `📅 Masa Aktif s/d ${delStr}`;
     } else {
-      retBadge.innerText = '🗑️ Retensi Cloud: 1 Tahun';
+      retBadge.innerText = '📅 Masa Aktif: 1 Tahun';
     }
   }
 

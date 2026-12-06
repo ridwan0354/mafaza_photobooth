@@ -9,7 +9,6 @@ import dotenv from 'dotenv';
 import { initDatabase, db } from './db/database.js';
 import { apiRouter } from './routes/api.js';
 import { appDownloadRouter } from './routes/app-downloads.js';
-import { cleanupExpiredEventPhotos } from './services/event.js';
 import { cleanupOldPrintSheets } from './services/sheet.js';
 import { verifyToken, createToken } from './services/auth.js';
 import { getGuestGalleryData, getEventGalleryData } from './services/qr.js';
@@ -22,15 +21,8 @@ const __dirname = path.dirname(__filename);
 // Initialize DB schema & seeds
 initDatabase();
 
-// Jalankan auto-cleanup foto event berumur > 1 tahun saat server mulai & tiap 24 jam
-try {
-  const cleanResult = cleanupExpiredEventPhotos();
-  if (cleanResult.affectedEventsCount > 0) {
-    console.log(`🧹 Auto-cleanup: Foto dari ${cleanResult.affectedEventsCount} event (> 1 tahun) telah dibersihkan.`);
-  }
-} catch (e) {}
-const eventCleanupTimer = setInterval(cleanupExpiredEventPhotos, 24 * 3600 * 1000);
-if (eventCleanupTimer.unref) eventCleanupTimer.unref();
+// Kebijakan retensi foto event: TIDAK ada auto-hapus otomatis.
+// Admin menerima notifikasi masa aktif habis untuk diperpanjang (add-on) atau dihapus manual.
 
 // Bersihkan file temp hasil sheet cetak lama (> 1 jam) saat boot & setiap 1 jam
 try {

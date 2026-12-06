@@ -119,23 +119,31 @@ export function updateEventConfig(eventId, tenantId, newConfig) {
     endsAt = `${eDate} 23:59:59`;
   }
 
+  // Sinkronkan autoDeleteAt & pembaruan masa berlaku ke semua guest_passes pada event ini
+  if (newConfig.galleryExpiryMode === 'forever' || newConfig.galleryExpiry === 'forever') {
+    mergedConfig.autoDeleteAt = null;
+    db.prepare("UPDATE guest_passes SET expires_at = NULL WHERE event_id = ?").run(eventId);
+  } else if (newConfig.galleryExpiryDate) {
+    mergedConfig.autoDeleteAt = `${newConfig.galleryExpiryDate}T23:59:59.000Z`;
+    db.prepare("UPDATE guest_passes SET expires_at = ? WHERE event_id = ?").run(`${newConfig.galleryExpiryDate} 23:59:59`, eventId);
+  } else if (newConfig.galleryExpiryDays !== undefined && newConfig.galleryExpiryDays !== null && newConfig.galleryExpiryDays !== '') {
+    const days = parseInt(newConfig.galleryExpiryDays, 10);
+    if (Number.isFinite(days) && days > 0) {
+      const baseStr = endsAt || current.starts_at || current.created_at || new Date().toISOString();
+      const baseDate = new Date(baseStr);
+      if (!Number.isNaN(baseDate.getTime())) {
+        baseDate.setUTCDate(baseDate.getUTCDate() + days);
+        mergedConfig.autoDeleteAt = baseDate.toISOString();
+      }
+      db.prepare(`UPDATE guest_passes SET expires_at = datetime('now', '+${days} days') WHERE event_id = ?`).run(eventId);
+    }
+  }
+
   db.prepare(`
     UPDATE events
     SET config_json = ?, config_version = ?, timezone = ?, starts_at = ?, ends_at = ?
     WHERE id = ? AND tenant_id = ?
   `).run(JSON.stringify(mergedConfig), newVersion, timezone, startsAt, endsAt, eventId, tenantId);
-
-  // Sinkronkan pembaruan masa berlaku ke semua guest_passes yang sudah dibuat pada event ini
-  if (newConfig.galleryExpiryMode === 'forever' || newConfig.galleryExpiry === 'forever') {
-    db.prepare("UPDATE guest_passes SET expires_at = NULL WHERE event_id = ?").run(eventId);
-  } else if (newConfig.galleryExpiryDate) {
-    db.prepare("UPDATE guest_passes SET expires_at = ? WHERE event_id = ?").run(`${newConfig.galleryExpiryDate} 23:59:59`, eventId);
-  } else if (newConfig.galleryExpiryDays !== undefined && newConfig.galleryExpiryDays !== null && newConfig.galleryExpiryDays !== '') {
-    const days = parseInt(newConfig.galleryExpiryDays, 10);
-    if (Number.isFinite(days) && days > 0) {
-      db.prepare(`UPDATE guest_passes SET expires_at = datetime('now', '+${days} days') WHERE event_id = ?`).run(eventId);
-    }
-  }
 
   return getEventById(eventId, tenantId);
 }
@@ -158,11 +166,124 @@ export function getEventAnalytics(eventId, tenantId) {
 }
 
 // ==============================================================
-// SISTEM PEMBERSIHAN FOTO OTOMATIS (RETENSI 1 TAHUN)
+// SISTEM MASA AKTIF & PENGINGAT RETENSI FOTO EVENT (MANUAL / ADD-ON)
 // ==============================================================
-export function cleanupExpiredEventPhotos() {
+export function computeEventExpiryDate(ev, config = {}) {
+  if (config.galleryExpiryMode === 'forever' || config.galleryExpiry === 'forever') {
+    return null;
+  }
+  if (config.galleryExpiryDate) {
+    const d = new Date(`${config.galleryExpiryDate}T23:59:59`);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  if (config.autoDeleteAt) {
+    const d = new Date(config.autoDeleteAt);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  if (config.galleryExpiryDays) {
+    const days = parseInt(config.galleryExpiryDays, 10);
+    if (Number.isFinite(days) && days > 0) {
+      const base = new Date(ev.ends_at || ev.starts_at || ev.created_at || Date.now());
+      if (!Number.isNaN(base.getTime())) {
+        base.setUTCDate(base.getUTCDate() + days);
+        return base;
+      }
+    }
+  }
+  if (ev.ends_at) {
+    const endsDate = new Date(ev.ends_at);
+    if (!Number.isNaN(endsDate.getTime())) {
+      endsDate.setFullYear(endsDate.getFullYear() + 1);
+      return endsDate;
+    }
+  }
+  return null;
+}
+
+export function getExpiringOrExpiredEvents(tenantId, warningDays = 30) {
   const now = new Date();
-  const events = db.prepare('SELECT * FROM events').all();
+  const events = db.prepare('SELECT * FROM events WHERE tenant_id = ? ORDER BY starts_at ASC').all(tenantId);
+  const alerts = [];
+
+  for (const ev of events) {
+    let config = {};
+    try {
+      config = JSON.parse(ev.config_json || '{}');
+    } catch (e) {}
+
+    const expiryDate = computeEventExpiryDate(ev, config);
+    if (!expiryDate) continue; // Mode Selamanya
+
+    const diffMs = expiryDate.getTime() - now.getTime();
+    const daysRemaining = Math.ceil(diffMs / (24 * 3600 * 1000));
+    if (daysRemaining > warningDays) continue;
+
+    const counts = db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM photo_sessions WHERE event_id = ?) as sessions_count,
+        (SELECT COUNT(*) FROM media_assets WHERE event_id = ?) as media_count
+    `).get(ev.id, ev.id);
+
+    const mediaCount = counts?.media_count || 0;
+    const sessionsCount = counts?.sessions_count || 0;
+    if (mediaCount === 0 && sessionsCount === 0) continue;
+
+    alerts.push({
+      eventId: ev.id,
+      eventName: ev.name,
+      eventDate: config.eventDate || (ev.starts_at ? String(ev.starts_at).split(' ')[0] : ''),
+      expiresAt: expiryDate.toISOString(),
+      daysRemaining,
+      status: daysRemaining <= 0 ? 'expired' : 'expiring_soon',
+      mediaCount,
+      sessionsCount
+    });
+  }
+
+  alerts.sort((a, b) => a.daysRemaining - b.daysRemaining);
+  return alerts;
+}
+
+export function extendEventRetention(eventId, tenantId, options = {}) {
+  const current = getEventById(eventId, tenantId);
+  if (!current) throw new Error('Event tidak ditemukan');
+
+  if (options.forever) {
+    return updateEventConfig(eventId, tenantId, {
+      galleryExpiry: 'forever',
+      galleryExpiryMode: 'forever',
+      galleryExpiryDays: null,
+      galleryExpiryDate: null,
+      autoDeleteAt: null
+    });
+  }
+
+  const addDays = parseInt(options.addDays, 10) || 365;
+  const now = new Date();
+  const currentExpiry = computeEventExpiryDate(current, current.config || {});
+  const baseDate = (currentExpiry && currentExpiry.getTime() > now.getTime()) ? new Date(currentExpiry.getTime()) : now;
+  baseDate.setUTCDate(baseDate.getUTCDate() + addDays);
+  const newDateStr = baseDate.toISOString().split('T')[0];
+
+  return updateEventConfig(eventId, tenantId, {
+    galleryExpiry: 'custom',
+    galleryExpiryMode: 'custom',
+    galleryExpiryDays: null,
+    galleryExpiryDate: newDateStr
+  });
+}
+
+export function cleanupExpiredEventPhotos(options = {}) {
+  const now = new Date();
+  let events;
+  if (options.eventId && options.tenantId) {
+    events = db.prepare('SELECT * FROM events WHERE id = ? AND tenant_id = ?').all(options.eventId, options.tenantId);
+  } else if (options.eventId) {
+    events = db.prepare('SELECT * FROM events WHERE id = ?').all(options.eventId);
+  } else {
+    events = db.prepare('SELECT * FROM events').all();
+  }
+
   let deletedMediaCount = 0;
   let affectedEventsCount = 0;
 
@@ -172,16 +293,11 @@ export function cleanupExpiredEventPhotos() {
       config = JSON.parse(ev.config_json);
     } catch (e) {}
 
-    // Hitung tanggal kedaluwarsa foto (1 tahun setelah tanggal selesai acara)
-    let autoDeleteAt = config.autoDeleteAt;
-    if (!autoDeleteAt && ev.ends_at) {
-      const endsDate = new Date(ev.ends_at);
-      endsDate.setFullYear(endsDate.getFullYear() + 1);
-      autoDeleteAt = endsDate.toISOString();
-    }
+    const expiryDate = computeEventExpiryDate(ev, config);
+    const isExpired = expiryDate && expiryDate.getTime() <= now.getTime();
 
-    if (autoDeleteAt && !Number.isNaN(new Date(autoDeleteAt).getTime()) && new Date(autoDeleteAt).getTime() <= now.getTime()) {
-      // Event sudah melewati 1 tahun -> Hapus foto fisik dari disk & database
+    if (options.force || isExpired) {
+      // Hapus foto fisik dari disk & database
       const mediaList = db.prepare('SELECT id, file_path FROM media_assets WHERE event_id = ?').all(ev.id);
       for (const m of mediaList) {
         if (m.file_path) {
@@ -214,9 +330,9 @@ export function cleanupExpiredEventPhotos() {
       `).run(
         'audit_' + crypto.randomBytes(6).toString('hex'),
         ev.tenant_id,
-        'System Auto Cleanup',
-        'auto_delete_photos_expired_1_year',
-        JSON.stringify({ eventId: ev.id, eventName: ev.name, autoDeleteAt, cleanedAt: now.toISOString(), deletedMediaCount: mediaList.length })
+        options.force ? 'Admin Manual Cleanup' : 'System Auto Cleanup',
+        options.force ? 'manual_delete_event_photos' : 'auto_delete_photos_expired_1_year',
+        JSON.stringify({ eventId: ev.id, eventName: ev.name, autoDeleteAt: expiryDate ? expiryDate.toISOString() : null, cleanedAt: now.toISOString(), deletedMediaCount: mediaList.length })
       );
     }
   }

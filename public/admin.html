@@ -1238,6 +1238,9 @@
           </button>
         </div>
 
+        <!-- Pemberitahuan Masa Aktif Foto Event (Add-On Perpanjangan / Hapus Manual) -->
+        <div id="eventRetentionAlertsBanner" style="display: none; margin-bottom: 22px;"></div>
+
         <!-- 1. Daftar Event Tersedia -->
         <div class="card-pop" style="margin-bottom: 28px; padding: 24px;">
           <div style="display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px;">
@@ -1255,7 +1258,7 @@
                   <th style="padding: 12px 14px; min-width: 160px; white-space: nowrap;">Nama Event</th>
                   <th style="padding: 12px 14px; min-width: 110px; white-space: nowrap;">Tanggal Acara</th>
                   <th style="padding: 12px 14px; min-width: 220px; white-space: nowrap;">Jumlah Cekrek</th>
-                  <th style="padding: 12px 14px; min-width: 130px; white-space: nowrap;">Hapus Otomatis (1 Thn)</th>
+                  <th style="padding: 12px 14px; min-width: 130px; white-space: nowrap;">Masa Aktif Foto</th>
                   <th style="padding: 12px 14px; min-width: 90px; white-space: nowrap;">Status</th>
                   <th style="padding: 12px 14px; min-width: 210px; white-space: nowrap;">Aksi</th>
                 </tr>
@@ -1337,9 +1340,12 @@
             </div>
 
             <div>
-              <label style="display: block; font-size: 13.5px; font-weight: 700; margin-bottom: 8px; color: var(--caramel-brown);">📅 Masa Berlaku Galeri Foto &amp; QR</label>
+              <label style="display: block; font-size: 13.5px; font-weight: 700; margin-bottom: 8px; color: var(--caramel-brown);">📅 Masa Aktif Galeri &amp; Foto</label>
               <select id="cfgGalleryExpiry" onchange="onGalleryExpiryChange(this.value)" style="width: 100%; padding: 12px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--caramel-brown);">
                 <option value="forever">♾️ Selamanya (Tanpa Batas Waktu)</option>
+                <option value="1825">📅 5 Tahun (1825 Hari)</option>
+                <option value="1095">📅 3 Tahun (1095 Hari)</option>
+                <option value="730">📅 2 Tahun (730 Hari)</option>
                 <option value="365" selected>📅 1 Tahun (365 Hari)</option>
                 <option value="90">📅 3 Bulan (90 Hari)</option>
                 <option value="30">📅 1 Bulan (30 Hari)</option>
@@ -1348,6 +1354,7 @@
                 <option value="custom">🗓️ Pilih Tanggal Kedaluwarsa Sendiri...</option>
               </select>
               <input type="date" id="cfgGalleryExpiryDate" style="display: none; width: 100%; margin-top: 8px; padding: 10px; background: #fff; border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--dark-roast);">
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 5px; line-height: 1.35;">💡 Foto tidak dihapus otomatis saat habis masa aktif — Admin akan mendapat pemberitahuan untuk perpanjang (add-on) atau hapus manual.</div>
             </div>
 
             <div>
