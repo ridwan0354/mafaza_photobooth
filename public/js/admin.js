@@ -29,6 +29,61 @@ let currentEditingEventId = null;
 let activeKioskEventId = localStorage.getItem('pb_active_event_id') || null;
 let activeEvent = null;
 
+function parseUtcTimestamp(ts) {
+  if (!ts) return null;
+  if (ts instanceof Date) return ts;
+  if (typeof ts === 'number') return new Date(ts);
+  const s = String(ts).trim();
+  if (!s) return null;
+  // Format SQLite CURRENT_TIMESTAMP ("YYYY-MM-DD HH:MM:SS") adalah UTC tanpa akhiran 'Z'
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
+    return new Date(s.replace(' ', 'T') + 'Z');
+  }
+  return new Date(s);
+}
+
+function getAdminEventTimezone(tzOrEventId = null) {
+  if (tzOrEventId && String(tzOrEventId).includes('/')) return String(tzOrEventId);
+  if (tzOrEventId && Array.isArray(eventsList)) {
+    const ev = eventsList.find(e => e.id === tzOrEventId);
+    if (ev && (ev.timezone || (ev.config && ev.config.timezone))) {
+      return ev.timezone || ev.config.timezone;
+    }
+  }
+  if (activeKioskEventId && Array.isArray(eventsList)) {
+    const activeEv = eventsList.find(e => e.id === activeKioskEventId);
+    if (activeEv && (activeEv.timezone || (activeEv.config && activeEv.config.timezone))) {
+      return activeEv.timezone || activeEv.config.timezone;
+    }
+  }
+  return 'Asia/Makassar';
+}
+
+function formatAdminDateTime(ts, tzOrEventId = null, opts = { dateStyle: 'short', timeStyle: 'short' }) {
+  const d = parseUtcTimestamp(ts);
+  if (!d || isNaN(d.getTime())) return '-';
+  const tz = getAdminEventTimezone(tzOrEventId);
+  try {
+    return d.toLocaleString('id-ID', { ...opts, timeZone: tz });
+  } catch (e) {
+    return d.toLocaleString('id-ID', opts);
+  }
+}
+
+function formatAdminTime(ts, tzOrEventId = null, includeSeconds = false) {
+  const d = parseUtcTimestamp(ts);
+  if (!d || isNaN(d.getTime())) return '-';
+  const tz = getAdminEventTimezone(tzOrEventId);
+  const opts = includeSeconds
+    ? { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
+    : { hour: '2-digit', minute: '2-digit', hour12: false };
+  try {
+    return d.toLocaleTimeString('id-ID', { ...opts, timeZone: tz });
+  } catch (e) {
+    return d.toLocaleTimeString('id-ID', opts);
+  }
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
   // Bersihkan param auth dari address bar jika ada redirect login
   if (window.location.search.includes('auth=')) {
@@ -438,7 +493,7 @@ async function loadOverview() {
             </thead>
             <tbody>
               ${sessions.map(s => {
-                const timeStr = s.started_at ? new Date(s.started_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-';
+                const timeStr = s.started_at ? formatAdminTime(s.started_at, s.event_id) : '-';
                 return `
                   <tr style="border-bottom: 1px solid var(--border-soft);">
                     <td style="padding: 12px 14px; font-family: monospace; font-weight: 700; color: var(--caramel-brown); white-space: nowrap;">${s.id}</td>
@@ -4266,7 +4321,7 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
         overviewGrid.dataset.hasPhotos = 'true';
         overviewGrid.innerHTML = cachedRecentPhotos.slice(0, 6).map((photo, idx) => {
           const imgSrc = photo.file_path || '';
-          const timeStr = photo.created_at ? new Date(photo.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+          const timeStr = photo.created_at ? formatAdminTime(photo.created_at, photo.event_timezone || photo.event_id) : '';
           return `
             <div style="cursor: pointer; height: 180px; background: var(--cream-bg); border-radius: 16px; border: 2px solid var(--border-soft); display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; padding: 6px; position: relative; transition: transform 0.2s;" 
                  onmouseover="this.style.transform='translateY(-4px)'" onmouseout="this.style.transform='translateY(0)'"
@@ -4292,7 +4347,7 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
       } else {
         galleryGrid.innerHTML = cachedRecentPhotos.map((photo, idx) => {
           const imgSrc = photo.file_path || '';
-          const timeStr = photo.created_at ? new Date(photo.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '-';
+          const timeStr = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '-';
           const isPrinted = !!photo.print_job_id;
           const reqOrder = getPhotoRequestedPrintOrder(photo);
           const printBadgeHtml = isPrinted 
@@ -4532,7 +4587,7 @@ function openPhotoPreviewModal(photo) {
     }
   }
 
-  if (time) time.textContent = photo.created_at ? new Date(photo.created_at).toLocaleString() : '-';
+  if (time) time.textContent = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '-';
   if (format) format.textContent = photo.session_mode === 'strip' ? 'Photo Strip 2×6 inch' : 'Single Photo 4×6 inch';
   if (sessId) sessId.textContent = photo.session_id || '-';
   if (spoolerId) spoolerId.textContent = photo.spooler_job_id || 'Belum Ada Spooler ID';
@@ -4930,7 +4985,7 @@ function openQuickPrintForPhoto(photo) {
   if (thumbImg) thumbImg.src = photo.file_path || '/assets/templates/strip-green-template.svg';
   if (eventTitle) eventTitle.textContent = `${photo.event_name || 'Event Mafaza'} • Dikirim ke antrean server Laptop Printer`;
   if (sessLabel) sessLabel.textContent = photo.session_id ? `Sesi: ${photo.session_id}` : 'Foto Kiosk';
-  if (timeLabel) timeLabel.textContent = photo.created_at ? new Date(photo.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '-';
+  if (timeLabel) timeLabel.textContent = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '-';
 
   const reqOrder = getPhotoRequestedPrintOrder(photo);
 
@@ -5210,7 +5265,7 @@ function renderActivePrintBanner(jobs) {
   }
 
   const thumbUrl = activeJob.media_url || '/assets/templates/strip-green-template.svg';
-  const timeStr = activeJob.created_at ? new Date(activeJob.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Baru saja';
+  const timeStr = activeJob.created_at ? formatAdminTime(activeJob.created_at, activeJob.event_id, true) : 'Baru saja';
   const isSpooled = activeJob.state === 'spooled';
   const isAwaitingPaper = activeJob.state === 'awaiting_paper';
   const paperInfo = getPrintJobPaperBadge(activeJob);
@@ -5326,7 +5381,7 @@ function renderPrintQueueTable() {
   }
 
   tbody.innerHTML = filtered.map(job => {
-    const timeStr = job.created_at ? new Date(job.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Baru saja';
+    const timeStr = job.created_at ? formatAdminTime(job.created_at, job.event_id, true) : 'Baru saja';
     let stateBadge = '';
     const st = (job.state || 'completed').toLowerCase();
     const paperInfo = getPrintJobPaperBadge(job);
@@ -5407,7 +5462,7 @@ function updateTabPrintsTable(jobs) {
   }
 
   tbody.innerHTML = jobs.map(job => {
-    const timeStr = job.created_at ? new Date(job.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Baru saja';
+    const timeStr = job.created_at ? formatAdminTime(job.created_at, job.event_id, false) : 'Baru saja';
     const paperInfo = getPrintJobPaperBadge(job);
     let stateBadge = 'badge-active';
     if (job.state === 'queued' || job.state === 'awaiting_paper') stateBadge = 'badge-pending';

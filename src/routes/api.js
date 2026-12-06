@@ -1991,7 +1991,7 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
              gp.token_plain as guest_token,
              gp.issued_via as qr_flow_type,
              (SELECT COUNT(*) FROM photo_sessions ps2 WHERE ps2.guest_pass_id = gp.id) as gp_session_count,
-             e.id as event_id, e.name as event_name,
+             e.id as event_id, e.name as event_name, e.timezone as event_timezone,
              (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_job_id,
              (SELECT pj.state FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_state,
              (SELECT pj.spooler_job_id FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as spooler_job_id,
@@ -2067,7 +2067,7 @@ apiRouter.get('/kiosk/gallery/recent', (req, res) => {
              (SELECT t.name FROM templates t WHERE t.id = ps.template_id LIMIT 1) as template_name,
              (SELECT t.paper_size FROM templates t WHERE t.id = ps.template_id LIMIT 1) as template_paper_size,
              gp.token_plain as guest_token,
-             e.id as event_id, e.name as event_name,
+             e.id as event_id, e.name as event_name, e.timezone as event_timezone,
              (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_job_id,
              (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_copies
       FROM media_assets ma
