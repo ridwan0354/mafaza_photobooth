@@ -1141,6 +1141,7 @@ class KioskEngine {
     this.activePoseIndex = 0;
     this.guestPass = null;
     this.sessionId = null;
+    this._isProcessingFinal = false;
     this._sessionFilterManuallyChosen = false;
     this.syncDefaultEventPhotoFilter(true);
     if (this.autoReturnTimerId) clearInterval(this.autoReturnTimerId);
@@ -1607,6 +1608,7 @@ class KioskEngine {
     this.activePoseIndex = 0;
     this.guestPass = null;
     this.sessionId = null;
+    this._isProcessingFinal = false;
     if (this.autoReturnTimerId) clearInterval(this.autoReturnTimerId);
 
     // Default to the first template (Classic Frame) and launch capture
@@ -4682,6 +4684,9 @@ class KioskEngine {
 
   // Renders the final photo by replacing the green chroma slots with captured photos
   async processAndRenderFinal() {
+    if (this._isProcessingFinal) return;
+    this._isProcessingFinal = true;
+    try {
     this.clearAllTimers();
     this.showScreen('screenProcessing');
     const isLocalMode = this.isLocalDirectMode();
@@ -4772,6 +4777,9 @@ class KioskEngine {
       setTimeout(() => {
         this.printCurrentSession(true);
       }, 700);
+    }
+    } finally {
+      this._isProcessingFinal = false;
     }
   }
 
@@ -5899,9 +5907,15 @@ class KioskEngine {
 
   async syncFinalPhotoToBackend(options = {}) {
     const finalCanvas = document.getElementById('finalCanvas');
-    if (!finalCanvas || !this.sessionId) return;
+    const snapSessionId = this.sessionId;
+    if (!finalCanvas || !snapSessionId) return;
 
-    const needSyncRaw = (this.rawPosesSyncedForSession !== this.sessionId);
+    const snapGuestPass = this.guestPass ? { ...this.guestPass } : null;
+    const snapTemplate = this.selectedTemplate ? { ...this.selectedTemplate } : null;
+    const snapMode = this.selectedMode;
+    const snapLiveClips = Array.isArray(this.liveClips) ? [...this.liveClips] : [];
+
+    const needSyncRaw = (this.rawPosesSyncedForSession !== snapSessionId);
     const needSyncBoomerang = needSyncRaw || !!options.forceRegenerateBoomerang;
 
     // Convert raw pose photos to blobs only on first sync for this session (cap <= 2160px HD so VPS RAM stays light)
@@ -5933,14 +5947,15 @@ class KioskEngine {
     }
 
     finalCanvas.toBlob(async (blob) => {
+      if (!blob) return;
       const formData = new FormData();
       formData.append('finalImage', blob, `final_${Date.now()}.jpg`);
       formData.append('printRequested', 'false');
-      if (this.guestPass && this.guestPass.id) {
-        formData.append('guestPassId', this.guestPass.id);
+      if (snapGuestPass && snapGuestPass.id) {
+        formData.append('guestPassId', snapGuestPass.id);
       }
-      if (this.selectedTemplate && this.selectedTemplate.id) {
-        formData.append('templateId', this.selectedTemplate.id);
+      if (snapTemplate && snapTemplate.id) {
+        formData.append('templateId', snapTemplate.id);
       }
 
       if (needSyncRaw) {
@@ -5949,8 +5964,8 @@ class KioskEngine {
         });
 
         // Upload live video clips for each pose (iPhone Live Photo style)
-        if (this.liveClips && this.liveClips.length > 0) {
-          this.liveClips.forEach((clipBlob, idx) => {
+        if (snapLiveClips && snapLiveClips.length > 0) {
+          snapLiveClips.forEach((clipBlob, idx) => {
             if (clipBlob) {
               const ext = (clipBlob.type && clipBlob.type.includes('mp4')) ? 'mp4' : 'webm';
               formData.append('liveClips', clipBlob, `live_pose_${idx + 1}_${Date.now()}.${ext}`);
@@ -5958,8 +5973,8 @@ class KioskEngine {
           });
         }
 
-        if (this.liveClips && this.liveClips[0]) {
-          const firstClip = this.liveClips[0];
+        if (snapLiveClips && snapLiveClips[0]) {
+          const firstClip = snapLiveClips[0];
           const ext = (firstClip.type && firstClip.type.includes('mp4')) ? 'mp4' : 'webm';
           formData.append('livePhoto', firstClip, `livephoto_${Date.now()}.${ext}`);
         }
@@ -5969,40 +5984,50 @@ class KioskEngine {
         formData.append('boomerang', bmResult.blob, `boomerang_${Date.now()}.${bmResult.ext}`);
       }
 
+      const offlineSnapOpts = {
+        sessionId: snapSessionId,
+        guestPass: snapGuestPass,
+        template: snapTemplate,
+        mode: snapMode,
+        liveClips: snapLiveClips,
+        captures: rawBlobs,
+        boomerangBlob: bmResult ? bmResult.blob : null,
+        boomerangExt: bmResult ? bmResult.ext : 'mp4',
+        printRequested: false,
+        printCopies: 1
+      };
+
       if (!navigator.onLine || this.isLocalDirectMode()) {
-        this.saveOfflineSessionBackup(blob, {
-          captures: rawBlobs,
-          boomerangBlob: bmResult ? bmResult.blob : null,
-          boomerangExt: bmResult ? bmResult.ext : 'mp4',
-          printRequested: false,
-          printCopies: 1
-        });
+        this.saveOfflineSessionBackup(blob, offlineSnapOpts);
         return;
       }
 
       try {
-        const res = await this.fetchWithTimeout(`/api/kiosk/sessions/${this.sessionId}/complete`, {
+        const res = await this.fetchWithTimeout(`/api/kiosk/sessions/${snapSessionId}/complete`, {
           method: 'POST',
           body: formData
         }, 35000);
-        if (res.ok && needSyncRaw) {
-          this.rawPosesSyncedForSession = this.sessionId;
+        if (res.ok && needSyncRaw && this.sessionId === snapSessionId) {
+          this.rawPosesSyncedForSession = snapSessionId;
         }
       } catch (e) {
         console.warn('Error syncing session, saving offline:', e);
-        this.saveOfflineSessionBackup(blob, {
-          captures: rawBlobs,
-          boomerangBlob: bmResult ? bmResult.blob : null,
-          boomerangExt: bmResult ? bmResult.ext : 'mp4',
-          printRequested: false,
-          printCopies: 1
-        });
+        this.saveOfflineSessionBackup(blob, offlineSnapOpts);
       }
     }, 'image/jpeg', 0.88);
   }
 
   saveOfflineSessionBackup(finalImageBlob, opts = {}) {
     if (!window.pbOfflineStore) return;
+    const resolvedSessionId = opts.sessionId || this.sessionId;
+    if (!resolvedSessionId) {
+      console.warn('Skipping offline backup: sessionId kosong/sudah di-reset.');
+      return;
+    }
+    const resolvedGuestPass = opts.guestPass !== undefined ? opts.guestPass : this.guestPass;
+    const resolvedTemplate = opts.template !== undefined ? opts.template : this.selectedTemplate;
+    const resolvedMode = opts.mode || this.selectedMode;
+    const resolvedLiveClips = Array.isArray(opts.liveClips) ? opts.liveClips : this.liveClips;
     const rawOptsCaptures = Array.isArray(opts.captures) ? opts.captures : [];
     const captures = rawOptsCaptures.length > 0
       ? rawOptsCaptures
@@ -6010,20 +6035,20 @@ class KioskEngine {
           .map((p, idx) => (p ? { poseIndex: idx + 1, blob: p } : null))
           .filter(Boolean);
     window.pbOfflineStore.saveSession({
-      id: this.sessionId,
+      id: resolvedSessionId,
       tenantId: this.tenantId,
       eventId: this.eventId,
       deviceId: this.deviceId,
-      guestPassId: this.guestPass ? this.guestPass.id : null,
-      guestPassToken: this.guestPass ? (this.guestPass.token || this.guestPass.token_plain || null) : null,
-      guestPassGalleryUrl: this.guestPass ? (this.guestPass.galleryUrl || null) : null,
-      guestPassQrDataUrl: this.guestPass ? (this.guestPass.qrDataUrl || null) : null,
-      templateId: this.selectedTemplate ? this.selectedTemplate.id : null,
-      templateName: this.selectedTemplate ? this.selectedTemplate.name : null,
-      mode: this.selectedMode,
+      guestPassId: resolvedGuestPass ? resolvedGuestPass.id : null,
+      guestPassToken: resolvedGuestPass ? (resolvedGuestPass.token || resolvedGuestPass.token_plain || null) : null,
+      guestPassGalleryUrl: resolvedGuestPass ? (resolvedGuestPass.galleryUrl || null) : null,
+      guestPassQrDataUrl: resolvedGuestPass ? (resolvedGuestPass.qrDataUrl || null) : null,
+      templateId: resolvedTemplate ? resolvedTemplate.id : null,
+      templateName: resolvedTemplate ? resolvedTemplate.name : null,
+      mode: resolvedMode,
       finalImageBlob,
       captures,
-      liveClips: this.liveClips,
+      liveClips: resolvedLiveClips,
       boomerangBlob: opts.boomerangBlob || null,
       boomerangExt: opts.boomerangExt || 'mp4',
       printRequested: Boolean(opts.printRequested),
@@ -6269,7 +6294,7 @@ class KioskEngine {
     return baseCanvas.toDataURL('image/png');
   }
 
-  async printLocallyWithoutServer({ blob, copies, paperSize, paperLabel, btn, banner }) {
+  async printLocallyWithoutServer({ blob, copies, paperSize, paperLabel, btn, banner, sessionSnap = null }) {
     const qty = Math.max(1, parseInt(copies, 10) || 1);
     const paperWidthIn = paperSize === '5x7' ? 5 : 4;
     const paperHeightIn = paperSize === '5x7' ? 7 : 6;
@@ -6316,7 +6341,11 @@ class KioskEngine {
 
     // Simpan foto digital secara lokal hanya saat offline / Mode Tahan Upload aktif
     if (blob && (!navigator.onLine || this.isLocalStorageMode())) {
-      this.saveOfflineSessionBackup(blob, { printRequested: false, printCopies: qty });
+      this.saveOfflineSessionBackup(blob, {
+        ...(sessionSnap || {}),
+        printRequested: false,
+        printCopies: qty
+      });
     }
 
     const isServerQrOnline = navigator.onLine !== false && !this.isLocalStorageMode();
@@ -6342,6 +6371,22 @@ class KioskEngine {
   }
 
   async printCurrentSession(isAuto = false, opts = null) {
+    const snapSessionId = this.sessionId;
+    const snapGuestPass = this.guestPass ? { ...this.guestPass } : null;
+    const snapTemplate = this.selectedTemplate ? { ...this.selectedTemplate } : null;
+    const snapMode = this.selectedMode;
+    const snapPoses = (this.posesCaptured || [])
+      .map((p, idx) => (p ? { poseIndex: idx + 1, blob: p } : null))
+      .filter(Boolean);
+    const snapLiveClips = Array.isArray(this.liveClips) ? [...this.liveClips] : [];
+    const sessionSnap = {
+      sessionId: snapSessionId,
+      guestPass: snapGuestPass,
+      template: snapTemplate,
+      mode: snapMode,
+      captures: snapPoses,
+      liveClips: snapLiveClips
+    };
     const copies = String((opts && opts.copies) || document.getElementById('printCopiesSelect')?.value || 1);
     const chosenPaperSize = (opts && opts.paperSize) || (this.selectedTemplate?.paper_format === '5R' ? '5x7' : (this.selectedMode === 'strip' ? '2x6' : '4x6'));
     const chosenPaperLabel = (opts && opts.paperLabel) || (chosenPaperSize === '5x7' ? '5R' : '4R');
@@ -6373,7 +6418,8 @@ class KioskEngine {
           paperSize: chosenPaperSize,
           paperLabel: chosenPaperLabel,
           btn,
-          banner
+          banner,
+          sessionSnap
         });
         return;
       }
@@ -6381,6 +6427,7 @@ class KioskEngine {
       // 2. Jika Offline total (Mode Pesawat / Jaringan Terputus):
       if (!navigator.onLine) {
         this.saveOfflineSessionBackup(blob, {
+          ...sessionSnap,
           printRequested: true,
           printCopies: parseInt(copies, 10) || 1,
           printPaperSize: chosenPaperSize,
@@ -6408,15 +6455,15 @@ class KioskEngine {
       formData.append('printCopies', copies);
       formData.append('printPaperSize', chosenPaperSize);
       if (paperConfirmed) formData.append('paperConfirmed', 'true');
-      if (this.guestPass && this.guestPass.id) {
-        formData.append('guestPassId', this.guestPass.id);
+      if (snapGuestPass && snapGuestPass.id) {
+        formData.append('guestPassId', snapGuestPass.id);
       }
-      if (this.selectedTemplate && this.selectedTemplate.id) {
-        formData.append('templateId', this.selectedTemplate.id);
+      if (snapTemplate && snapTemplate.id) {
+        formData.append('templateId', snapTemplate.id);
       }
 
       try {
-        const res = await this.fetchWithTimeout(`/api/kiosk/sessions/${this.sessionId}/complete`, {
+        const res = await this.fetchWithTimeout(`/api/kiosk/sessions/${snapSessionId}/complete`, {
           method: 'POST',
           body: formData
         }, 35000);
@@ -6453,6 +6500,7 @@ class KioskEngine {
       } catch (e) {
         console.warn('Print fetch failed, switching to offline fallback:', e);
         this.saveOfflineSessionBackup(blob, {
+          ...sessionSnap,
           printRequested: true,
           printCopies: parseInt(copies, 10) || 1,
           printPaperSize: chosenPaperSize,
@@ -6612,6 +6660,7 @@ class KioskEngine {
     this.activePoseIndex = 0;
     this.guestPass = null;
     this.sessionId = null;
+    this._isProcessingFinal = false;
     this._sessionFilterManuallyChosen = false;
     this.activePhotoFilter = this.getDefaultEventPhotoFilter ? this.getDefaultEventPhotoFilter() : 'normal';
     this.activePhotoFilterIntensity = 1.0;
