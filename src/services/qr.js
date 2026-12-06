@@ -573,9 +573,11 @@ export function getEventGalleryData(eventId, options = {}) {
   if (!ev) return null;
 
   let expiresAt = null;
+  let eventCfg = {};
   if (ev.config_json) {
     try {
       const cfg = JSON.parse(ev.config_json);
+      eventCfg = cfg || {};
       if (cfg.galleryExpiryMode === 'forever' || cfg.galleryExpiry === 'forever') {
         expiresAt = null;
       } else if (cfg.galleryExpiryDate) {
@@ -645,6 +647,10 @@ export function getEventGalleryData(eventId, options = {}) {
 
   return {
     isEventGallery: true,
+    galleryThumbnail: {
+      mode: eventCfg.galleryThumbnailMode || 'latest',
+      url: eventCfg.galleryThumbnailUrl || ''
+    },
     guestPass: {
       id: ev.id,
       token: ev.id,

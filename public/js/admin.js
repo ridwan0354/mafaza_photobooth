@@ -363,7 +363,10 @@ function switchTab(tabId, element) {
     loadEvents();
   } else if (tabId === 'photos') {
     const filterSelect = document.getElementById('galleryEventFilter');
-    const curVal = (filterSelect && filterSelect.value !== '') ? filterSelect.value : activeKioskEventId;
+    const hasUserPickedAll = filterSelect && filterSelect.value === '' && filterSelect.dataset.userInteracted === 'true';
+    const curVal = hasUserPickedAll
+      ? ''
+      : ((filterSelect && filterSelect.value !== '') ? filterSelect.value : activeKioskEventId);
     loadRecentPhotos(curVal);
   } else if (tabId === 'printqueue') {
     if (typeof loadPrintQueueTab === 'function') loadPrintQueueTab();
@@ -747,6 +750,15 @@ function populateSelectedEventConfig() {
   // Load uploaded background files list for this event
   loadEventBackgroundFiles(ev.id);
 
+  // Populate Gallery Link Thumbnail settings for this Event
+  const thumbModeEl = document.getElementById('cfgGalleryThumbnailMode');
+  const thumbUrlEl = document.getElementById('cfgGalleryThumbnailUrl');
+  const thumbTitleEl = document.getElementById('cfgGalleryThumbPreviewTitle');
+  if (thumbModeEl) thumbModeEl.value = cfg.galleryThumbnailMode || 'latest';
+  if (thumbUrlEl) thumbUrlEl.value = cfg.galleryThumbnailUrl || '';
+  if (thumbTitleEl) thumbTitleEl.innerText = `${ev.name || 'Acara'} — Galeri Foto Tamu`;
+  onGalleryThumbnailModeChange();
+
   const modes = cfg.enabledModes || ['single', 'strip', 'collage', 'gif'];
   if (document.getElementById('m_strip')) document.getElementById('m_strip').checked = modes.includes('strip');
   if (document.getElementById('m_single')) document.getElementById('m_single').checked = modes.includes('single');
@@ -991,6 +1003,102 @@ async function handleUploadKioskBackground(fileInput, mode = 'edit') {
     alert('Gagal mengunggah background: ' + err.message);
   } finally {
     if (btn && mode === 'edit') btn.innerText = prevText || '📤 Upload Gambar / Video';
+    fileInput.value = '';
+  }
+}
+
+function onGalleryThumbnailModeChange() {
+  const mode = document.getElementById('cfgGalleryThumbnailMode')?.value || 'latest';
+  const customPanel = document.getElementById('cfgGalleryThumbCustomPanel');
+  const hintEl = document.getElementById('cfgGalleryThumbModeHint');
+  const descEl = document.getElementById('cfgGalleryThumbPreviewDesc');
+
+  if (customPanel) {
+    customPanel.style.display = mode === 'custom' ? 'block' : 'none';
+  }
+  if (hintEl) {
+    if (mode === 'custom') {
+      hintEl.innerText = 'Menggunakan gambar custom yang Anda unggah atau tautkan.';
+    } else if (mode === 'default_logo') {
+      hintEl.innerText = 'Selalu menggunakan Logo Default Mafaza sebagai thumbnail link galeri.';
+    } else {
+      hintEl.innerText = 'Menggunakan foto terbaru dari sesi tamu (atau Logo Mafaza jika belum ada foto).';
+    }
+  }
+  if (descEl) {
+    if (mode === 'custom') {
+      descEl.innerText = 'Thumbnail menggunakan gambar custom pilihan Anda.';
+    } else if (mode === 'default_logo') {
+      descEl.innerText = 'Thumbnail menggunakan Logo Default Mafaza.';
+    } else {
+      descEl.innerText = 'Thumbnail otomatis mengikuti foto terakhir yang diambil.';
+    }
+  }
+  renderGalleryThumbnailPreview();
+}
+
+function renderGalleryThumbnailPreview() {
+  const mode = document.getElementById('cfgGalleryThumbnailMode')?.value || 'latest';
+  const url = (document.getElementById('cfgGalleryThumbnailUrl')?.value || '').trim();
+  const imgEl = document.getElementById('cfgGalleryThumbPreviewImg');
+  if (!imgEl) return;
+
+  if (mode === 'custom' && url) {
+    imgEl.src = url;
+    imgEl.onerror = () => { imgEl.src = '/assets/logo-mafaza.jpg'; };
+  } else {
+    imgEl.onerror = null;
+    imgEl.src = '/assets/logo-mafaza.jpg';
+  }
+}
+
+function clearGalleryThumbnailUrl() {
+  const urlEl = document.getElementById('cfgGalleryThumbnailUrl');
+  if (urlEl) urlEl.value = '';
+  renderGalleryThumbnailPreview();
+}
+
+function resetGalleryThumbnailToDefault() {
+  const modeEl = document.getElementById('cfgGalleryThumbnailMode');
+  const urlEl = document.getElementById('cfgGalleryThumbnailUrl');
+  if (modeEl) modeEl.value = 'latest';
+  if (urlEl) urlEl.value = '';
+  onGalleryThumbnailModeChange();
+}
+
+async function handleUploadGalleryThumbnail(fileInput) {
+  const file = fileInput.files && fileInput.files[0];
+  if (!file) return;
+
+  const btn = document.getElementById('btnUploadGalleryThumb');
+  const prevText = btn ? btn.innerText : '';
+  if (btn) btn.innerText = '⏳ Mengunggah...';
+
+  const formData = new FormData();
+  formData.append('thumbnailFile', file);
+
+  try {
+    const query = currentEditingEventId ? `?eventId=${encodeURIComponent(currentEditingEventId)}` : '';
+    const res = await fetch(`/api/events/upload-thumbnail${query}`, {
+      method: 'POST',
+      body: formData
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal mengunggah gambar thumbnail');
+
+    const modeEl = document.getElementById('cfgGalleryThumbnailMode');
+    const urlEl = document.getElementById('cfgGalleryThumbnailUrl');
+    if (modeEl) modeEl.value = 'custom';
+    if (urlEl) urlEl.value = data.fileUrl;
+    onGalleryThumbnailModeChange();
+
+    if (window.pbNotify) {
+      window.pbNotify.success(`Gambar thumbnail berhasil diunggah (${data.sizeFormatted || ''})!`, { title: 'Thumbnail Terunggah' });
+    }
+  } catch (err) {
+    alert('Gagal mengunggah thumbnail: ' + err.message);
+  } finally {
+    if (btn) btn.innerText = prevText || '📤 Upload Gambar';
     fileInput.value = '';
   }
 }
@@ -1261,6 +1369,13 @@ async function saveEventConfig() {
     return;
   }
 
+  const galleryThumbnailMode = document.getElementById('cfgGalleryThumbnailMode')?.value || 'latest';
+  const galleryThumbnailUrl = (document.getElementById('cfgGalleryThumbnailUrl')?.value || '').trim();
+  if (galleryThumbnailMode === 'custom' && !galleryThumbnailUrl) {
+    alert('Silakan unggah gambar atau masukkan Link URL gambar thumbnail terlebih dahulu, atau pilih mode lain.');
+    return;
+  }
+
   const welcomeHeadline = (document.getElementById('cfgWelcomeHeadline')?.value || '').trim() || 'Abadikan Momen Spesialmu Di Sini! 😊';
   const welcomeBtnText = (document.getElementById('cfgWelcomeBtnText')?.value || '').trim() || 'Mulai Foto ➔';
   const timezone = document.getElementById('cfgTimezone')?.value || 'Asia/Makassar';
@@ -1278,6 +1393,8 @@ async function saveEventConfig() {
     galleryExpiryMode: (galleryExpiry === 'forever') ? 'forever' : (galleryExpiry === 'custom' ? 'custom' : 'days'),
     galleryExpiryDays: (galleryExpiry !== 'forever' && galleryExpiry !== 'custom') ? parseInt(galleryExpiry) : null,
     galleryExpiryDate: (galleryExpiry === 'custom') ? galleryExpiryDate : null,
+    galleryThumbnailMode: galleryThumbnailMode,
+    galleryThumbnailUrl: galleryThumbnailMode === 'custom' ? galleryThumbnailUrl : '',
     shotsCount: shotsCount,
     countdownSeconds: parseInt(document.getElementById('cfgCountdown').value) || 3,
     maxCopiesPerSession: parseInt(document.getElementById('cfgMaxCopies').value) || 2,
@@ -3907,6 +4024,10 @@ async function testPrintFromAdmin() {
 let cachedRecentPhotos = [];
 let cachedPrintJobs = [];
 let activeModalPhoto = null;
+const GALLERY_PAGE_SIZE = 60;
+let galleryCurrentPage = 1;
+let galleryLastEventFilter = null;
+let galleryPaginationState = null;
 
 function populateGalleryEventFilter(preferredEventId = null) {
   const filterSelect = document.getElementById('galleryEventFilter');
@@ -3933,9 +4054,10 @@ function populateGalleryEventFilter(preferredEventId = null) {
   }
 }
 
-async function loadRecentPhotos(filterEventId = null) {
+async function loadRecentPhotos(filterEventId = null, page = null) {
   const overviewGrid = document.getElementById('recentPhotosOverviewGrid');
   const galleryGrid = document.getElementById('galleryPhotosGrid');
+  const paginationBar = document.getElementById('galleryPaginationBar');
   const countBadge = document.getElementById('photoGalleryCountBadge');
   const filterSelect = document.getElementById('galleryEventFilter');
 
@@ -3958,31 +4080,74 @@ async function loadRecentPhotos(filterEventId = null) {
       filterSelect.value = targetEventId || '';
     }
 
-    const url = targetEventId ? `/api/photos/recent?eventId=${encodeURIComponent(targetEventId)}` : '/api/photos/recent';
+    const normalizedEventId = targetEventId || '';
+    let targetPage = galleryCurrentPage || 1;
+    if (page !== null && page !== undefined) {
+      targetPage = Math.max(1, parseInt(page, 10) || 1);
+    } else if (filterEventId !== null && galleryLastEventFilter !== null && normalizedEventId !== galleryLastEventFilter) {
+      targetPage = 1;
+    }
+    galleryLastEventFilter = normalizedEventId;
+
+    const qs = new URLSearchParams();
+    qs.set('page', String(targetPage));
+    qs.set('limit', String(GALLERY_PAGE_SIZE));
+    if (normalizedEventId) qs.set('eventId', normalizedEventId);
+    const url = `/api/photos/recent?${qs.toString()}`;
+
     const res = await fetch(url);
     if (!res.ok) throw new Error('Gagal memuat galeri foto');
-    const photos = await res.json();
-    cachedRecentPhotos = photos || [];
+    const payload = await res.json();
+    const isArrayPayload = Array.isArray(payload);
+    const photos = isArrayPayload ? payload : (payload.photos || []);
+    const pagination = isArrayPayload
+      ? {
+          page: 1,
+          limit: GALLERY_PAGE_SIZE,
+          total: photos.length,
+          totalPages: 1,
+          hasPrev: false,
+          hasNext: false,
+          pendingOrderCount: photos.filter(p => !p.print_job_id && (parseInt(p.requested_print_copies, 10) || 0) > 0).length
+        }
+      : (payload.pagination || {
+          page: targetPage,
+          limit: GALLERY_PAGE_SIZE,
+          total: photos.length,
+          totalPages: 1,
+          hasPrev: false,
+          hasNext: false,
+          pendingOrderCount: 0
+        });
 
-    const currentEventObj = targetEventId ? (eventsList || []).find(e => e.id === targetEventId) : null;
-    const eventNameLabel = currentEventObj ? currentEventObj.name : (targetEventId ? 'Event Terpilih' : 'Semua Event');
-    const pendingOrderCount = cachedRecentPhotos.filter(p => !p.print_job_id && (parseInt(p.requested_print_copies, 10) || 0) > 0).length;
+    cachedRecentPhotos = photos || [];
+    galleryCurrentPage = pagination.page || 1;
+    galleryPaginationState = pagination;
+
+    const currentEventObj = normalizedEventId ? (eventsList || []).find(e => e.id === normalizedEventId) : null;
+    const eventNameLabel = currentEventObj ? currentEventObj.name : (normalizedEventId ? 'Event Terpilih' : 'Semua Event');
+    const totalCount = Number.isFinite(pagination.total) ? pagination.total : cachedRecentPhotos.length;
+    const pendingOrderCount = Number.isFinite(pagination.pendingOrderCount)
+      ? pagination.pendingOrderCount
+      : cachedRecentPhotos.filter(p => !p.print_job_id && (parseInt(p.requested_print_copies, 10) || 0) > 0).length;
 
     if (countBadge) {
+      const pageSuffix = pagination.totalPages > 1 ? ` · Hal ${pagination.page}/${pagination.totalPages}` : '';
       countBadge.textContent = pendingOrderCount > 0
-        ? `${cachedRecentPhotos.length} Foto Berframe (${eventNameLabel}) · ${pendingOrderCount} Pesanan Cetak`
-        : `${cachedRecentPhotos.length} Foto Berframe (${eventNameLabel})`;
+        ? `${totalCount} Foto Berframe (${eventNameLabel})${pageSuffix} · ${pendingOrderCount} Pesanan Cetak`
+        : `${totalCount} Foto Berframe (${eventNameLabel})${pageSuffix}`;
     }
 
-    // 1. Render Overview Grid (Beranda, up to 6 items)
-    if (overviewGrid) {
+    // 1. Render Overview Grid (Beranda, up to 6 items — hanya perbarui saat halaman 1 agar Beranda tetap tampilkan foto terbaru)
+    if (overviewGrid && (pagination.page === 1 || !overviewGrid.dataset.hasPhotos)) {
       if (cachedRecentPhotos.length === 0) {
         overviewGrid.innerHTML = `
           <div style="padding: 24px; text-align: center; color: var(--text-muted); grid-column: 1 / -1; background: var(--cream-bg); border-radius: 14px;">
             Belum ada foto berframe untuk event ini. Ambil foto di Kiosk Booth untuk melihat hasilnya di sini.
           </div>
         `;
-      } else {
+      } else if (pagination.page === 1) {
+        overviewGrid.dataset.hasPhotos = 'true';
         overviewGrid.innerHTML = cachedRecentPhotos.slice(0, 6).map((photo, idx) => {
           const imgSrc = photo.file_path || '';
           const timeStr = photo.created_at ? new Date(photo.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -4063,6 +4228,10 @@ async function loadRecentPhotos(filterEventId = null) {
       }
     }
 
+    if (paginationBar) {
+      renderGalleryPaginationBar(paginationBar, pagination, cachedRecentPhotos.length);
+    }
+
     if (typeof renderAdminOfflineQueue === 'function') {
       renderAdminOfflineQueue();
     }
@@ -4071,13 +4240,86 @@ async function loadRecentPhotos(filterEventId = null) {
   }
 }
 
-function filterGalleryByEvent() {
+function buildGalleryPageTokens(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const tokens = [1];
+  const start = Math.max(2, currentPage - 1);
+  const end = Math.min(totalPages - 1, currentPage + 1);
+  if (start > 2) tokens.push('...');
+  for (let p = start; p <= end; p++) tokens.push(p);
+  if (end < totalPages - 1) tokens.push('...');
+  tokens.push(totalPages);
+  return tokens;
+}
+
+function renderGalleryPaginationBar(container, pagination, shownCount) {
+  if (!container) return;
+  const total = Number(pagination?.total || 0);
+  const page = Number(pagination?.page || 1);
+  const limit = Number(pagination?.limit || GALLERY_PAGE_SIZE);
+  const totalPages = Number(pagination?.totalPages || 1);
+
+  if (total === 0 || totalPages <= 1) {
+    container.style.display = 'none';
+    container.innerHTML = '';
+    return;
+  }
+
+  const startNum = (page - 1) * limit + 1;
+  const endNum = Math.min(total, startNum + Math.max(0, shownCount - 1));
+  const tokens = buildGalleryPageTokens(page, totalPages);
+
+  const pageButtonsHtml = tokens.map(tok => {
+    if (tok === '...') {
+      return '<span style="padding: 6px 8px; font-size: 13px; font-weight: 700; color: var(--text-muted);">…</span>';
+    }
+    const isActive = tok === page;
+    const style = isActive
+      ? 'min-width: 36px; padding: 7px 12px; font-size: 13px; font-weight: 800; border-radius: 10px;'
+      : 'min-width: 36px; padding: 7px 12px; font-size: 13px; font-weight: 700; border-radius: 10px; background: #fff;';
+    const cls = isActive ? 'btn btn-coral' : 'btn btn-secondary';
+    return `<button type="button" class="${cls}" style="${style}" ${isActive ? 'aria-current="page"' : ''} onclick="goToGalleryPage(${tok})">${tok}</button>`;
+  }).join('');
+
+  container.style.display = 'flex';
+  container.innerHTML = `
+    <div style="font-size: 13px; font-weight: 700; color: var(--text-muted);">
+      Menampilkan <strong style="color: var(--caramel-brown);">${startNum}–${endNum}</strong> dari <strong style="color: var(--caramel-brown);">${total}</strong> foto (Halaman ${page} dari ${totalPages})
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+      <button type="button" class="btn btn-secondary" style="padding: 8px 14px; font-size: 13px; font-weight: 800; background: #fff; ${page <= 1 ? 'opacity: 0.45; cursor: not-allowed;' : ''}" ${page <= 1 ? 'disabled' : ''} onclick="goToGalleryPage(${page - 1})">
+        ⬅️ Sebelumnya
+      </button>
+      ${pageButtonsHtml}
+      <button type="button" class="btn btn-secondary" style="padding: 8px 14px; font-size: 13px; font-weight: 800; background: #fff; ${page >= totalPages ? 'opacity: 0.45; cursor: not-allowed;' : ''}" ${page >= totalPages ? 'disabled' : ''} onclick="goToGalleryPage(${page + 1})">
+        Berikutnya ➡️
+      </button>
+    </div>
+  `;
+}
+
+async function goToGalleryPage(targetPage) {
+  const totalPages = Number(galleryPaginationState?.totalPages || 1);
+  const safePage = Math.max(1, Math.min(totalPages, parseInt(targetPage, 10) || 1));
+  await loadRecentPhotos(null, safePage);
+  const tabEl = document.getElementById('tab-photos');
+  if (tabEl && typeof tabEl.scrollIntoView === 'function') {
+    tabEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+function filterGalleryByEvent(resetPage = true) {
   const filterSelect = document.getElementById('galleryEventFilter');
   if (filterSelect) {
     filterSelect.dataset.userInteracted = 'true';
   }
   const eventId = filterSelect ? filterSelect.value : '';
-  loadRecentPhotos(eventId);
+  if (resetPage) {
+    galleryCurrentPage = 1;
+  }
+  loadRecentPhotos(eventId, galleryCurrentPage);
 }
 
 function openPhotoPreviewByIndex(index) {

@@ -1180,13 +1180,13 @@
               <p style="font-size: 13.5px; color: var(--text-muted); margin: 0;">Lihat semua foto yang telah terlewat / diambil di Kiosk. Jika kertas macet atau cetak gagal, Anda bisa klik foto dan cetak ulang kapan saja.</p>
             </div>
             <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-              <select id="galleryEventFilter" onchange="filterGalleryByEvent()" style="padding: 10px 14px; background: #fff; border: 2px solid var(--soft-gray); border-radius: 12px; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown);">
+              <select id="galleryEventFilter" onchange="filterGalleryByEvent(true)" style="padding: 10px 14px; background: #fff; border: 2px solid var(--soft-gray); border-radius: 12px; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown);">
                 <option value="">Semua Event</option>
               </select>
               <button type="button" id="btnOpenSpecialGallery" class="btn btn-coral" style="font-size: 13px; font-weight: 800; padding: 10px 16px; display: flex; align-items: center; gap: 6px;" onclick="openSpecialGalleryModal()" title="Pilih foto dari satu sesi, ganti-ganti frame, dan cetak ulang 4R/5R">
                 🎨 Galeri Khusus (Ganti Frame &amp; Pose)
               </button>
-              <button class="btn btn-secondary" style="font-size: 13px; font-weight: 700; padding: 10px 16px; display: flex; align-items: center; gap: 6px; background: #fff;" onclick="filterGalleryByEvent()">
+              <button class="btn btn-secondary" style="font-size: 13px; font-weight: 700; padding: 10px 16px; display: flex; align-items: center; gap: 6px; background: #fff;" onclick="filterGalleryByEvent(false)">
                 🔄 Segarkan Galeri
               </button>
               <button class="btn btn-secondary" style="font-size: 13px; font-weight: 700; padding: 10px 14px; display: flex; align-items: center; gap: 6px; background: rgba(179, 64, 47, 0.08); color: #B3402F; border: 1.5px solid rgba(179, 64, 47, 0.3);" onclick="clearCurrentEventPhotos()" title="Hapus seluruh foto untuk event yang sedang dipilih">
@@ -1218,6 +1218,10 @@
             <div style="padding: 32px; text-align: center; color: var(--text-muted); grid-column: 1 / -1;">
               Memuat galeri foto acara...
             </div>
+          </div>
+
+          <div id="galleryPaginationBar" style="display: none; margin-top: 22px; padding-top: 18px; border-top: 2px dashed var(--border-soft); justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <!-- Populated via JS -->
           </div>
         </div>
       </div>
@@ -1483,6 +1487,72 @@
                   <div id="eventBgFilesList" style="display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto;">
                     <div style="padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px;">
                       Belum ada file video/gambar yang diunggah untuk event ini.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CUSTOM THUMBNAIL LINK GALERI ACARA (PREVIEW WHATSAPP / SOSMED) -->
+          <div style="margin-top: 20px; background: var(--cream-bg); border: 2px solid var(--border-soft); border-radius: 18px; padding: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+              <div>
+                <h4 style="font-size: 16px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 3px;">
+                  🔗🖼️ Thumbnail Link Galeri Acara (Preview WhatsApp / Sosmed)
+                </h4>
+                <p style="font-size: 12.5px; color: var(--text-muted); margin: 0;">
+                  Atur gambar sampul (thumbnail) yang muncul saat link galeri acara dibagikan ke WhatsApp, Telegram, atau media sosial.
+                </p>
+              </div>
+              <button type="button" class="btn btn-secondary" style="font-size: 12px; padding: 6px 14px;" onclick="resetGalleryThumbnailToDefault()">
+                ↺ Reset ke Otomatis
+              </button>
+            </div>
+
+            <div class="kiosk-bg-grid" style="display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: start;">
+              <div>
+                <label style="display: block; font-size: 13px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">Sumber Gambar Thumbnail</label>
+                <select id="cfgGalleryThumbnailMode" onchange="onGalleryThumbnailModeChange()" style="width: 100%; padding: 11px 12px; background: #ffffff; border: 2px solid var(--border-soft); border-radius: 12px; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown);">
+                  <option value="latest">📸 Foto Terakhir yang Diambil (Otomatis)</option>
+                  <option value="custom">🖼️ Gambar Custom (Upload / Link URL)</option>
+                  <option value="default_logo">🏷️ Logo Default Mafaza</option>
+                </select>
+                <div id="cfgGalleryThumbModeHint" style="font-size: 11.5px; color: var(--text-muted); margin-top: 6px; line-height: 1.4;">
+                  Menggunakan foto terbaru dari sesi tamu (atau Logo Mafaza jika belum ada foto).
+                </div>
+              </div>
+
+              <div style="display: flex; flex-direction: column; gap: 12px;">
+                <div id="cfgGalleryThumbCustomPanel" style="display: none;">
+                  <label style="display: block; font-size: 13px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">
+                    Link URL Gambar atau Upload Gambar Thumbnail
+                  </label>
+                  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <input type="text" id="cfgGalleryThumbnailUrl" oninput="renderGalleryThumbnailPreview()" placeholder="/uploads/... atau https://..." style="flex: 1; min-width: 220px; padding: 11px 14px; background: #ffffff; border: 2px solid var(--border-soft); border-radius: 12px; font-size: 13.5px; font-weight: 600; color: var(--dark-roast);">
+                    <button type="button" class="btn btn-secondary" style="padding: 10px 14px; font-size: 12.5px; white-space: nowrap;" onclick="clearGalleryThumbnailUrl()" title="Kosongkan kolom link">
+                      ✕ Hapus Link
+                    </button>
+                    <input type="file" id="cfgGalleryThumbnailFileInput" accept="image/*" style="display: none;" onchange="handleUploadGalleryThumbnail(this)">
+                    <button type="button" id="btnUploadGalleryThumb" class="btn btn-teal" style="padding: 10px 16px; font-size: 13px; white-space: nowrap;" onclick="document.getElementById('cfgGalleryThumbnailFileInput').click()">
+                      📤 Upload Gambar
+                    </button>
+                  </div>
+                  <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 5px;">
+                    💡 Disarankan gambar rasio landscape / persegi (`.jpg`, `.png`, `.webp`) agar tampil rapi di preview link WhatsApp.
+                  </div>
+                </div>
+
+                <!-- Preview Kartu Link -->
+                <div style="display: flex; align-items: center; gap: 14px; background: #ffffff; border: 1.5px solid var(--border-soft); border-radius: 14px; padding: 12px;">
+                  <div id="cfgGalleryThumbPreviewBox" style="width: 96px; height: 96px; flex-shrink: 0; border-radius: 10px; overflow: hidden; border: 1.5px solid var(--border-soft); background: var(--cream-card); display: flex; align-items: center; justify-content: center;">
+                    <img id="cfgGalleryThumbPreviewImg" src="/assets/logo-mafaza.jpg" alt="Preview Thumbnail" style="width: 100%; height: 100%; object-fit: cover;">
+                  </div>
+                  <div style="min-width: 0; flex: 1;">
+                    <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--teal); margin-bottom: 3px;">Preview Link Galeri Acara</div>
+                    <div id="cfgGalleryThumbPreviewTitle" style="font-size: 14px; font-weight: 800; color: var(--dark-roast); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Galeri Foto Tamu</div>
+                    <div id="cfgGalleryThumbPreviewDesc" style="font-size: 12px; color: var(--text-muted); margin-top: 2px; line-height: 1.35;">
+                      Thumbnail otomatis mengikuti foto terakhir yang diambil.
                     </div>
                   </div>
                 </div>
@@ -3827,6 +3897,6 @@
   <script src="/js/offline-store.js?v=1.7"></script>
   <script src="/js/print-client.js?v=1.8"></script>
   <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/admin.js?v=responsive-v8.7"></script>
+  <script src="/js/admin.js?v=responsive-v8.8"></script>
 </body>
 </html>

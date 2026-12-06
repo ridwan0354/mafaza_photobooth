@@ -512,6 +512,47 @@ apiRouter.post('/events/upload-background', authMiddleware(), upload.single('bac
   }
 });
 
+// Upload custom thumbnail image for Event Gallery Link (og:image)
+apiRouter.post('/events/upload-thumbnail', authMiddleware(), upload.single('thumbnailFile'), (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'File gambar thumbnail wajib dipilih' });
+    }
+    const mime = req.file.mimetype || '';
+    const isImage = mime.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(req.file.originalname);
+    if (!isImage) {
+      try { fs.unlinkSync(req.file.path); } catch (e) {}
+      return res.status(400).json({ error: 'Thumbnail galeri harus berupa file gambar (JPG, PNG, WEBP, atau GIF).' });
+    }
+    const fileUrl = `/uploads/${req.file.filename}`;
+    const sizeBytes = req.file.size;
+    const sizeFormatted = formatBytes(sizeBytes);
+    const eventId = req.query.eventId || req.body.eventId;
+
+    if (eventId) {
+      const event = eventService.getEventById(eventId, req.user.tenantId);
+      if (event) {
+        const cfg = event.config || {};
+        cfg.galleryThumbnailMode = 'custom';
+        cfg.galleryThumbnailUrl = fileUrl;
+        eventService.updateEventConfig(eventId, req.user.tenantId, cfg);
+      }
+    }
+
+    res.json({
+      success: true,
+      fileUrl,
+      filename: req.file.filename,
+      mimeType: mime,
+      sizeBytes,
+      sizeFormatted,
+      originalName: req.file.originalname
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // GET list of uploaded backgrounds for an event
 apiRouter.get('/events/:id/backgrounds', authMiddleware(), (req, res) => {
   try {
@@ -1884,8 +1925,32 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
 apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId;
-    const eventId = req.query.eventId || null;
-    let query = `
+    const eventId = req.query.eventId ? String(req.query.eventId).trim() : null;
+    const isPaginated = req.query.page !== undefined || req.query.paginated === '1' || req.query.paginated === 'true';
+    const rawLimit = parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 60;
+    const rawPage = parseInt(req.query.page, 10);
+    const requestedPage = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+
+    const baseFromWhere = `
+      FROM media_assets ma
+      LEFT JOIN photo_sessions ps ON ma.photo_session_id = ps.id
+      LEFT JOIN guest_passes gp ON ps.guest_pass_id = gp.id
+      LEFT JOIN events e ON ma.event_id = e.id
+      WHERE ma.tenant_id = ?
+        AND (ma.type = 'final_photo' OR ma.variant = 'print_hires')
+        AND ma.file_path NOT LIKE '%.mp4'
+        AND ma.file_path NOT LIKE '%.webm'
+        AND (ps.id IS NULL OR (ps.id NOT LIKE 'sess_print_test_%' AND ps.id NOT LIKE 'sess_test_print_%' AND ps.id NOT LIKE 'sess_test_0%'))
+    `;
+    const params = [tenantId];
+    let eventFilterSql = '';
+    if (eventId) {
+      eventFilterSql = ' AND ma.event_id = ?';
+      params.push(eventId);
+    }
+
+    const selectColumns = `
       SELECT ma.id as asset_id, ma.file_path, ma.variant, ma.created_at,
              ps.id as session_id, ps.mode as session_mode, ps.status as session_status,
              ps.guest_pass_id, ps.requested_print_paper, ps.requested_print_copies,
@@ -1899,24 +1964,51 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
              (SELECT pj.state FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_state,
              (SELECT pj.spooler_job_id FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as spooler_job_id,
              (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_copies
-      FROM media_assets ma
-      LEFT JOIN photo_sessions ps ON ma.photo_session_id = ps.id
-      LEFT JOIN guest_passes gp ON ps.guest_pass_id = gp.id
-      LEFT JOIN events e ON ma.event_id = e.id
-      WHERE ma.tenant_id = ?
-        AND (ma.type = 'final_photo' OR ma.variant = 'print_hires')
-        AND ma.file_path NOT LIKE '%.mp4'
-        AND ma.file_path NOT LIKE '%.webm'
-        AND (ps.id IS NULL OR (ps.id NOT LIKE 'sess_print_test_%' AND ps.id NOT LIKE 'sess_test_print_%' AND ps.id NOT LIKE 'sess_test_0%'))
     `;
-    const params = [tenantId];
-    if (eventId) {
-      query += ' AND ma.event_id = ?';
-      params.push(eventId);
+
+    if (!isPaginated) {
+      const photos = db.prepare(`
+        ${selectColumns}
+        ${baseFromWhere}
+        ${eventFilterSql}
+        ORDER BY ma.created_at DESC LIMIT ?
+      `).all(...params, limit);
+      return res.json(photos);
     }
-    query += ' ORDER BY ma.created_at DESC LIMIT 60';
-    const photos = db.prepare(query).all(...params);
-    res.json(photos);
+
+    const stats = db.prepare(`
+      SELECT COUNT(*) as total,
+             SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM print_jobs pj WHERE pj.media_asset_id = ma.id)
+                       AND COALESCE(ps.requested_print_copies, 0) > 0
+                      THEN 1 ELSE 0 END) as pending_order_count
+      ${baseFromWhere}
+      ${eventFilterSql}
+    `).get(...params);
+
+    const total = Number(stats?.total || 0);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(requestedPage, totalPages);
+    const offset = (safePage - 1) * limit;
+
+    const photos = db.prepare(`
+      ${selectColumns}
+      ${baseFromWhere}
+      ${eventFilterSql}
+      ORDER BY ma.created_at DESC LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+
+    return res.json({
+      photos,
+      pagination: {
+        page: safePage,
+        limit,
+        total,
+        totalPages,
+        hasPrev: safePage > 1,
+        hasNext: safePage < totalPages,
+        pendingOrderCount: Number(stats?.pending_order_count || 0)
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

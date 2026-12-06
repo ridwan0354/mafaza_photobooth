@@ -183,16 +183,24 @@ function sendGalleryHtmlWithMeta(req, res, galleryData) {
     const eventName = (galleryData && galleryData.guestPass && galleryData.guestPass.eventName) || 'Mafaza Photobooth';
     const tenantName = (galleryData && galleryData.guestPass && galleryData.guestPass.tenantName) || 'Mafaza Moments';
     let firstImageRel = '/assets/logo-mafaza.jpg';
-    if (galleryData && Array.isArray(galleryData.sessions) && galleryData.sessions.length > 0) {
+    const thumbCfg = galleryData && galleryData.isEventGallery ? galleryData.galleryThumbnail : null;
+    if (thumbCfg && thumbCfg.mode === 'custom' && thumbCfg.url && String(thumbCfg.url).trim()) {
+      firstImageRel = String(thumbCfg.url).trim();
+    } else if (thumbCfg && thumbCfg.mode === 'default_logo') {
+      firstImageRel = '/assets/logo-mafaza.jpg';
+    } else if (galleryData && Array.isArray(galleryData.sessions) && galleryData.sessions.length > 0) {
       const mList = galleryData.sessions[0].media || [];
       const imgMedia = mList.find(m => m && /\.(jpe?g|png|webp)$/i.test(m.filePath || ''));
       if (imgMedia && imgMedia.filePath) firstImageRel = imgMedia.filePath;
     }
     const ogTitle = escapeMetaAttr(`${eventName} — Galeri Foto Tamu`);
     const ogDesc = escapeMetaAttr(`Unduh foto HD, Live Photo, dan Boomerang Anda dari ${tenantName}!`);
-    const ogImage = escapeMetaAttr(`${origin}${firstImageRel.startsWith('/') ? '' : '/'}${firstImageRel}`);
+    const resolvedOgImage = /^https?:\/\//i.test(firstImageRel)
+      ? firstImageRel
+      : `${origin}${firstImageRel.startsWith('/') ? '' : '/'}${firstImageRel}`;
+    const ogImage = escapeMetaAttr(resolvedOgImage);
     const ogUrl = escapeMetaAttr(`${origin}${req.originalUrl}`);
-    const ogTags = `<meta property="og:type" content="website">\n  <meta property="og:title" content="${ogTitle}">\n  <meta property="og:description" content="${ogDesc}">\n  <meta property="og:image" content="${ogImage}">\n  <meta property="og:url" content="${ogUrl}">\n</head>`;
+    const ogTags = `<meta property="og:type" content="website">\n  <meta property="og:title" content="${ogTitle}">\n  <meta property="og:description" content="${ogDesc}">\n  <meta property="og:image" content="${ogImage}">\n  <meta property="og:url" content="${ogUrl}">\n  <meta name="twitter:card" content="summary_large_image">\n  <meta name="twitter:image" content="${ogImage}">\n</head>`;
     const html = cachedGalleryHtml.replace('</head>', ogTags);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
