@@ -6055,6 +6055,8 @@ class KioskEngine {
       printCopies: parseInt(opts.printCopies, 10) || 1,
       printPaperSize: opts.printPaperSize || null,
       paperConfirmed: Boolean(opts.paperConfirmed),
+      completedLocally: Boolean(opts.completedLocally),
+      printerName: opts.printerName || null,
       preservePrintFlags: opts.preservePrintFlags !== undefined ? Boolean(opts.preservePrintFlags) : !opts.printRequested
     }).catch(err => console.warn('Offline session save error:', err));
   }
@@ -6339,16 +6341,39 @@ class KioskEngine {
       });
     }
 
-    // Simpan foto digital secara lokal hanya saat offline / Mode Tahan Upload aktif
-    if (blob && (!navigator.onLine || this.isLocalStorageMode())) {
+    // Catat riwayat cetak lokal (agar Progres Print & hitung pemakaian kertas per event tetap akurat)
+    const isServerQrOnline = navigator.onLine !== false && !this.isLocalStorageMode();
+    if (blob && !isServerQrOnline) {
       this.saveOfflineSessionBackup(blob, {
         ...(sessionSnap || {}),
-        printRequested: false,
-        printCopies: qty
+        printRequested: true,
+        completedLocally: true,
+        printCopies: qty,
+        printPaperSize: paperSize,
+        paperConfirmed: true,
+        printerName: agentPrinterName
       });
+    } else if (isServerQrOnline && (sessionSnap?.sessionId || this.sessionId)) {
+      const recSessionId = (sessionSnap && sessionSnap.sessionId) || this.sessionId;
+      const recForm = new FormData();
+      if (blob) recForm.append('finalImage', blob, `local_print_${Date.now()}.jpg`);
+      recForm.append('printRequested', 'true');
+      recForm.append('completedLocally', 'true');
+      recForm.append('printCopies', String(qty));
+      recForm.append('printPaperSize', paperSize);
+      recForm.append('paperConfirmed', 'true');
+      recForm.append('printerName', agentPrinterName);
+      if (sessionSnap && sessionSnap.guestPass && sessionSnap.guestPass.id) {
+        recForm.append('guestPassId', sessionSnap.guestPass.id);
+      }
+      if (sessionSnap && sessionSnap.template && sessionSnap.template.id) {
+        recForm.append('templateId', sessionSnap.template.id);
+      }
+      this.fetchWithTimeout(`/api/kiosk/sessions/${recSessionId}/complete`, {
+        method: 'POST',
+        body: recForm
+      }, 15000).catch(() => {});
     }
-
-    const isServerQrOnline = navigator.onLine !== false && !this.isLocalStorageMode();
     if (btn) btn.innerHTML = printedViaLocalAgent ? `✅ ${qty}× ${paperLabel} Dicetak Langsung!` : `✅ Dialog Cetak ${qty}× ${paperLabel} Dibuka`;
     if (banner) {
       banner.style.display = 'block';

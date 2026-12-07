@@ -2566,6 +2566,8 @@ class MingleBoothEngine {
     printCopies = 1,
     printPaperSize = null,
     paperConfirmed = false,
+    completedLocally = false,
+    printerName = null,
     requestedPrintPaper = undefined,
     requestedPrintCopies = undefined,
     updatePrintOrder = false,
@@ -2604,6 +2606,8 @@ class MingleBoothEngine {
       printCopies: parseInt(printCopies, 10) || 1,
       printPaperSize: printPaperSize || null,
       paperConfirmed: Boolean(paperConfirmed),
+      completedLocally: Boolean(completedLocally),
+      printerName: printerName || null,
       ...(requestedPrintPaper !== undefined ? { requestedPrintPaper } : {}),
       ...(requestedPrintCopies !== undefined ? { requestedPrintCopies } : {}),
       updatePrintOrder: Boolean(updatePrintOrder),
@@ -2771,6 +2775,8 @@ class MingleBoothEngine {
     const printCopies = String(printOpts.copies || 1);
     const printPaperSize = printOpts.paperSize || '';
     const paperConfirmed = !!printOpts.paperConfirmed;
+    const completedLocally = !!printOpts.completedLocally;
+    const localPrinterName = printOpts.printerName || null;
     const reqOrderPaper = printOpts.requestedPrintPaper !== undefined
       ? printOpts.requestedPrintPaper
       : (this._sessionRequestedPrintOrder ? this._sessionRequestedPrintOrder.paperSize : undefined);
@@ -2796,10 +2802,12 @@ class MingleBoothEngine {
         modeVal,
         filterKey: snapFilter,
         filterIntensity: snapFilterIntensity,
-        printRequested: !this.isLocalPrintMode() && Boolean(printRequested),
+        printRequested: completedLocally ? Boolean(printRequested) : (!this.isLocalPrintMode() && Boolean(printRequested)),
         printCopies,
         printPaperSize: printPaperSize || null,
         paperConfirmed,
+        completedLocally,
+        printerName: localPrinterName,
         ...(reqOrderPaper !== undefined ? { requestedPrintPaper: reqOrderPaper } : {}),
         ...(reqOrderCopies !== undefined ? { requestedPrintCopies: reqOrderCopies } : {}),
         preservePrintFlags: !printRequested
@@ -2832,6 +2840,8 @@ class MingleBoothEngine {
           formData.append('printCopies', printCopies);
           if (printPaperSize) formData.append('printPaperSize', printPaperSize);
           if (paperConfirmed) formData.append('paperConfirmed', 'true');
+          if (completedLocally) formData.append('completedLocally', 'true');
+          if (localPrinterName) formData.append('printerName', localPrinterName);
         }
         if (reqOrderPaper !== undefined || reqOrderCopies !== undefined) {
           formData.append('requestedPrintCopies', String(reqOrderCopies || 0));
@@ -2879,6 +2889,8 @@ class MingleBoothEngine {
           formData.append('printCopies', printCopies);
           if (printPaperSize) formData.append('printPaperSize', printPaperSize);
           if (paperConfirmed) formData.append('paperConfirmed', 'true');
+          if (completedLocally) formData.append('completedLocally', 'true');
+          if (localPrinterName) formData.append('printerName', localPrinterName);
         }
         if (isLastBatch && (reqOrderPaper !== undefined || reqOrderCopies !== undefined)) {
           formData.append('requestedPrintCopies', String(reqOrderCopies || 0));
@@ -3237,7 +3249,7 @@ class MingleBoothEngine {
       });
       if (agentRes && agentRes.ok) {
         this.showToast(`⚡ ${copies}× ${paperLabel} dicetak via Print Agent (${agentRes.printerName || 'Printer Laptop'})`, '🖨️', 2800);
-        return;
+        return { printerName: agentRes.printerName || 'Printer Laptop' };
       }
     }
     if (window.pbPrintViaBrowser) {
@@ -3253,6 +3265,7 @@ class MingleBoothEngine {
         }
       });
     }
+    return { printerName: 'Dialog Browser Lokal' };
   }
 
   async printResult(printOpts = null) {
@@ -3265,8 +3278,13 @@ class MingleBoothEngine {
       return;
     }
     if (this.isLocalPrintMode()) {
-      await this.printFromModalViaDevice();
-      await this.syncFinalImageOnly(false, false, printOpts);
+      const localInfo = await this.printFromModalViaDevice();
+      await this.syncFinalImageOnly(false, true, {
+        ...printOpts,
+        completedLocally: true,
+        paperConfirmed: true,
+        printerName: (localInfo && localInfo.printerName) || 'Printer Laptop'
+      });
       this._sessionPrintDispatched = true;
       const serverNote = !this.isLocalStorageMode() && navigator.onLine !== false ? ' & QR tersimpan di server' : ' & disimpan lokal';
       this.showToast(`⚡ ${printOpts.copies || 1}× ${printOpts.paperLabel || '4R'} dicetak langsung${serverNote}!`, '🖨️', 2800);

@@ -2112,6 +2112,19 @@
           </div>
         </div>
 
+        <!-- Filter Event Utama untuk Statistik & Pemakaian Kertas Progres Print -->
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; padding: 12px 16px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 14px;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span style="font-size: 13.5px; font-weight: 800; color: var(--caramel-brown);">🎪 Filter Progres &amp; Pemakaian Kertas per Event:</span>
+            <select id="pqTopEventFilter" onchange="onPrintQueueEventFilterChange(this.value)" style="padding: 8px 14px; background: #fff; border: 2px solid var(--coral); border-radius: 10px; font-size: 13.5px; font-weight: 800; color: var(--dark-roast); min-width: 220px;">
+              <option value="">Semua Event</option>
+            </select>
+          </div>
+          <div id="pqEventSummaryBadge" style="font-size: 12.5px; font-weight: 700; color: var(--text-muted);">
+            Menampilkan total cetak semua event (Server &amp; Cetak Lokal)
+          </div>
+        </div>
+
         <!-- 4 Metric & Status Cards -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; margin-bottom: 24px;">
           <!-- Card 1: Print Agent & Printer Status -->
@@ -2150,7 +2163,8 @@
             <div>
               <span style="font-size: 12px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Selesai Dicetak</span>
               <h2 id="pqStatCompleted" style="font-size: 32px; font-weight: 900; color: #27ae60; line-height: 1.1; margin: 2px 0 0 0;">0</h2>
-              <span style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">Lembar foto sukses keluar</span>
+              <span style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">Lembar kertas terpakai</span>
+              <div id="pqStatPaperBreakdown" style="font-size: 11px; color: #1F5B56; font-weight: 800; margin-top: 2px;">4R: 0 lbr • 5R: 0 lbr</div>
             </div>
           </div>
 
@@ -2160,9 +2174,10 @@
               📊
             </div>
             <div>
-              <span style="font-size: 12px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Total Sesi Cetak</span>
+              <span style="font-size: 12px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Total Kali Cetak</span>
               <h2 id="pqStatTotal" style="font-size: 32px; font-weight: 900; color: var(--coral); line-height: 1.1; margin: 2px 0 0 0;">0</h2>
-              <span style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">Semua riwayat Kiosk</span>
+              <span style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">Server &amp; Cetak Langsung (Lokal)</span>
+              <div id="pqStatSourceBreakdown" style="font-size: 11px; color: var(--caramel-brown); font-weight: 800; margin-top: 2px;">☁️ Server: 0× • 💻 Lokal: 0×</div>
             </div>
           </div>
         </div>
@@ -2229,7 +2244,7 @@
                 <option value="completed">✅ Selesai Dicetak</option>
                 <option value="failed">❌ Gagal / Dibatalkan</option>
               </select>
-              <select id="pqFilterEvent" onchange="renderPrintQueueTable()" style="padding: 8px 12px; background: #fff; border: 2px solid var(--border-soft); border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--charcoal); max-width: 180px;">
+              <select id="pqFilterEvent" onchange="onPrintQueueEventFilterChange(this.value)" style="padding: 8px 12px; background: #fff; border: 2px solid var(--border-soft); border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--charcoal); max-width: 180px;">
                 <option value="">Semua Event</option>
               </select>
               <input type="text" id="pqSearchInput" oninput="renderPrintQueueTable()" placeholder="🔍 Cari ID / Spooler..." style="padding: 8px 12px; background: #fff; border: 2px solid var(--border-soft); border-radius: 8px; font-size: 13px; width: 170px;">

@@ -1323,6 +1323,8 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
         const copies = Math.max(1, Math.min(20, parseInt(req.body.printCopies, 10) || 1));
         const paperSize = req.body.printPaperSize || req.body.paperSize || null;
         const paperConfirmed = req.body.paperConfirmed === 'true' || req.body.paperConfirmed === '1';
+        const completedLocally = req.body.completedLocally === 'true' || req.body.completedLocally === '1' || req.body.completedLocally === true;
+        const printerName = req.body.printerName || null;
         const baseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
         printJob = printService.createPrintJob(
           session.tenant_id,
@@ -1331,7 +1333,7 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
           sessionId,
           finalAssetId,
           copies,
-          { baseUrl, paperSize, paperConfirmed }
+          { baseUrl, paperSize, paperConfirmed, completedLocally, printerName }
         );
       }
     }

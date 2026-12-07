@@ -907,17 +907,24 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
   const printerName = options.printerName;
   const driverName = options.driverName;
   const mediaType = options.mediaType;
-  const spoolerJobId = 'EPSON_SPOOL_' + Math.floor(100000 + Math.random() * 900000);
+  // 5R (13x18 cm) wajib menunggu konfirmasi pergantian kertas di Laptop Printer / Admin kecuali sudah dicentang siap
+  const completedLocally = Boolean(extraOptions.completedLocally);
+  const spoolerJobId = completedLocally
+    ? ('LOCAL_PRINT_' + Math.floor(100000 + Math.random() * 900000))
+    : ('EPSON_SPOOL_' + Math.floor(100000 + Math.random() * 900000));
 
   // Check if we have a real image file on disk and a non-simulator printer
   const asset = db.prepare('SELECT * FROM media_assets WHERE id = ?').get(mediaAssetId);
   const isUnitTestSession = String(photoSessionId || '').startsWith('sess_print_test_') || String(photoSessionId || '').startsWith('sess_test_0');
   const isSimulator = /simulator|virtual/i.test(printerName) || /simulator|virtual/i.test(driverName);
 
-  // 5R (13x18 cm) wajib menunggu konfirmasi pergantian kertas di Laptop Printer / Admin kecuali sudah dicentang siap
-  const completedLocally = Boolean(extraOptions.completedLocally);
   const requiresPaperConfirm = !completedLocally && is5rPaperSize(options.paperSize) && !extraOptions.paperConfirmed && !isUnitTestSession;
   options.requiresPaperConfirm = requiresPaperConfirm;
+  options.completedLocally = completedLocally;
+  options.printSource = completedLocally ? 'local' : 'server';
+  if (extraOptions.printerName) {
+    options.printerName = extraOptions.printerName;
+  }
   const initialState = completedLocally ? 'completed' : (requiresPaperConfirm ? 'awaiting_paper' : 'queued');
 
   let absFilePath = null;

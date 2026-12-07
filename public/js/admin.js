@@ -5138,19 +5138,51 @@ let printQueuePollInterval = null;
 let cachedPrintAgentStatus = null;
 
 function populatePrintQueueEventFilter() {
-  const filterSelect = document.getElementById('pqFilterEvent');
-  if (!filterSelect) return;
-  const currentVal = filterSelect.value || '';
-  filterSelect.innerHTML = '<option value="">Semua Event</option>';
-  if (eventsList && eventsList.length > 0) {
-    eventsList.forEach(ev => {
-      const opt = document.createElement('option');
-      opt.value = ev.id;
-      opt.textContent = ev.name + (ev.id === activeKioskEventId ? ' ⭐ (Aktif)' : '');
-      filterSelect.appendChild(opt);
-    });
-  }
-  if (currentVal) filterSelect.value = currentVal;
+  const selects = [
+    document.getElementById('pqTopEventFilter'),
+    document.getElementById('pqFilterEvent')
+  ].filter(Boolean);
+  if (selects.length === 0) return;
+  const currentVal = selects[0].value || (selects[1] && selects[1].value) || '';
+  selects.forEach(filterSelect => {
+    filterSelect.innerHTML = '<option value="">Semua Event</option>';
+    if (eventsList && eventsList.length > 0) {
+      eventsList.forEach(ev => {
+        const opt = document.createElement('option');
+        opt.value = ev.id;
+        opt.textContent = ev.name + (ev.id === activeKioskEventId ? ' ⭐ (Aktif)' : '');
+        filterSelect.appendChild(opt);
+      });
+    }
+    if (currentVal) filterSelect.value = currentVal;
+  });
+}
+
+function getSelectedPrintQueueEventId() {
+  return document.getElementById('pqTopEventFilter')?.value
+    || document.getElementById('pqFilterEvent')?.value
+    || '';
+}
+
+function getEventScopedPrintJobs(jobs) {
+  const list = Array.isArray(jobs) ? jobs : [];
+  const evId = getSelectedPrintQueueEventId();
+  return evId ? list.filter(j => j.event_id === evId) : list;
+}
+
+function isLocalPrintJob(job) {
+  const opts = parsePrintJobOptions(job);
+  return Boolean(opts.completedLocally || opts.printSource === 'local' || /^LOCAL_PRINT_/i.test(String(job?.spooler_job_id || '')));
+}
+
+function onPrintQueueEventFilterChange(eventId) {
+  const topSel = document.getElementById('pqTopEventFilter');
+  const tblSel = document.getElementById('pqFilterEvent');
+  if (topSel && topSel.value !== eventId) topSel.value = eventId;
+  if (tblSel && tblSel.value !== eventId) tblSel.value = eventId;
+  updatePrintQueueStats(cachedPrintJobs);
+  renderActivePrintBanner(cachedPrintJobs);
+  renderPrintQueueTable();
 }
 
 async function loadPrintQueueTab() {
@@ -5204,23 +5236,51 @@ function getPrintJobPaperBadge(job) {
 }
 
 function updatePrintQueueStats(jobs) {
-  const queuedCount = (jobs || []).filter(j => j.state === 'queued' || j.state === 'processing' || j.state === 'spooled' || j.state === 'awaiting_paper').length;
-  const completedJobs = (jobs || []).filter(j => j.state === 'completed');
-  const completedCopies = completedJobs.reduce((sum, j) => sum + (parseInt(j.copies) || 1), 0);
-  const totalCount = (jobs || []).length;
+  const allJobs = Array.isArray(jobs) ? jobs : [];
+  const globalQueuedCount = allJobs.filter(j => j.state === 'queued' || j.state === 'processing' || j.state === 'spooled' || j.state === 'awaiting_paper').length;
+
+  const scopedJobs = getEventScopedPrintJobs(allJobs);
+  const queuedCount = scopedJobs.filter(j => j.state === 'queued' || j.state === 'processing' || j.state === 'spooled' || j.state === 'awaiting_paper').length;
+  const completedJobs = scopedJobs.filter(j => j.state === 'completed');
+  let completedCopies = 0;
+  let copies4R = 0;
+  let copies5R = 0;
+  completedJobs.forEach(j => {
+    const qty = parseInt(j.copies, 10) || 1;
+    completedCopies += qty;
+    const pInfo = getPrintJobPaperBadge(j);
+    if (pInfo.is5r) copies5R += qty;
+    else copies4R += qty;
+  });
+
+  const localJobs = scopedJobs.filter(j => isLocalPrintJob(j));
+  const serverJobs = scopedJobs.filter(j => !isLocalPrintJob(j));
+  const totalCount = scopedJobs.length;
 
   const elQueued = document.getElementById('pqStatQueued');
   const elCompleted = document.getElementById('pqStatCompleted');
   const elTotal = document.getElementById('pqStatTotal');
+  const elPaperBreakdown = document.getElementById('pqStatPaperBreakdown');
+  const elSourceBreakdown = document.getElementById('pqStatSourceBreakdown');
+  const elSummaryBadge = document.getElementById('pqEventSummaryBadge');
   const badgeNav = document.getElementById('navPrintBadge');
 
   if (elQueued) elQueued.textContent = queuedCount;
   if (elCompleted) elCompleted.textContent = completedCopies;
   if (elTotal) elTotal.textContent = totalCount;
+  if (elPaperBreakdown) elPaperBreakdown.textContent = `4R: ${copies4R} lbr • 5R: ${copies5R} lbr`;
+  if (elSourceBreakdown) elSourceBreakdown.textContent = `☁️ Server: ${serverJobs.length}× • 💻 Lokal: ${localJobs.length}×`;
+  if (elSummaryBadge) {
+    const evId = getSelectedPrintQueueEventId();
+    const evObj = evId && Array.isArray(eventsList) ? eventsList.find(e => e.id === evId) : null;
+    elSummaryBadge.textContent = evObj
+      ? `Event: ${evObj.name} — ${completedCopies} lembar kertas terpakai (${totalCount}× cetak)`
+      : `Menampilkan total cetak semua event (${completedCopies} lembar kertas • Server & Lokal)`;
+  }
 
   if (badgeNav) {
-    if (queuedCount > 0) {
-      badgeNav.textContent = queuedCount;
+    if (globalQueuedCount > 0) {
+      badgeNav.textContent = globalQueuedCount;
       badgeNav.style.display = 'inline-block';
       badgeNav.classList.add('pq-pulse-dot');
     } else {
@@ -5234,7 +5294,8 @@ function renderActivePrintBanner(jobs) {
   const bannerContainer = document.getElementById('pqActiveJobBanner');
   if (!bannerContainer) return;
 
-  const activeJob = (jobs || []).find(j => j.state === 'awaiting_paper' || j.state === 'processing' || j.state === 'queued' || j.state === 'spooled');
+  const scopedJobs = getEventScopedPrintJobs(jobs);
+  const activeJob = scopedJobs.find(j => j.state === 'awaiting_paper' || j.state === 'processing' || j.state === 'queued' || j.state === 'spooled');
 
   if (!activeJob) {
     bannerContainer.innerHTML = `
@@ -5405,6 +5466,10 @@ function renderPrintQueueTable() {
     }
 
     const thumbUrl = job.media_url || '/assets/templates/strip-green-template.svg';
+    const isLocal = isLocalPrintJob(job);
+    const sourceBadge = isLocal
+      ? `<span style="display:inline-block; margin-top:3px; padding:1px 6px; border-radius:6px; font-size:10px; font-weight:800; background:rgba(212,167,84,0.2); color:#7A4B0E; border:1px solid rgba(212,167,84,0.45);">💻 Lokal</span>`
+      : `<span style="display:inline-block; margin-top:3px; padding:1px 6px; border-radius:6px; font-size:10px; font-weight:800; background:rgba(74,124,122,0.12); color:var(--dusty-teal); border:1px solid rgba(74,124,122,0.25);">☁️ Server</span>`;
 
     return `
       <tr style="border-bottom: 1px solid var(--border-soft); transition: background 0.15s ease;" onmouseenter="this.style.background='rgba(230,120,107,0.03)'" onmouseleave="this.style.background='transparent'">
@@ -5418,8 +5483,9 @@ function renderPrintQueueTable() {
         <td style="padding: 12px 14px;">
           <code style="font-family: monospace; font-weight: 700; font-size: 12.5px; background: rgba(109,76,61,0.07); color: var(--caramel-brown); padding: 3px 6px; border-radius: 6px;">${job.id}</code>
         </td>
-        <td style="padding: 12px 14px; font-family: monospace; font-size: 13px; color: var(--charcoal); font-weight: 600;">
-          ${job.spooler_job_id || '-'}
+        <td style="padding: 12px 14px; font-family: monospace; font-size: 12.5px; color: var(--charcoal); font-weight: 600;">
+          <div>${job.spooler_job_id || '-'}</div>
+          ${sourceBadge}
         </td>
         <td style="padding: 12px 14px; font-weight: 700; color: var(--caramel-brown); font-size: 13.5px;">
           ${escapeHtml(job.event_name || 'Event Aktif')}

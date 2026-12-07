@@ -141,6 +141,8 @@
         printCopies: parseInt(sessionData.printCopies, 10) || 1,
         printPaperSize: sessionData.printPaperSize || null,
         paperConfirmed: Boolean(sessionData.paperConfirmed),
+        completedLocally: Boolean(sessionData.completedLocally),
+        printerName: sessionData.printerName || null,
         requestedPrintPaper: sessionData.requestedPrintPaper || null,
         requestedPrintCopies: Math.max(0, Math.min(20, parseInt(sessionData.requestedPrintCopies, 10) || 0)),
         synced: false,
@@ -177,6 +179,8 @@
               record.printCopies = existing.printCopies || record.printCopies;
               record.printPaperSize = existing.printPaperSize || record.printPaperSize;
               record.paperConfirmed = Boolean(existing.paperConfirmed);
+              if (existing.completedLocally) record.completedLocally = true;
+              if (existing.printerName && !record.printerName) record.printerName = existing.printerName;
             }
             const shouldPreserveOrder = !sessionData.updatePrintOrder
               && (sessionData.preservePrintFlags || ((existing.requestedPrintCopies || 0) > 0 && !(record.requestedPrintCopies > 0)));
@@ -395,6 +399,8 @@
         fd.append('printCopies', String(session.printCopies || 1));
         if (session.printPaperSize) fd.append('printPaperSize', session.printPaperSize);
         if (session.paperConfirmed) fd.append('paperConfirmed', 'true');
+        if (doPrint && session.completedLocally) fd.append('completedLocally', 'true');
+        if (doPrint && session.printerName) fd.append('printerName', String(session.printerName));
         if ((parseInt(session.requestedPrintCopies, 10) || 0) > 0 || session.requestedPrintPaper) {
           fd.append('requestedPrintCopies', String(parseInt(session.requestedPrintCopies, 10) || 0));
           if (session.requestedPrintPaper) fd.append('requestedPrintPaper', session.requestedPrintPaper);
