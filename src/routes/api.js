@@ -89,14 +89,57 @@ function getClientIp(req) {
 function verifyAdminPassword(inputPassword) {
   if (typeof inputPassword !== 'string' && typeof inputPassword !== 'number') return false;
   const cleanInput = String(inputPassword).trim();
-  const targetPassword = (process.env.ADMIN_PASSWORD || '313354').trim();
+  const targetPassword = eventService.getMasterAdminPassword();
   const bufInput = Buffer.from(cleanInput, 'utf8');
   const bufTarget = Buffer.from(targetPassword, 'utf8');
-  if (bufInput.length !== bufTarget.length) return false;
+  if (bufTarget.length === 0 || bufInput.length !== bufTarget.length) return false;
   return crypto.timingSafeEqual(bufInput, bufTarget);
 }
 
-// Admin Gate Login (Password: 313354)
+function getScopedEventId(req) {
+  return (req.user && req.user.scopedEventId) ? String(req.user.scopedEventId).trim() : null;
+}
+
+function isMasterSession(req) {
+  return Boolean(req.user && !req.user.scopedEventId);
+}
+
+function requireMasterSession(req, res, next) {
+  if (!isMasterSession(req)) {
+    return res.status(403).json({ error: 'Akses khusus Master/Owner. Sesi Anda dibatasi hanya untuk 1 event ini.' });
+  }
+  next();
+}
+
+function getPrimaryTenantId() {
+  const row = db.prepare("SELECT id FROM tenants ORDER BY CASE WHEN id = 'tenant_studiokeren_01' THEN 0 ELSE 1 END, created_at ASC LIMIT 1").get();
+  return (row && row.id) || 'tenant_studiokeren_01';
+}
+
+function setAdminAuthCookies(req, res, token) {
+  const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
+  const secureAttr = isHttps ? '; Secure' : '';
+  res.setHeader('Set-Cookie', [
+    `pb_admin_auth=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureAttr}`,
+    `pb_token=${encodeURIComponent(token)}; Path=/; SameSite=Lax; Max-Age=2592000${secureAttr}`
+  ]);
+}
+
+// Info publik minimal untuk halaman login link khusus event (/admin?event=...)
+apiRouter.get('/admin/login-event/:eventId', (req, res) => {
+  const ev = eventService.getEventById(req.params.eventId);
+  if (!ev) return res.status(404).json({ error: 'Event tidak ditemukan' });
+  const eventDate = (ev.config && ev.config.eventDate) || (ev.starts_at ? String(ev.starts_at).split(' ')[0] : '');
+  res.json({
+    id: ev.id,
+    name: ev.name,
+    eventDate,
+    status: ev.status,
+    hasAccessCode: Boolean(ev.access_code)
+  });
+});
+
+// Admin Gate Login (Kode Master Owner: 99313354, atau Kode Rahasia per Event)
 apiRouter.post('/admin/login', (req, res) => {
   const clientIp = getClientIp(req);
   const now = Date.now();
@@ -111,10 +154,15 @@ apiRouter.post('/admin/login', (req, res) => {
     });
   }
 
-  const { password } = req.body || {};
-  const isMatch = verifyAdminPassword(password);
+  const { password, eventId: rawRequestedEventId } = req.body || {};
+  const requestedEventId = rawRequestedEventId ? String(rawRequestedEventId).trim() : null;
+  const isMasterMatch = verifyAdminPassword(password);
+  const matchedEvent = !isMasterMatch ? eventService.findEventByAccessCode(password) : null;
 
-  if (!isMatch) {
+  // Jika login dibuka dari link khusus event (?event=...) dan kode cocok dengan event lain, tolak!
+  const eventLinkMismatch = Boolean(!isMasterMatch && matchedEvent && requestedEventId && matchedEvent.id !== requestedEventId);
+
+  if (!isMasterMatch && (!matchedEvent || eventLinkMismatch)) {
     const newCount = (attemptInfo.lockedUntil > 0 && attemptInfo.lockedUntil <= now) ? 1 : attemptInfo.count + 1;
     let lockedUntil = 0;
     if (newCount >= MAX_LOGIN_ATTEMPTS) {
@@ -129,42 +177,72 @@ apiRouter.post('/admin/login', (req, res) => {
     adminLoginAttempts.set(clientIp, { count: newCount, lockedUntil, updatedAt: now });
     pruneAttemptMap(adminLoginAttempts);
     const sisa = MAX_LOGIN_ATTEMPTS - newCount;
+    const msg = eventLinkMismatch
+      ? `Kode rahasia ini bukan milik event yang Anda buka! Sisa percobaan: ${sisa} kali.`
+      : `Kode akses salah! Sisa percobaan: ${sisa} kali sebelum terkunci.`;
     return res.status(401).json({
-      error: `Password salah! Sisa percobaan: ${sisa} kali sebelum terkunci.`,
+      error: msg,
       remainingAttempts: sisa
     });
   }
 
-  // Password benar! Reset attempt counter
+  // Kode benar! Reset attempt counter
   adminLoginAttempts.delete(clientIp);
 
-  // Buat sesi admin aman
-  const adminUser = db.prepare("SELECT id, email, full_name, role FROM users WHERE role IN ('business_admin', 'super_admin') LIMIT 1").get() || {
-    id: 'user_business_owner_01',
-    email: 'owner@studiokeren.id',
-    full_name: 'Admin Mafaza',
-    role: 'super_admin'
-  };
-  const activeTenant = db.prepare('SELECT id FROM tenants LIMIT 1').get() || { id: 'tenant_studiokeren_01' };
+  if (isMasterMatch) {
+    const adminUser = db.prepare("SELECT id, email, full_name, role FROM users WHERE role IN ('business_admin', 'super_admin') LIMIT 1").get() || {
+      id: 'user_business_owner_01',
+      email: 'owner@studiokeren.id',
+      full_name: 'Owner Mafaza',
+      role: 'super_admin'
+    };
+    const activeTenantId = getPrimaryTenantId();
 
+    const token = createToken({
+      userId: adminUser.id,
+      email: adminUser.email,
+      name: adminUser.full_name,
+      role: 'super_admin',
+      accessScope: 'master',
+      scopedEventId: null,
+      tenantId: activeTenantId
+    });
+
+    setAdminAuthCookies(req, res, token);
+    const focusParam = requestedEventId ? `&event=${encodeURIComponent(requestedEventId)}` : '';
+    return res.json({
+      success: true,
+      message: 'Login Master Owner berhasil',
+      accessScope: 'master',
+      isMaster: true,
+      scopedEventId: null,
+      scopedEventName: null,
+      focusEventId: requestedEventId || null,
+      redirectUrl: `/admin?auth=${encodeURIComponent(token)}${focusParam}`,
+      token
+    });
+  }
+
+  // Login Khusus 1 Event (Event-Scoped Admin)
   const token = createToken({
-    userId: adminUser.id,
-    email: adminUser.email,
-    name: adminUser.full_name,
-    role: 'super_admin',
-    tenantId: activeTenant.id
+    userId: `event_admin_${matchedEvent.id}`,
+    email: `event-${matchedEvent.id}@mafaza.local`,
+    name: `Admin Event: ${matchedEvent.name}`,
+    role: 'event_admin',
+    accessScope: 'event',
+    scopedEventId: matchedEvent.id,
+    scopedEventName: matchedEvent.name,
+    tenantId: matchedEvent.tenant_id || 'tenant_studiokeren_01'
   });
 
-  const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
-  const secureAttr = isHttps ? '; Secure' : '';
-  res.setHeader('Set-Cookie', [
-    `pb_admin_auth=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureAttr}`,
-    `pb_token=${encodeURIComponent(token)}; Path=/; SameSite=Lax; Max-Age=2592000${secureAttr}`
-  ]);
-
+  setAdminAuthCookies(req, res, token);
   return res.json({
     success: true,
-    message: 'Login berhasil',
+    message: `Login khusus event "${matchedEvent.name}" berhasil`,
+    accessScope: 'event',
+    isMaster: false,
+    scopedEventId: matchedEvent.id,
+    scopedEventName: matchedEvent.name,
     redirectUrl: `/admin?auth=${encodeURIComponent(token)}`,
     token
   });
@@ -181,10 +259,24 @@ apiRouter.post('/admin/logout', (req, res) => {
 
 // Check Admin Session Status
 apiRouter.get('/admin/check-session', (req, res) => {
-  const token = req.cookies?.pb_admin_auth || req.cookies?.pb_token;
+  const authHeader = req.headers.authorization;
+  let token = req.cookies?.pb_admin_auth || req.cookies?.pb_token || null;
+  if (!token && authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.substring(7);
+  }
   const verified = token ? verifyToken(token) : null;
+  const scopedEventId = verified?.scopedEventId || null;
+  let scopedEventName = verified?.scopedEventName || null;
+  if (scopedEventId && !scopedEventName) {
+    const ev = eventService.getEventById(scopedEventId, verified?.tenantId || null);
+    if (ev) scopedEventName = ev.name;
+  }
   res.json({
     authenticated: !!verified,
+    isMaster: Boolean(verified && !scopedEventId),
+    accessScope: verified ? (scopedEventId ? 'event' : 'master') : null,
+    scopedEventId,
+    scopedEventName,
     user: verified ? {
       name: verified.name,
       role: verified.role,
@@ -332,13 +424,25 @@ apiRouter.post('/subscriptions/invoices/:id/proof', authMiddleware(), upload.sin
 
 // Events
 apiRouter.get('/events', authMiddleware(), (req, res) => {
+  const scopedEventId = getScopedEventId(req);
+  if (scopedEventId) {
+    const ev = eventService.getEventById(scopedEventId, req.user.tenantId);
+    return res.json(ev ? [ev] : []);
+  }
   const events = eventService.getEvents(req.user.tenantId);
   res.json(events);
 });
 
-apiRouter.post('/events', authMiddleware(), (req, res) => {
+apiRouter.post('/events', authMiddleware(), requireMasterSession, (req, res) => {
   try {
-    const event = eventService.createEvent(req.user.tenantId, req.body);
+    const rawCode = req.body?.accessCode ?? req.body?.access_code;
+    if (rawCode === undefined || rawCode === null || !String(rawCode).trim()) {
+      return res.status(400).json({ error: 'Kode rahasia akses event wajib diisi (minimal 4 karakter & unik per event).' });
+    }
+    const event = eventService.createEvent(req.user.tenantId, {
+      ...req.body,
+      accessCode: String(rawCode).trim()
+    });
     res.json(event);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -348,6 +452,8 @@ apiRouter.post('/events', authMiddleware(), (req, res) => {
 function resolveOptionalAuth(req) {
   let tenantId = 'tenant_studiokeren_01';
   let isAuthed = false;
+  let scopedEventId = null;
+  let user = null;
   const authHeader = req.headers.authorization;
   let token = null;
   if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -359,14 +465,18 @@ function resolveOptionalAuth(req) {
     const payload = verifyToken(token);
     if (payload) {
       isAuthed = true;
+      user = payload;
       if (payload.tenantId) tenantId = payload.tenantId;
+      if (payload.scopedEventId) scopedEventId = String(payload.scopedEventId).trim();
     }
   }
-  return { tenantId, isAuthed };
+  return { tenantId, isAuthed, scopedEventId, user };
 }
 
-function sanitizeEventForPublic(event, isAuthed) {
-  if (!event || isAuthed) return event;
+function sanitizeEventForPublic(event, isAuthed, scopedEventId = null) {
+  if (!event) return event;
+  const canSeeSecrets = Boolean(isAuthed && (!scopedEventId || scopedEventId === event.id));
+  if (canSeeSecrets) return event;
   const safeCfg = (event.config && typeof event.config === 'object') ? { ...event.config } : undefined;
   if (safeCfg) delete safeCfg.pinLock;
   let safeConfigJson = event.config_json;
@@ -379,24 +489,30 @@ function sanitizeEventForPublic(event, isAuthed) {
       }
     } catch (e) {}
   }
-  return {
+  const safeEv = {
     ...event,
     ...(safeCfg ? { config: safeCfg } : {}),
     config_json: safeConfigJson
   };
+  delete safeEv.access_code;
+  return safeEv;
 }
 
 apiRouter.get('/events/retention-alerts', authMiddleware(), (req, res) => {
   const warningDays = parseInt(req.query.warningDays, 10) || 30;
-  const alerts = eventService.getExpiringOrExpiredEvents(req.user.tenantId, warningDays);
+  let alerts = eventService.getExpiringOrExpiredEvents(req.user.tenantId, warningDays);
+  const scopedEventId = getScopedEventId(req);
+  if (scopedEventId) {
+    alerts = alerts.filter(a => a.eventId === scopedEventId);
+  }
   res.json({ alerts });
 });
 
 apiRouter.get('/events/:id', (req, res) => {
-  const { tenantId, isAuthed } = resolveOptionalAuth(req);
-  const event = eventService.getEventById(req.params.id, tenantId);
+  const { tenantId, isAuthed, scopedEventId } = resolveOptionalAuth(req);
+  const event = eventService.getEventById(req.params.id, isAuthed ? tenantId : null);
   if (!event) return res.status(404).json({ error: 'Event tidak ditemukan' });
-  res.json(sanitizeEventForPublic(event, isAuthed));
+  res.json(sanitizeEventForPublic(event, isAuthed, scopedEventId));
 });
 
 // Endpoint untuk mendapatkan QR code galeri lengkap sebuah Event (memuat seluruh foto tamu)
@@ -443,7 +559,16 @@ apiRouter.get('/events/:id/qr', async (req, res) => {
 
 apiRouter.patch('/events/:id', authMiddleware(), (req, res) => {
   try {
-    const event = eventService.updateEventConfig(req.params.id, req.user.tenantId, req.body);
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && req.params.id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak: Anda hanya dapat mengubah event yang sedang dikelola.' });
+    }
+    const payload = { ...(req.body || {}) };
+    if (!isMasterSession(req)) {
+      delete payload.accessCode;
+      delete payload.access_code;
+    }
+    const event = eventService.updateEventConfig(req.params.id, req.user.tenantId, payload);
     res.json(event);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -471,7 +596,13 @@ apiRouter.post('/events/upload-background', authMiddleware(), upload.single('bac
     const mediaType = isVideo ? 'video' : 'image';
     const sizeBytes = req.file.size;
     const sizeFormatted = formatBytes(sizeBytes);
-    const eventId = req.query.eventId || req.body.eventId;
+    const scopedEventId = getScopedEventId(req);
+    const requestedEv = req.query.eventId || req.body.eventId;
+    if (scopedEventId && requestedEv && String(requestedEv) !== scopedEventId) {
+      try { fs.unlinkSync(req.file.path); } catch (e) {}
+      return res.status(403).json({ error: 'Akses ditolak: tidak boleh mengubah background event lain.' });
+    }
+    const eventId = scopedEventId || requestedEv;
 
     let updatedBackgrounds = null;
     if (eventId) {
@@ -533,7 +664,13 @@ apiRouter.post('/events/upload-thumbnail', authMiddleware(), upload.single('thum
     const fileUrl = `/uploads/${req.file.filename}`;
     const sizeBytes = req.file.size;
     const sizeFormatted = formatBytes(sizeBytes);
-    const eventId = req.query.eventId || req.body.eventId;
+    const scopedEventId = getScopedEventId(req);
+    const requestedEv = req.query.eventId || req.body.eventId;
+    if (scopedEventId && requestedEv && String(requestedEv) !== scopedEventId) {
+      try { fs.unlinkSync(req.file.path); } catch (e) {}
+      return res.status(403).json({ error: 'Akses ditolak: tidak boleh mengubah thumbnail event lain.' });
+    }
+    const eventId = scopedEventId || requestedEv;
 
     if (eventId) {
       const event = eventService.getEventById(eventId, req.user.tenantId);
@@ -562,6 +699,10 @@ apiRouter.post('/events/upload-thumbnail', authMiddleware(), upload.single('thum
 // GET list of uploaded backgrounds for an event
 apiRouter.get('/events/:id/backgrounds', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && req.params.id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak untuk event ini' });
+    }
     const event = eventService.getEventById(req.params.id, req.user.tenantId);
     if (!event) return res.status(404).json({ error: 'Event tidak ditemukan' });
 
@@ -633,6 +774,10 @@ apiRouter.get('/events/:id/backgrounds', authMiddleware(), (req, res) => {
 // DELETE a specific background file from server disk
 apiRouter.delete('/events/:id/backgrounds', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && req.params.id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak untuk event ini' });
+    }
     const event = eventService.getEventById(req.params.id, req.user.tenantId);
     if (!event) return res.status(404).json({ error: 'Event tidak ditemukan' });
 
@@ -675,6 +820,10 @@ apiRouter.delete('/events/:id/backgrounds', authMiddleware(), (req, res) => {
 // CLEANUP all unused background files for this event
 apiRouter.post('/events/:id/backgrounds/cleanup-unused', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && req.params.id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak untuk event ini' });
+    }
     const event = eventService.getEventById(req.params.id, req.user.tenantId);
     if (!event) return res.status(404).json({ error: 'Event tidak ditemukan' });
 
@@ -718,11 +867,19 @@ apiRouter.post('/events/:id/backgrounds/cleanup-unused', authMiddleware(), (req,
 });
 
 apiRouter.get('/events/:id/analytics', authMiddleware(), (req, res) => {
+  const scopedEventId = getScopedEventId(req);
+  if (scopedEventId && req.params.id !== scopedEventId) {
+    return res.status(403).json({ error: 'Akses ditolak untuk event ini' });
+  }
   const analytics = eventService.getEventAnalytics(req.params.id, req.user.tenantId);
   res.json(analytics);
 });
 
 apiRouter.get('/events/:id/sessions', authMiddleware(), (req, res) => {
+  const scopedEventId = getScopedEventId(req);
+  if (scopedEventId && req.params.id !== scopedEventId) {
+    return res.status(403).json({ error: 'Akses ditolak untuk event ini' });
+  }
   const sessions = db.prepare(`
     SELECT ps.*, 
            (SELECT COUNT(*) FROM media_assets ma WHERE ma.photo_session_id = ps.id) as media_count
@@ -733,12 +890,12 @@ apiRouter.get('/events/:id/sessions', authMiddleware(), (req, res) => {
   res.json(sessions);
 });
 
-apiRouter.post('/events/cleanup-expired', authMiddleware(), (req, res) => {
+apiRouter.post('/events/cleanup-expired', authMiddleware(), requireMasterSession, (req, res) => {
   const result = eventService.cleanupExpiredEventPhotos();
   res.json({ success: true, ...result });
 });
 
-apiRouter.post('/events/:id/extend-retention', authMiddleware(), (req, res) => {
+apiRouter.post('/events/:id/extend-retention', authMiddleware(), requireMasterSession, (req, res) => {
   try {
     const { addDays, forever } = req.body || {};
     const updated = eventService.extendEventRetention(req.params.id, req.user.tenantId, {
@@ -751,7 +908,7 @@ apiRouter.post('/events/:id/extend-retention', authMiddleware(), (req, res) => {
   }
 });
 
-apiRouter.post('/events/:id/delete-photos', authMiddleware(), (req, res) => {
+apiRouter.post('/events/:id/delete-photos', authMiddleware(), requireMasterSession, (req, res) => {
   try {
     const result = eventService.cleanupExpiredEventPhotos({
       eventId: req.params.id,
@@ -766,34 +923,99 @@ apiRouter.post('/events/:id/delete-photos', authMiddleware(), (req, res) => {
 
 // Active Event State for Tenant (accessible by both Admin & Kiosk)
 apiRouter.get('/events/active/current', (req, res) => {
-  const { tenantId, isAuthed } = resolveOptionalAuth(req);
+  const { tenantId, isAuthed, scopedEventId } = resolveOptionalAuth(req);
 
   const tenant = db.prepare('SELECT brand_config_json FROM tenants WHERE id = ?').get(tenantId);
-  let activeEventId = null;
+  let globalActiveEventId = null;
   if (tenant && tenant.brand_config_json) {
     try {
       const cfg = JSON.parse(tenant.brand_config_json);
-      activeEventId = cfg.activeEventId;
+      globalActiveEventId = cfg.activeEventId;
     } catch (e) {}
   }
 
   let event = null;
-  if (activeEventId) {
-    event = eventService.getEventById(activeEventId, tenantId);
+  if (scopedEventId) {
+    event = eventService.getEventById(scopedEventId, tenantId);
+  }
+  if (!event && globalActiveEventId) {
+    event = eventService.getEventById(globalActiveEventId, tenantId);
   }
   if (!event) {
     const events = eventService.getEvents(tenantId);
     event = events[0] || null;
   }
 
-  event = sanitizeEventForPublic(event, isAuthed);
-  res.json({ event, activeEventId: event ? event.id : null });
+  event = sanitizeEventForPublic(event, isAuthed, scopedEventId);
+  res.json({
+    event,
+    activeEventId: event ? event.id : null,
+    globalActiveEventId: globalActiveEventId || (event ? event.id : null),
+    scopedEventId: scopedEventId || null
+  });
 });
 
 // Cek apakah browser saat ini sudah punya sesi Admin aktif (cookie / bearer)
 apiRouter.get('/kiosk/admin-session', (req, res) => {
-  const { isAuthed, tenantId } = resolveOptionalAuth(req);
-  res.json({ authenticated: Boolean(isAuthed), tenantId });
+  const { isAuthed, tenantId, scopedEventId } = resolveOptionalAuth(req);
+  res.json({
+    authenticated: Boolean(isAuthed),
+    tenantId,
+    isMaster: Boolean(isAuthed && !scopedEventId),
+    scopedEventId: scopedEventId || null
+  });
+});
+
+// Verifikasi Kode Rahasia Event (atau Kode Master) untuk mengunci perangkat Kiosk / Mingle / APK ke event tertentu
+apiRouter.post('/kiosk/resolve-event-code', (req, res) => {
+  try {
+    const clientIp = getClientIp(req);
+    const now = Date.now();
+    const attemptInfo = operatorPinAttempts.get(clientIp) || { count: 0, lockedUntil: 0 };
+    if (attemptInfo.lockedUntil > now) {
+      const remainingSeconds = Math.ceil((attemptInfo.lockedUntil - now) / 1000);
+      return res.status(429).json({ valid: false, error: `Terlalu banyak percobaan kode. Coba lagi dalam ${remainingSeconds} detik.` });
+    }
+
+    const code = String((req.body && (req.body.code ?? req.body.pin)) || '').trim();
+    if (!code) {
+      return res.status(400).json({ valid: false, error: 'Masukkan Kode Rahasia Event terlebih dahulu.' });
+    }
+
+    if (verifyAdminPassword(code)) {
+      operatorPinAttempts.delete(clientIp);
+      const events = eventService.getEvents(getPrimaryTenantId()).map(ev => ({
+        id: ev.id,
+        name: ev.name,
+        eventDate: (ev.config && ev.config.eventDate) || (ev.starts_at ? String(ev.starts_at).split(' ')[0] : ''),
+        status: ev.status
+      }));
+      return res.json({ valid: true, mode: 'master', events });
+    }
+
+    const matchedEv = eventService.findEventByAccessCode(code);
+    if (matchedEv) {
+      operatorPinAttempts.delete(clientIp);
+      return res.json({
+        valid: true,
+        mode: 'event',
+        event: {
+          id: matchedEv.id,
+          name: matchedEv.name,
+          eventDate: (matchedEv.config && matchedEv.config.eventDate) || (matchedEv.starts_at ? String(matchedEv.starts_at).split(' ')[0] : ''),
+          status: matchedEv.status
+        }
+      });
+    }
+
+    const count = (attemptInfo.lockedUntil > 0 && attemptInfo.lockedUntil <= now) ? 1 : attemptInfo.count + 1;
+    const lockedUntil = count >= 8 ? (now + 5 * 60 * 1000) : 0;
+    operatorPinAttempts.set(clientIp, { count, lockedUntil, updatedAt: now });
+    pruneAttemptMap(operatorPinAttempts);
+    return res.status(401).json({ valid: false, error: 'Kode rahasia event tidak ditemukan atau salah!' });
+  } catch (err) {
+    return res.status(400).json({ valid: false, error: err.message });
+  }
 });
 
 // Verify Operator PIN securely on server (supports Admin Password, OPERATOR_PIN env var, or event config pinLock)
@@ -831,14 +1053,15 @@ apiRouter.post('/kiosk/verify-operator-pin', (req, res) => {
     const bufExp = Buffer.from(expectedPin, 'utf8');
     const isPinMatch = bufIn.length > 0 && bufIn.length === bufExp.length && crypto.timingSafeEqual(bufIn, bufExp);
     const isAdminPassMatch = bufIn.length > 0 && verifyAdminPassword(inputPin);
-    const isValid = isPinMatch || isAdminPassMatch;
+    const matchedAccessEvent = (!isAdminPassMatch && bufIn.length > 0) ? eventService.findEventByAccessCode(inputPin) : null;
+    const isValid = isPinMatch || isAdminPassMatch || Boolean(matchedAccessEvent);
 
     if (!isValid) {
       const count = (attemptInfo.lockedUntil > 0 && attemptInfo.lockedUntil <= now) ? 1 : attemptInfo.count + 1;
       const lockedUntil = count >= 8 ? (now + 5 * 60 * 1000) : 0;
       operatorPinAttempts.set(clientIp, { count, lockedUntil, updatedAt: now });
       pruneAttemptMap(operatorPinAttempts);
-      return res.status(401).json({ valid: false, error: 'Password Admin / PIN Operator salah!' });
+      return res.status(401).json({ valid: false, error: 'Kode Rahasia / PIN Operator salah!' });
     }
 
     operatorPinAttempts.delete(clientIp);
@@ -846,22 +1069,39 @@ apiRouter.post('/kiosk/verify-operator-pin', (req, res) => {
       const adminUser = db.prepare("SELECT id, email, full_name FROM users WHERE role IN ('business_admin', 'super_admin') LIMIT 1").get() || {
         id: 'user_business_owner_01',
         email: 'owner@studiokeren.id',
-        full_name: 'Admin Mafaza'
+        full_name: 'Owner Mafaza'
       };
-      const activeTenant = db.prepare('SELECT id FROM tenants LIMIT 1').get() || { id: 'tenant_studiokeren_01' };
       const token = createToken({
         userId: adminUser.id,
         email: adminUser.email,
         name: adminUser.full_name,
         role: 'super_admin',
-        tenantId: activeTenant.id
+        accessScope: 'master',
+        scopedEventId: null,
+        tenantId: getPrimaryTenantId()
       });
-      const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
-      const secureAttr = isHttps ? '; Secure' : '';
-      res.setHeader('Set-Cookie', [
-        `pb_admin_auth=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureAttr}`,
-        `pb_token=${encodeURIComponent(token)}; Path=/; SameSite=Lax; Max-Age=2592000${secureAttr}`
-      ]);
+      setAdminAuthCookies(req, res, token);
+      return res.json({ valid: true, accessScope: 'master', token });
+    }
+    if (matchedAccessEvent) {
+      const token = createToken({
+        userId: `event_admin_${matchedAccessEvent.id}`,
+        email: `event-${matchedAccessEvent.id}@mafaza.local`,
+        name: `Admin Event: ${matchedAccessEvent.name}`,
+        role: 'event_admin',
+        accessScope: 'event',
+        scopedEventId: matchedAccessEvent.id,
+        scopedEventName: matchedAccessEvent.name,
+        tenantId: matchedAccessEvent.tenant_id || 'tenant_studiokeren_01'
+      });
+      setAdminAuthCookies(req, res, token);
+      return res.json({
+        valid: true,
+        accessScope: 'event',
+        scopedEventId: matchedAccessEvent.id,
+        scopedEventName: matchedAccessEvent.name,
+        token
+      });
     }
     return res.json({ valid: true });
   } catch (err) {
@@ -869,7 +1109,7 @@ apiRouter.post('/kiosk/verify-operator-pin', (req, res) => {
   }
 });
 
-apiRouter.post('/events/active/set', authMiddleware(), (req, res) => {
+apiRouter.post('/events/active/set', authMiddleware(), requireMasterSession, (req, res) => {
   const { eventId } = req.body;
   if (!eventId) return res.status(400).json({ error: 'eventId diperlukan' });
 
@@ -908,14 +1148,13 @@ apiRouter.post('/devices/pair', authMiddleware(), (req, res) => {
 
 // Templates & Green Area Detection
 apiRouter.get('/templates', (req, res) => {
-  let tenantId = 'tenant_studiokeren_01';
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const payload = verifyToken(authHeader.substring(7));
-    if (payload && payload.tenantId) tenantId = payload.tenantId;
+  const { tenantId, scopedEventId } = resolveOptionalAuth(req);
+  let eventId = req.query.eventId || null;
+  let scope = req.query.scope || null;
+  if (scopedEventId && (!eventId || eventId !== scopedEventId || scope === 'all')) {
+    eventId = scopedEventId;
+    if (scope === 'all') scope = 'include_global';
   }
-  const eventId = req.query.eventId || null;
-  const scope = req.query.scope || null;
   const booth = req.query.booth || null;
   const templates = templateService.getTemplates(tenantId, eventId, scope, booth);
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -925,13 +1164,15 @@ apiRouter.get('/templates', (req, res) => {
 apiRouter.post('/templates', authMiddleware(), upload.single('templateFile'), (req, res) => {
   try {
     const { name, eventId, width, height, orientation, paperSize, formatPreset, slotsJson, qrPosition, qrCoordsJson, qrCoords, shotsMode, boothMode, chromaKey } = req.body;
+    const scopedEventId = getScopedEventId(req);
+    const effectiveEventId = scopedEventId || eventId || null;
     const imageUrl = req.file ? `/uploads/${req.file.filename}` : '/assets/templates/single-green-template.svg';
     const slots = slotsJson ? JSON.parse(slotsJson) : [];
     const parsedQrCoords = qrCoords || (qrCoordsJson ? JSON.parse(qrCoordsJson) : undefined);
 
     const tpl = templateService.createTemplate(req.user.tenantId, {
       name,
-      eventId,
+      eventId: effectiveEventId,
       width: parseInt(width) || undefined,
       height: parseInt(height) || undefined,
       orientation: orientation || 'portrait',
@@ -953,6 +1194,13 @@ apiRouter.post('/templates', authMiddleware(), upload.single('templateFile'), (r
 
 apiRouter.patch('/templates/:id/slots', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const curTpl = templateService.getTemplateById(req.params.id, req.user.tenantId);
+      if (!curTpl || curTpl.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: Anda hanya dapat mengubah template milik event ini.' });
+      }
+    }
     const { name, slots, layers, qrPosition, width, height, shotsMode, boothMode, orientation, paperSize, qrCoords, chromaKey } = req.body;
     const updated = templateService.updateTemplateSlots(req.params.id, req.user.tenantId, slots, layers, qrPosition, width, height, shotsMode, boothMode, orientation, paperSize, qrCoords, chromaKey, name);
     res.json(updated);
@@ -963,7 +1211,16 @@ apiRouter.patch('/templates/:id/slots', authMiddleware(), (req, res) => {
 
 apiRouter.patch('/templates/:id', authMiddleware(), (req, res) => {
   try {
-    const updated = templateService.updateTemplateConfig(req.params.id, req.user.tenantId, req.body);
+    const scopedEventId = getScopedEventId(req);
+    const updates = { ...(req.body || {}) };
+    if (scopedEventId) {
+      const curTpl = templateService.getTemplateById(req.params.id, req.user.tenantId);
+      if (!curTpl || curTpl.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: Anda hanya dapat mengubah template milik event ini.' });
+      }
+      updates.eventId = scopedEventId;
+    }
+    const updated = templateService.updateTemplateConfig(req.params.id, req.user.tenantId, updates);
     res.json(updated);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -972,6 +1229,13 @@ apiRouter.patch('/templates/:id', authMiddleware(), (req, res) => {
 
 apiRouter.delete('/templates/:id', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const curTpl = templateService.getTemplateById(req.params.id, req.user.tenantId);
+      if (!curTpl || curTpl.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: Anda hanya dapat menghapus template milik event ini.' });
+      }
+    }
     const versions = db.prepare(`
       SELECT tv.image_storage_key FROM template_versions tv
       JOIN templates t ON tv.template_id = t.id
@@ -996,7 +1260,8 @@ apiRouter.delete('/templates/:id', authMiddleware(), (req, res) => {
 // Universal Smart QR Passes
 apiRouter.get('/guest-passes', authMiddleware(), async (req, res) => {
   try {
-    const { eventId } = req.query;
+    const scopedEventId = getScopedEventId(req);
+    const eventId = scopedEventId || req.query.eventId;
     const baseUrl = `${req.protocol}://${req.get('host')}`;
     const passes = await qrService.listGuestPasses(req.user.tenantId, eventId, baseUrl);
     res.json(passes);
@@ -1007,9 +1272,11 @@ apiRouter.get('/guest-passes', authMiddleware(), async (req, res) => {
 
 apiRouter.post('/guest-passes/batch', authMiddleware(), async (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
     const { eventId, count } = req.body;
+    const targetEventId = scopedEventId || eventId;
     const baseUrl = `${req.protocol}://${req.get('host')}`;
-    const passes = await qrService.createBatchGuestPasses(req.user.tenantId, eventId, parseInt(count) || 10, baseUrl);
+    const passes = await qrService.createBatchGuestPasses(req.user.tenantId, targetEventId, parseInt(count) || 10, baseUrl);
     res.json(passes);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -1484,15 +1751,17 @@ apiRouter.get('/gallery/s/:sessionId/zip', (req, res) => {
 apiRouter.get('/printers/system', authMiddleware(), (req, res) => {
   try {
     const data = printService.getSystemPrinters();
+    const scopedEventId = getScopedEventId(req);
+    const effectiveEventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
     // Server cloud tidak punya printer: pakai daftar printer dari komputer studio (Print Agent)
-    const agent = printService.getAgentStatus(req.user.tenantId);
+    const agent = printService.getAgentStatus(req.user.tenantId, effectiveEventId);
     if ((!data.detectedPrinters || data.detectedPrinters.length === 0) && agent.online && agent.printers.length > 0) {
       data.detectedPrinters = agent.printers;
       data.defaultPrinter = (agent.printers.find(p => p.isDefault) || {}).name || data.defaultPrinter;
       data.platform = agent.platform || data.platform;
       data.viaAgent = true;
     }
-    data.agent = { online: agent.online, host: agent.host };
+    data.agent = { online: agent.online, host: agent.host, boundEventId: agent.boundEventId || null };
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1502,8 +1771,10 @@ apiRouter.get('/printers/system', authMiddleware(), (req, res) => {
 apiRouter.get('/printers/media-types', authMiddleware(), (req, res) => {
   try {
     const printer = req.query.printer || '';
+    const scopedEventId = getScopedEventId(req);
+    const effectiveEventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
     // Jika printer berada di komputer studio (Print Agent), pakai jenis kertas asli dari driver-nya
-    const agent = printService.getAgentStatus(req.user.tenantId);
+    const agent = printService.getAgentStatus(req.user.tenantId, effectiveEventId);
     if (agent.online) {
       const n = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const wanted = n(printer);
@@ -1521,14 +1792,9 @@ apiRouter.get('/printers/media-types', authMiddleware(), (req, res) => {
 
 apiRouter.get('/printers/profile', (req, res) => {
   try {
-    let tenantId = 'tenant_studiokeren_01';
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const payload = verifyToken(authHeader.substring(7));
-      if (payload && payload.tenantId) tenantId = payload.tenantId;
-    }
-    const profiles = printService.getPrinterProfiles(tenantId);
-    const active = profiles.find(p => p.is_default === 1) || profiles[0] || null;
+    const { tenantId, scopedEventId } = resolveOptionalAuth(req);
+    const effectiveEventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
+    const active = printService.getActivePrintProfile(tenantId, effectiveEventId);
     res.json(active);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1537,7 +1803,10 @@ apiRouter.get('/printers/profile', (req, res) => {
 
 apiRouter.post('/printers/profile', authMiddleware(), (req, res) => {
   try {
-    const result = printService.savePrinterProfile(req.user.tenantId, req.body);
+    const scopedEventId = getScopedEventId(req);
+    const requestedEv = req.body?.eventId ? String(req.body.eventId).trim() : null;
+    const effectiveEventId = scopedEventId || requestedEv || null;
+    const result = printService.savePrinterProfile(req.user.tenantId, req.body, effectiveEventId);
     res.json({ success: true, profile: result });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -1547,7 +1816,13 @@ apiRouter.post('/printers/profile', authMiddleware(), (req, res) => {
 apiRouter.post('/printers/test-print', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId;
-    const activeEvent = db.prepare("SELECT * FROM events WHERE tenant_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1").get(tenantId)
+    const scopedEventId = getScopedEventId(req);
+    const requestedEv = req.body?.eventId ? String(req.body.eventId).trim() : null;
+    const targetEventId = scopedEventId || requestedEv || null;
+    const activeEvent = (targetEventId
+      ? db.prepare('SELECT * FROM events WHERE id = ? AND tenant_id = ?').get(targetEventId, tenantId)
+      : null)
+      || db.prepare("SELECT * FROM events WHERE tenant_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1").get(tenantId)
       || db.prepare("SELECT * FROM events WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1").get(tenantId);
     
     if (!activeEvent) {
@@ -1592,9 +1867,11 @@ function agentAuth(req, res, next) {
 apiRouter.get('/print-agent/info', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId;
+    const scopedEventId = getScopedEventId(req);
+    const effectiveEventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
     res.json({
       key: printService.getOrCreateAgentKey(tenantId),
-      status: printService.getAgentStatus(tenantId)
+      status: printService.getAgentStatus(tenantId, effectiveEventId)
     });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -1602,10 +1879,12 @@ apiRouter.get('/print-agent/info', authMiddleware(), (req, res) => {
 });
 
 apiRouter.get('/print-agent/status', authMiddleware(), (req, res) => {
-  res.json(printService.getAgentStatus(req.user.tenantId));
+  const scopedEventId = getScopedEventId(req);
+  const effectiveEventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
+  res.json(printService.getAgentStatus(req.user.tenantId, effectiveEventId));
 });
 
-apiRouter.post('/print-agent/regenerate', authMiddleware(), (req, res) => {
+apiRouter.post('/print-agent/regenerate', authMiddleware(), requireMasterSession, (req, res) => {
   try {
     res.json({ key: printService.regenerateAgentKey(req.user.tenantId) });
   } catch (err) {
@@ -1618,13 +1897,15 @@ apiRouter.post('/print-agent/poll', agentAuth, (req, res) => {
   try {
     const body = req.body || {};
     const canClaim = body.canClaim !== false;
+    const agentEventId = body.eventId ? String(body.eventId).trim().slice(0, 80) : null;
     printService.touchAgent(req.agentTenantId, {
       host: String(body.host || '').slice(0, 80),
       platform: String(body.platform || '').slice(0, 20),
       printers: Array.isArray(body.printers) ? body.printers.slice(0, 40) : undefined,
-      canClaim
+      canClaim,
+      eventId: agentEventId
     });
-    res.json({ jobs: canClaim ? printService.claimAgentJobs(req.agentTenantId) : [] });
+    res.json({ jobs: canClaim ? printService.claimAgentJobs(req.agentTenantId, agentEventId) : [] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1650,6 +1931,15 @@ apiRouter.get('/print-agent/script', agentAuth, (req, res) => {
   }
 });
 
+function resolveDownloadEventScope(req) {
+  const scopedEventId = getScopedEventId(req);
+  const reqEvId = req.query.eventId ? String(req.query.eventId).trim() : null;
+  const targetEvId = scopedEventId || reqEvId || null;
+  if (!targetEvId) return null;
+  const ev = eventService.getEventById(targetEvId, req.user?.tenantId || null);
+  return ev ? { eventId: ev.id, eventName: ev.name } : { eventId: targetEvId, eventName: '' };
+}
+
 apiRouter.get('/print-agent/download/:os', authMiddleware(), async (req, res) => {
   try {
     const os = req.params.os === 'windows' ? 'windows' : 'macos';
@@ -1657,9 +1947,13 @@ apiRouter.get('/print-agent/download/:os', authMiddleware(), async (req, res) =>
     const serverUrl = (req.query.serverUrl && String(req.query.serverUrl).trim())
       || `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers.host}`;
     const key = printService.getOrCreateAgentKey(tenantId);
-    const zipBuf = appBuilder.buildPrintAgentZip(os, serverUrl.replace(/\/+$/, ''), key);
+    const eventScope = resolveDownloadEventScope(req);
+    const zipBuf = appBuilder.buildPrintAgentZip(os, serverUrl.replace(/\/+$/, ''), key, eventScope);
+    const suffix = eventScope && eventScope.eventName
+      ? '-' + eventScope.eventName.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 28)
+      : '';
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="Mafaza-Print-Agent-${os === 'windows' ? 'Windows' : 'macOS'}.zip"`);
+    res.setHeader('Content-Disposition', `attachment; filename="Mafaza-Print-Agent-${os === 'windows' ? 'Windows' : 'macOS'}${suffix}.zip"`);
     res.send(zipBuf);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1680,13 +1974,21 @@ apiRouter.post('/print-jobs/:id/browser-printed', (req, res) => {
 });
 
 apiRouter.get('/print-jobs', authMiddleware(), (req, res) => {
-  const eventId = req.query.eventId || null;
+  const scopedEventId = getScopedEventId(req);
+  const eventId = scopedEventId || req.query.eventId || null;
   const jobs = printService.getPrintJobs(req.user.tenantId, eventId);
   res.json(jobs);
 });
 
 apiRouter.post('/print-jobs/:id/reprint', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const existing = db.prepare('SELECT event_id FROM print_jobs WHERE id = ? AND tenant_id = ?').get(req.params.id, req.user.tenantId);
+      if (!existing || existing.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: job cetak ini milik event lain.' });
+      }
+    }
     const copies = parseInt(req.body?.copies) || null;
     const paperSize = req.body?.paperSize || null;
     const paperConfirmed = req.body?.paperConfirmed === true || req.body?.paperConfirmed === 'true';
@@ -1701,6 +2003,13 @@ apiRouter.post('/print-jobs/:id/reprint', authMiddleware(), (req, res) => {
 
 apiRouter.post('/print-jobs/:id/confirm-paper', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const existing = db.prepare('SELECT event_id FROM print_jobs WHERE id = ? AND tenant_id = ?').get(req.params.id, req.user.tenantId);
+      if (!existing || existing.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: job cetak 5R ini milik event lain.' });
+      }
+    }
     const completedLocally = req.body?.completedLocally === true || req.body?.completedLocally === 'true';
     const result = printService.confirmPrintJobPaper(req.params.id, req.user.tenantId, req.user.userId, { completedLocally });
     res.json(result);
@@ -1711,6 +2020,13 @@ apiRouter.post('/print-jobs/:id/confirm-paper', authMiddleware(), (req, res) => 
 
 apiRouter.post('/print-jobs/:id/cancel', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const existing = db.prepare('SELECT event_id FROM print_jobs WHERE id = ? AND tenant_id = ?').get(req.params.id, req.user.tenantId);
+      if (!existing || existing.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: job cetak ini milik event lain.' });
+      }
+    }
     const result = printService.cancelPrintJob(req.params.id, req.user.tenantId);
     res.json(result);
   } catch (err) {
@@ -1723,7 +2039,8 @@ apiRouter.post('/print-jobs/:id/cancel', authMiddleware(), (req, res) => {
 apiRouter.get('/photos/sessions/special-gallery', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId;
-    const eventId = req.query.eventId ? String(req.query.eventId).trim() : null;
+    const scopedEventId = getScopedEventId(req);
+    const eventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
     const targetSessionId = req.query.sessionId ? String(req.query.sessionId).trim() : null;
 
     let query = `
@@ -1772,7 +2089,7 @@ apiRouter.get('/photos/sessions/special-gallery', authMiddleware(), (req, res) =
         LEFT JOIN guest_passes gp ON ps.guest_pass_id = gp.id
         WHERE ps.id = ? AND ps.tenant_id = ?
       `).get(targetSessionId, tenantId);
-      if (extraSession) {
+      if (extraSession && (!scopedEventId || extraSession.event_id === scopedEventId)) {
         sessions.unshift(extraSession);
       }
     }
@@ -1858,6 +2175,11 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
     if (!session) {
       safelyDeleteUploadedFile(`/uploads/${req.file.filename}`);
       return res.status(404).json({ error: 'Sesi foto tidak ditemukan' });
+    }
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && session.event_id !== scopedEventId) {
+      safelyDeleteUploadedFile(`/uploads/${req.file.filename}`);
+      return res.status(403).json({ error: 'Akses ditolak: sesi foto ini milik event lain.' });
     }
 
     const opt = optimizePhotoFile(req.file.path, { quality: 90, maxDimension: 1920 });
@@ -1959,7 +2281,8 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
 apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId;
-    const eventId = req.query.eventId ? String(req.query.eventId).trim() : null;
+    const scopedEventId = getScopedEventId(req);
+    const eventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
     const isPaginated = req.query.page !== undefined || req.query.paginated === '1' || req.query.paginated === 'true';
     const rawLimit = parseInt(req.query.limit, 10);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 60;
@@ -2175,6 +2498,10 @@ apiRouter.get('/photos/:assetId/qr', authMiddleware(), async (req, res) => {
     `).get(req.params.assetId, tenantId);
 
     if (!asset) return res.status(404).json({ error: 'Foto tidak ditemukan' });
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && asset.event_id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak: foto ini milik event lain.' });
+    }
 
     const baseUrl = `${req.protocol}://${req.get('host')}`;
     let token = asset.gp_token;
@@ -2232,6 +2559,10 @@ apiRouter.post('/photos/:assetId/print', authMiddleware(), (req, res) => {
     const tenantId = req.user.tenantId;
     const asset = db.prepare('SELECT * FROM media_assets WHERE id = ? AND tenant_id = ?').get(req.params.assetId, tenantId);
     if (!asset) return res.status(404).json({ error: 'Foto tidak ditemukan' });
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && asset.event_id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak: foto ini milik event lain.' });
+    }
 
     const copies = parseInt(req.body.copies) || 1;
     const paperSize = req.body.paperSize || null;
@@ -2259,6 +2590,13 @@ apiRouter.post('/photos/:assetId/print', authMiddleware(), (req, res) => {
 
 apiRouter.get('/photos/:assetId/sheet', authMiddleware(), (req, res) => {
   try {
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const asset = db.prepare('SELECT event_id FROM media_assets WHERE id = ? AND tenant_id = ?').get(req.params.assetId, req.user.tenantId);
+      if (!asset || asset.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: lembar cetak ini milik event lain.' });
+      }
+    }
     const baseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
     const fmt = (req.query.format === 'jpg' || req.query.format === 'jpeg') ? 'jpeg' : 'png';
     const sheet = printService.getPrintSheetForAsset(req.params.assetId, req.user.tenantId, {
@@ -2296,6 +2634,10 @@ apiRouter.delete('/photos/:assetId', authMiddleware(), (req, res) => {
     const assetId = req.params.assetId;
     const asset = db.prepare('SELECT * FROM media_assets WHERE id = ? AND tenant_id = ?').get(assetId, tenantId);
     if (!asset) return res.status(404).json({ error: 'Foto tidak ditemukan' });
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && asset.event_id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak: foto ini milik event lain.' });
+    }
 
     const sessionId = asset.photo_session_id;
     let relatedAssets = [];
@@ -2339,7 +2681,7 @@ apiRouter.delete('/photos/:assetId', authMiddleware(), (req, res) => {
   }
 });
 
-apiRouter.post('/photos/clear-event', authMiddleware(), (req, res) => {
+apiRouter.post('/photos/clear-event', authMiddleware(), requireMasterSession, (req, res) => {
   try {
     const tenantId = req.user.tenantId;
     const eventId = req.body.eventId;
@@ -2386,6 +2728,10 @@ apiRouter.delete('/print-jobs/:id', authMiddleware(), (req, res) => {
     const tenantId = req.user.tenantId;
     const job = db.prepare('SELECT * FROM print_jobs WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId);
     if (!job) return res.status(404).json({ error: 'Item antrean cetak tidak ditemukan' });
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId && job.event_id !== scopedEventId) {
+      return res.status(403).json({ error: 'Akses ditolak: item antrean ini milik event lain.' });
+    }
 
     db.prepare('DELETE FROM print_jobs WHERE id = ? AND tenant_id = ?').run(req.params.id, tenantId);
     res.json({ success: true, message: 'Item antrean cetak berhasil dihapus' });
@@ -2397,7 +2743,10 @@ apiRouter.delete('/print-jobs/:id', authMiddleware(), (req, res) => {
 apiRouter.post('/print-jobs/clear-completed', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId;
-    const result = db.prepare("DELETE FROM print_jobs WHERE tenant_id = ? AND state IN ('completed', 'cancelled', 'failed')").run(tenantId);
+    const scopedEventId = getScopedEventId(req);
+    const result = scopedEventId
+      ? db.prepare("DELETE FROM print_jobs WHERE tenant_id = ? AND event_id = ? AND state IN ('completed', 'cancelled', 'failed')").run(tenantId, scopedEventId)
+      : db.prepare("DELETE FROM print_jobs WHERE tenant_id = ? AND state IN ('completed', 'cancelled', 'failed')").run(tenantId);
     res.json({ success: true, count: result.changes, message: `${result.changes} riwayat antrean selesai/batal berhasil dibersihkan` });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2486,9 +2835,13 @@ apiRouter.get('/apps/download/windows-suite', authMiddleware(), async (req, res)
     const info = await appBuilder.getAppDownloadInfo(req.headers.host || 'localhost:3000', req.query.serverUrl);
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
     const agentKey = printService.getOrCreateAgentKey(tenantId);
-    const zipBuf = appBuilder.buildWindowsAllInOneZip(info.targetServerUrl, info.primaryLanUrl, agentKey);
+    const eventScope = resolveDownloadEventScope(req);
+    const zipBuf = appBuilder.buildWindowsAllInOneZip(info.targetServerUrl, info.primaryLanUrl, agentKey, eventScope);
+    const suffix = eventScope && eventScope.eventName
+      ? '-' + eventScope.eventName.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 28)
+      : '';
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="Mafaza-Photobooth-AllInOne-Windows.zip"');
+    res.setHeader('Content-Disposition', `attachment; filename="Mafaza-Photobooth-AllInOne-Windows${suffix}.zip"`);
     res.send(zipBuf);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2629,11 +2982,12 @@ apiRouter.delete('/sales/products/:id', authMiddleware(), (req, res) => {
 apiRouter.get('/sales/report', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
     const report = salesService.getSalesReport(tenantId, {
       date: req.query.date,
       startDate: req.query.startDate,
       endDate: req.query.endDate,
-      eventId: req.query.eventId
+      eventId: scopedEventId || req.query.eventId
     });
     res.json(report);
   } catch (err) {
@@ -2644,11 +2998,12 @@ apiRouter.get('/sales/report', authMiddleware(), (req, res) => {
 apiRouter.get('/sales/report/export', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
     const report = salesService.getSalesReport(tenantId, {
       date: req.query.date,
       startDate: req.query.startDate,
       endDate: req.query.endDate,
-      eventId: req.query.eventId
+      eventId: scopedEventId || req.query.eventId
     });
     const csv = salesService.buildSalesCsv(report);
     const labelDate = report.appliedRange?.date || `${report.appliedRange?.startDate || 'semua'}_${report.appliedRange?.endDate || ''}`;
@@ -2673,12 +3028,14 @@ apiRouter.post('/sales/verify-pin', authMiddleware(), (req, res) => {
 apiRouter.post('/sales/transactions', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
     const actor = req.user.email || req.user.role || 'Admin';
-    if (Array.isArray(req.body?.items)) {
-      const batchResult = salesService.recordSaleBatch(tenantId, req.body, actor);
+    const body = scopedEventId ? { ...(req.body || {}), eventId: scopedEventId } : (req.body || {});
+    if (Array.isArray(body.items)) {
+      const batchResult = salesService.recordSaleBatch(tenantId, body, actor);
       return res.status(201).json(batchResult);
     }
-    const created = salesService.recordSale(tenantId, req.body || {}, actor);
+    const created = salesService.recordSale(tenantId, body, actor);
     res.status(201).json(created);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -2688,9 +3045,17 @@ apiRouter.post('/sales/transactions', authMiddleware(), (req, res) => {
 apiRouter.patch('/sales/transactions/:id', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const existing = db.prepare('SELECT event_id FROM sales_transactions WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId);
+      if (!existing || existing.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: transaksi ini milik event lain.' });
+      }
+    }
     salesService.verifySalesActionPin(req.body?.pin ?? req.headers['x-sales-pin']);
     const actor = req.user.email || req.user.role || 'Admin';
-    const updated = salesService.updateSale(tenantId, req.params.id, req.body || {}, actor);
+    const payload = scopedEventId ? { ...(req.body || {}), eventId: scopedEventId } : (req.body || {});
+    const updated = salesService.updateSale(tenantId, req.params.id, payload, actor);
     res.json(updated);
   } catch (err) {
     const code = err.statusCode || (/tidak ditemukan/i.test(err.message) ? 404 : 400);
@@ -2701,6 +3066,13 @@ apiRouter.patch('/sales/transactions/:id', authMiddleware(), (req, res) => {
 apiRouter.delete('/sales/transactions/:id', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const existing = db.prepare('SELECT event_id FROM sales_transactions WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId);
+      if (!existing || existing.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: transaksi ini milik event lain.' });
+      }
+    }
     salesService.verifySalesActionPin(req.body?.pin ?? req.headers['x-sales-pin']);
     res.json(salesService.deleteSale(tenantId, req.params.id));
   } catch (err) {

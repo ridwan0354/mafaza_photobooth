@@ -58,14 +58,26 @@ app.use((req, res, next) => {
 
 const publicDir = path.join(__dirname, '../public');
 
-// Protected Admin Dashboard Route (konfigurasi password lewat ADMIN_PASSWORD di .env, default dev: 313354)
+// Protected Admin Dashboard Route (Kode Master Owner default: 99313354, atau Kode Rahasia per Event)
 // Ditempatkan SEBELUM express.static agar /admin.html tidak bisa diakses langsung tanpa autentikasi
 app.get(['/admin', '/admin.html'], (req, res) => {
   const token = req.cookies?.pb_admin_auth || req.cookies?.pb_token || req.query?.auth || req.query?.token;
+  const requestedEventId = req.query?.event ? String(req.query.event).trim() : null;
 
   const verified = token ? verifyToken(token) : null;
   if (!verified) {
     return res.sendFile(path.join(publicDir, 'admin-login.html'));
+  }
+
+  // Jika link admin khusus event (?event=...) dibuka saat sesi terkunci ke event lain, minta login ulang untuk event tersebut
+  if (verified.scopedEventId) {
+    if (requestedEventId && verified.scopedEventId !== requestedEventId) {
+      return res.sendFile(path.join(publicDir, 'admin-login.html'));
+    }
+    const evExists = db.prepare('SELECT id FROM events WHERE id = ?').get(verified.scopedEventId);
+    if (!evExists) {
+      return res.sendFile(path.join(publicDir, 'admin-login.html'));
+    }
   }
 
   // Refresh cookies on response so future requests without query param are seamlessly authenticated
@@ -82,9 +94,12 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 // Admin Login page route
 app.get('/admin/login', (req, res) => {
   const token = req.cookies?.pb_admin_auth || req.cookies?.pb_token || req.query?.auth || req.query?.token;
+  const requestedEventId = req.query?.event ? String(req.query.event).trim() : null;
   const verified = token ? verifyToken(token) : null;
   if (verified) {
-    return res.redirect('/admin');
+    if (!verified.scopedEventId || !requestedEventId || verified.scopedEventId === requestedEventId) {
+      return res.redirect(requestedEventId ? `/admin?event=${encodeURIComponent(requestedEventId)}` : '/admin');
+    }
   }
   res.sendFile(path.join(publicDir, 'admin-login.html'));
 });

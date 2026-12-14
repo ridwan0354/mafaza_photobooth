@@ -27,7 +27,198 @@ let resizeInitialState = null;
 let eventsList = [];
 let currentEditingEventId = null;
 let activeKioskEventId = localStorage.getItem('pb_active_event_id') || null;
+let globalActiveEventId = null;
 let activeEvent = null;
+let adminIsMaster = true;
+let adminScopedEventId = null;
+let adminScopedEventName = null;
+
+function getEffectiveAdminEventId() {
+  return adminScopedEventId || activeKioskEventId || null;
+}
+window.getEffectiveAdminEventId = getEffectiveAdminEventId;
+
+function getEffectivePrinterEventId() {
+  if (adminScopedEventId) return adminScopedEventId;
+  if (activeKioskEventId && globalActiveEventId && activeKioskEventId !== globalActiveEventId) {
+    return activeKioskEventId;
+  }
+  return activeKioskEventId || null;
+}
+
+async function copyTextWithToast(text, successMsg) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    if (window.pbToast) window.pbToast(successMsg || '✅ Link berhasil disalin!', 'ok', 3200);
+    else alert(successMsg || 'Link berhasil disalin!');
+  } catch (e) {
+    prompt('Salin teks berikut:', text);
+  }
+}
+
+function copyEventAccessLink(eventId, kind = 'admin') {
+  const origin = window.location.origin;
+  let url = `${origin}/admin?event=${encodeURIComponent(eventId)}`;
+  let label = 'Link Dashboard Admin Event';
+  if (kind === 'kiosk') {
+    url = `${origin}/kiosk?fullscreen=1&eventId=${encodeURIComponent(eventId)}`;
+    label = 'Link Kiosk Event';
+  } else if (kind === 'mingle') {
+    url = `${origin}/mingle?fullscreen=1&eventId=${encodeURIComponent(eventId)}`;
+    label = 'Link Mingle Event';
+  }
+  copyTextWithToast(url, `✅ ${label} berhasil disalin!`);
+}
+window.copyEventAccessLink = copyEventAccessLink;
+
+function copyEventSecretCode(code) {
+  if (!code) {
+    if (window.pbToast) window.pbToast('Event ini belum memiliki kode rahasia. Atur di menu Konfigurasi.', 'warn');
+    return;
+  }
+  copyTextWithToast(code, `🔑 Kode rahasia "${code}" berhasil disalin!`);
+}
+window.copyEventSecretCode = copyEventSecretCode;
+
+function copyCurrentConfigEventLink(kind = 'admin') {
+  const evId = currentEditingEventId || getEffectiveAdminEventId();
+  if (!evId) return;
+  copyEventAccessLink(evId, kind);
+}
+window.copyCurrentConfigEventLink = copyCurrentConfigEventLink;
+
+function randomizeEventAccessCode(inputId) {
+  const el = document.getElementById(inputId);
+  if (!el || el.readOnly || el.disabled) return;
+  const used = new Set((eventsList || []).map(e => String(e.access_code || '').trim()).filter(Boolean));
+  used.add('99313354');
+  let code = '';
+  for (let i = 0; i < 30; i++) {
+    const candidate = String(Math.floor(100000 + Math.random() * 900000));
+    if (!used.has(candidate)) {
+      code = candidate;
+      break;
+    }
+  }
+  el.value = code || String(Math.floor(100000 + Math.random() * 900000));
+  el.focus();
+}
+window.randomizeEventAccessCode = randomizeEventAccessCode;
+
+function applyAdminScopePermissions() {
+  const isEventOnly = !adminIsMaster && Boolean(adminScopedEventId);
+  const createBtn = document.getElementById('btnOpenCreateEvent');
+  if (createBtn) createBtn.style.display = isEventOnly ? 'none' : '';
+
+  const clearPhotosBtn = document.getElementById('btnClearCurrentEventPhotos');
+  if (clearPhotosBtn) clearPhotosBtn.style.display = isEventOnly ? 'none' : '';
+
+  const cfgCodeInput = document.getElementById('cfgEventAccessCode');
+  const cfgCodeRndBtn = document.getElementById('btnRandomCfgAccessCode');
+  if (cfgCodeInput) {
+    cfgCodeInput.readOnly = isEventOnly;
+    cfgCodeInput.style.background = isEventOnly ? '#F7F2EC' : '#fff';
+  }
+  if (cfgCodeRndBtn) cfgCodeRndBtn.style.display = isEventOnly ? 'none' : '';
+
+  const scopeBadge = document.getElementById('adminScopeBadge');
+  if (scopeBadge) {
+    if (isEventOnly) {
+      scopeBadge.textContent = '🔒 Admin Khusus Event Ini';
+      scopeBadge.className = 'sticker-badge sticker-teal';
+    } else if (activeKioskEventId && globalActiveEventId && activeKioskEventId !== globalActiveEventId) {
+      scopeBadge.textContent = '👑 Master • Fokus Event';
+      scopeBadge.className = 'sticker-badge sticker-mustard';
+    } else {
+      scopeBadge.textContent = '👑 Master • Event Aktif Utama';
+      scopeBadge.className = 'sticker-badge sticker-purple';
+    }
+  }
+}
+
+function populateAdminWorkspaceFocusSelector() {
+  const sel = document.getElementById('adminEventFocusSelect');
+  if (!sel) return;
+  if (!adminIsMaster || !Array.isArray(eventsList) || eventsList.length <= 1) {
+    sel.style.display = 'none';
+    return;
+  }
+  sel.style.display = 'inline-block';
+  sel.innerHTML = eventsList.map(ev => {
+    const star = ev.id === globalActiveEventId ? ' ⭐ (Utama)' : '';
+    return `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.name)}${star}</option>`;
+  }).join('');
+  if (activeKioskEventId && eventsList.some(e => e.id === activeKioskEventId)) {
+    sel.value = activeKioskEventId;
+  }
+}
+
+async function switchAdminWorkspaceEvent(eventId) {
+  if (!adminIsMaster || !eventId) return;
+  const ev = eventsList.find(e => e.id === eventId);
+  if (!ev) return;
+  activeKioskEventId = ev.id;
+  activeEvent = ev;
+  currentEditingEventId = ev.id;
+  try { localStorage.setItem('pb_admin_focus_event_id', ev.id); } catch (e) {}
+
+  updateActiveEventUI(activeEvent);
+  applyAdminScopePermissions();
+  populateAdminWorkspaceFocusSelector();
+  renderEventsTable();
+  populateSelectedEventConfig();
+  if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter(ev.id);
+  populateGalleryEventFilter(ev.id);
+  if (typeof populateSalesEventSelectors === 'function') {
+    salesDefaultEventApplied = false;
+    await populateSalesEventSelectors();
+  }
+  await Promise.allSettled([
+    loadOverview(),
+    loadTemplates(),
+    loadQRFleets(),
+    loadPrintJobs(),
+    loadSystemPrinters(),
+    loadPrintAgentStatus(),
+    loadRecentPhotos(ev.id)
+  ]);
+  if (window.pbToast) {
+    window.pbToast(`👁️ Fokus browser ini dipindah ke "${ev.name}" (Event Utama venue lain tidak berubah)`, 'info', 3400);
+  }
+}
+window.switchAdminWorkspaceEvent = switchAdminWorkspaceEvent;
+
+async function loadAdminSessionScope() {
+  try {
+    const res = await fetch('/api/admin/check-session', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      adminIsMaster = Boolean(data.isMaster);
+      adminScopedEventId = data.scopedEventId || null;
+      adminScopedEventName = data.scopedEventName || null;
+      if (adminScopedEventId) {
+        activeKioskEventId = adminScopedEventId;
+        currentEditingEventId = adminScopedEventId;
+        try {
+          localStorage.setItem('pb_active_event_id', adminScopedEventId);
+          localStorage.setItem('pb_admin_focus_event_id', adminScopedEventId);
+        } catch (e) {}
+      }
+    }
+  } catch (e) {}
+  applyAdminScopePermissions();
+}
 
 function parseUtcTimestamp(ts) {
   if (!ts) return null;
@@ -105,6 +296,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   setupAdminOfflineEngine();
   syncKioskLocalModeUI(getStoredKioskLocalMode(), getStoredLocalPrintOnly());
+  await loadAdminSessionScope();
   await syncActiveEvent();
   await loadEvents();
   await loadOverview();
@@ -126,18 +318,38 @@ window.addEventListener('DOMContentLoaded', async () => {
 
 async function syncActiveEvent() {
   try {
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlFocusEvent = (urlParams.get('event') || urlParams.get('focusEvent') || '').trim();
     const res = await fetch('/api/events/active/current');
     if (res.ok) {
       const data = await res.json();
-      if (data.event) {
-        activeEvent = data.event;
-        activeKioskEventId = data.event.id;
-        localStorage.setItem('pb_active_event_id', activeKioskEventId);
-        if (!currentEditingEventId) {
-          currentEditingEventId = activeKioskEventId;
+      globalActiveEventId = data.globalActiveEventId || data.activeEventId || null;
+      if (adminScopedEventId) {
+        activeKioskEventId = adminScopedEventId;
+        activeEvent = (data.event && data.event.id === adminScopedEventId) ? data.event : null;
+      } else {
+        const storedFocus = (() => {
+          try { return localStorage.getItem('pb_admin_focus_event_id') || ''; } catch (e) { return ''; }
+        })();
+        const preferred = urlFocusEvent || storedFocus || '';
+        if (preferred) {
+          activeKioskEventId = preferred;
+          if (urlFocusEvent) {
+            try { localStorage.setItem('pb_admin_focus_event_id', urlFocusEvent); } catch (e) {}
+          }
+          if (data.event && data.event.id === preferred) {
+            activeEvent = data.event;
+          }
+        } else if (data.event) {
+          activeEvent = data.event;
+          activeKioskEventId = data.event.id;
+          localStorage.setItem('pb_active_event_id', activeKioskEventId);
         }
-        updateActiveEventUI(activeEvent);
       }
+      if (!currentEditingEventId && activeKioskEventId) {
+        currentEditingEventId = activeKioskEventId;
+      }
+      if (activeEvent) updateActiveEventUI(activeEvent);
     }
   } catch (e) {
     console.error('Failed to sync active event:', e);
@@ -157,6 +369,24 @@ function updateActiveEventUI(event) {
     configTitle.innerText = `Konfigurasi: ${event.name}`;
   }
 
+  // Pastikan tombol Buka Kiosk & Buka Mingle membawa eventId jika sedang mengelola event khusus/terpisah
+  const needExplicitEventParam = Boolean(
+    event.id && (!adminIsMaster || (globalActiveEventId && event.id !== globalActiveEventId))
+  );
+  const kioskHref = needExplicitEventParam
+    ? `/kiosk?fullscreen=1&eventId=${encodeURIComponent(event.id)}`
+    : '/kiosk?fullscreen=1';
+  const mingleHref = needExplicitEventParam
+    ? `/mingle?fullscreen=1&eventId=${encodeURIComponent(event.id)}`
+    : '/mingle?fullscreen=1';
+  ['sidebarKioskLink', 'topbarKioskLink'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.href = kioskHref;
+  });
+  const mEl = document.getElementById('topbarMingleLink');
+  if (mEl) mEl.href = mingleHref;
+
+  applyAdminScopePermissions();
   document.title = `Mafaza — ${event.name}`;
 }
 
@@ -534,9 +764,23 @@ async function loadEvents() {
     if (res.ok) {
       eventsList = await res.json();
       try { localStorage.setItem('pb_cached_events', JSON.stringify(eventsList)); } catch (e) {}
+      if (adminScopedEventId) {
+        activeKioskEventId = adminScopedEventId;
+        currentEditingEventId = adminScopedEventId;
+      } else if (activeKioskEventId && !eventsList.some(e => e.id === activeKioskEventId)) {
+        activeKioskEventId = (globalActiveEventId && eventsList.some(e => e.id === globalActiveEventId))
+          ? globalActiveEventId
+          : (eventsList[0] ? eventsList[0].id : null);
+      }
+      if (!activeKioskEventId && eventsList.length > 0) {
+        activeKioskEventId = eventsList[0].id;
+      }
+      activeEvent = eventsList.find(e => e.id === activeKioskEventId) || eventsList[0] || activeEvent;
       if (!currentEditingEventId && eventsList.length > 0) {
         currentEditingEventId = activeKioskEventId || eventsList[0].id;
       }
+      if (activeEvent) updateActiveEventUI(activeEvent);
+      populateAdminWorkspaceFocusSelector();
       renderEventsTable();
       populateSelectedEventConfig();
       if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter();
@@ -552,9 +796,15 @@ async function loadEvents() {
     const cached = localStorage.getItem('pb_cached_events');
     if (cached) {
       eventsList = JSON.parse(cached);
+      if (adminScopedEventId) {
+        eventsList = eventsList.filter(e => e.id === adminScopedEventId);
+        activeKioskEventId = adminScopedEventId;
+        currentEditingEventId = adminScopedEventId;
+      }
       if (!currentEditingEventId && eventsList.length > 0) {
         currentEditingEventId = activeKioskEventId || eventsList[0].id;
       }
+      populateAdminWorkspaceFocusSelector();
       renderEventsTable();
       populateSelectedEventConfig();
       if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter();
@@ -673,12 +923,16 @@ function renderEventsTable() {
   if (!container) return;
 
   if (eventsList.length === 0) {
-    container.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--text-muted);">Belum ada event. Klik tombol "+ Buat Event Baru" di atas!</td></tr>`;
+    container.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 20px; color: var(--text-muted);">Belum ada event. Klik tombol "+ Buat Event Baru" di atas!</td></tr>`;
     return;
   }
 
   container.innerHTML = eventsList.map(ev => {
-    const isKioskActive = (ev.id === activeKioskEventId);
+    const isGlobalActive = (ev.id === (globalActiveEventId || activeKioskEventId));
+    const isFocusedHere = (ev.id === activeKioskEventId);
+    const accessCode = String(ev.access_code || '').trim();
+    const safeCode = escapeHtml(accessCode);
+    const safeName = escapeHtml(ev.name);
     
     // Format Tanggal Acara
     let dateFormatted = '-';
@@ -714,12 +968,26 @@ function renderEventsTable() {
     const bgLabel = bgBadgeMap[bgCfg.type] || '🎨 Bg Default';
 
     return `
-      <tr style="border-bottom: 1px solid var(--border-soft); transition: background 0.2s ease;">
-        <td style="padding: 14px 12px; font-weight: 700; color: var(--caramel-brown); min-width: 160px;">
-          ${ev.name}
-          ${isKioskActive ? '<span class="badge-pill badge-active" style="margin-left: 8px; font-size: 11px; white-space: nowrap;">Aktif di Kiosk</span>' : ''}
+      <tr style="border-bottom: 1px solid var(--border-soft); transition: background 0.2s ease; ${isFocusedHere ? 'background: rgba(212, 167, 84, 0.07);' : ''}">
+        <td style="padding: 14px 12px; font-weight: 700; color: var(--caramel-brown); min-width: 170px;">
+          ${safeName}
+          ${isGlobalActive ? '<span class="badge-pill badge-active" style="margin-left: 6px; font-size: 10.5px; white-space: nowrap;">⭐ Aktif Utama</span>' : ''}
+          ${adminIsMaster && isFocusedHere && !isGlobalActive ? '<span class="badge-pill badge-pending" style="margin-left: 6px; font-size: 10.5px; white-space: nowrap;">👁️ Fokus</span>' : ''}
         </td>
         <td style="font-size: 13.5px; font-weight: 600; color: var(--dark-roast); min-width: 110px; white-space: nowrap;">${dateFormatted}</td>
+        <td style="padding: 10px 12px; min-width: 215px; white-space: nowrap;">
+          <div style="display: flex; flex-direction: column; gap: 5px;">
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <code style="background: #FFF4DC; border: 1px solid #E5C17B; color: #7A4B0E; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 800; letter-spacing: 1px;">🔑 ${safeCode || 'Belum diatur'}</code>
+              ${accessCode ? `<button type="button" class="btn btn-secondary" style="padding: 2px 7px; font-size: 11px; background: #fff;" onclick="copyEventSecretCode('${safeCode}')" title="Salin Kode Rahasia Event">📋</button>` : ''}
+            </div>
+            <div style="display: flex; gap: 4px; align-items: center;">
+              <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px; font-weight: 800; background: #fff; color: var(--caramel-brown);" onclick="copyEventAccessLink('${ev.id}', 'admin')" title="Salin Link Login Dashboard Admin Khusus Event Ini">🔗 Link Admin</button>
+              <button type="button" class="btn btn-secondary" style="padding: 4px 7px; font-size: 11px; font-weight: 700; background: #fff;" onclick="copyEventAccessLink('${ev.id}', 'kiosk')" title="Salin Link Kiosk Khusus Event Ini">🖥️</button>
+              <button type="button" class="btn btn-secondary" style="padding: 4px 7px; font-size: 11px; font-weight: 700; background: #fff;" onclick="copyEventAccessLink('${ev.id}', 'mingle')" title="Salin Link Mingle Khusus Event Ini">📸</button>
+            </div>
+          </div>
+        </td>
         <td style="min-width: 230px; white-space: nowrap;">
           <div style="display: flex; gap: 5px; align-items: center; flex-wrap: nowrap; white-space: nowrap;">
             <span class="sticker-badge sticker-mustard" style="font-size: 11.5px; font-weight: 700; white-space: nowrap;">
@@ -733,11 +1001,11 @@ function renderEventsTable() {
             </span>
           </div>
         </td>
-        <td style="font-size: 12.5px; color: var(--dusty-teal); font-weight: 600; min-width: 130px; white-space: nowrap;" title="Semua foto otomatis dihapus permanen tepat 1 tahun setelah acara">
+        <td style="font-size: 12.5px; color: var(--dusty-teal); font-weight: 600; min-width: 130px; white-space: nowrap;" title="Masa aktif galeri dan penyimpanan foto acara">
           🗑️ ${autoDeleteFormatted}
         </td>
         <td style="min-width: 80px; white-space: nowrap;"><span class="badge-pill badge-active">${ev.status || 'active'}</span></td>
-        <td style="min-width: 220px; white-space: nowrap;">
+        <td style="min-width: 240px; white-space: nowrap;">
           <div style="display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; white-space: nowrap;">
             <button class="btn btn-mustard" style="padding: 6px 12px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;" onclick="showEventQrModal('${ev.id}')" title="Lihat &amp; Unduh QR Galeri Seluruh Foto Event Ini">
               🎟️ Lihat QR
@@ -745,12 +1013,19 @@ function renderEventsTable() {
             <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 12px; white-space: nowrap;" onclick="selectEventForEdit('${ev.id}')">
               ⚙️ Konfigurasi
             </button>
-            ${!isKioskActive ? `
-              <button class="btn btn-teal" style="padding: 6px 12px; font-size: 12px; white-space: nowrap;" onclick="setActiveKioskEvent('${ev.id}')">
-                🖥️ Jadikan Aktif
+            ${adminIsMaster && !isFocusedHere ? `
+              <button class="btn btn-secondary" style="padding: 6px 10px; font-size: 12px; background: #fff; border-color: var(--muted-mustard); color: #7A4B0E; white-space: nowrap;" onclick="switchAdminWorkspaceEvent('${ev.id}')" title="Kelola event ini di browser ini saja tanpa mengganggu event lain yang sedang jalan">
+                👁️ Fokus
+              </button>
+            ` : ''}
+            ${adminIsMaster ? (!isGlobalActive ? `
+              <button class="btn btn-teal" style="padding: 6px 12px; font-size: 12px; white-space: nowrap;" onclick="setActiveKioskEvent('${ev.id}')" title="Jadikan event utama default untuk perangkat yang tidak dikunci">
+                🖥️ Jadikan Utama
               </button>
             ` : `
-              <span style="font-size: 12px; color: var(--dusty-teal); font-weight: 700; padding: 4px 8px; white-space: nowrap;">✓ Aktif</span>
+              <span style="font-size: 12px; color: var(--dusty-teal); font-weight: 700; padding: 4px 8px; white-space: nowrap;">✓ Utama</span>
+            `) : `
+              <span style="font-size: 12px; color: var(--dusty-teal); font-weight: 700; padding: 4px 8px; white-space: nowrap;">🔒 Terkunci</span>
             `}
           </div>
         </td>
@@ -766,7 +1041,22 @@ function selectEventForEdit(eventId) {
   if (el) el.scrollIntoView({ behavior: 'smooth' });
 }
 
-async function setActiveKioskEvent(eventId) {
+async function setActiveKioskEvent(eventId, skipConfirm = false) {
+  if (!adminIsMaster) {
+    alert('Hanya Master/Owner yang dapat mengubah Event Aktif Utama global.');
+    return;
+  }
+  const targetEv = eventsList.find(e => e.id === eventId);
+  if (!skipConfirm && globalActiveEventId && globalActiveEventId !== eventId) {
+    const curGlobal = eventsList.find(e => e.id === globalActiveEventId);
+    const ok = confirm(
+      `Ubah Event Aktif Utama global dari "${curGlobal ? curGlobal.name : globalActiveEventId}" ke "${targetEv ? targetEv.name : eventId}"?\n\n` +
+      `⚠️ Perhatian: Perangkat Kiosk/APK yang TIDAK dikunci ke event tertentu akan ikut pindah ke event utama baru.\n` +
+      `Jika event sebelumnya masih berjalan hari ini, sebaiknya klik "Batal" lalu pakai tombol "👁️ Fokus" + "🔗 Link Admin" saja.`
+    );
+    if (!ok) return;
+  }
+
   try {
     const res = await fetch('/api/events/active/set', {
       method: 'POST',
@@ -775,21 +1065,24 @@ async function setActiveKioskEvent(eventId) {
     });
     if (res.ok) {
       const data = await res.json();
+      globalActiveEventId = eventId;
       activeKioskEventId = eventId;
       localStorage.setItem('pb_active_event_id', eventId);
+      localStorage.setItem('pb_admin_focus_event_id', eventId);
       activeEvent = data.event || eventsList.find(e => e.id === eventId);
       currentEditingEventId = eventId;
 
       updateActiveEventUI(activeEvent);
+      populateAdminWorkspaceFocusSelector();
       renderEventsTable();
       populateSelectedEventConfig();
-      if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter();
+      if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter(eventId);
       await loadOverview();
       await loadPrintJobs();
       populateGalleryEventFilter(eventId);
       await loadRecentPhotos(eventId);
 
-      alert(`✅ Event "${activeEvent ? activeEvent.name : eventId}" sekarang aktif sebagai event utama untuk Kiosk & Seluruh Panel Admin!`);
+      alert(`✅ Event "${activeEvent ? activeEvent.name : eventId}" sekarang menjadi Event Aktif Utama!`);
     } else {
       const err = await res.json();
       alert('Gagal mengaktifkan event: ' + (err.error || 'Terjadi kesalahan'));
@@ -858,6 +1151,7 @@ function populateSelectedEventConfig() {
   if (document.getElementById('cfgMaxCopies')) document.getElementById('cfgMaxCopies').value = cfg.maxCopiesPerSession || 2;
   if (document.getElementById('cfgQrRequirement')) document.getElementById('cfgQrRequirement').value = cfg.qrRequirement || 'disabled';
   if (document.getElementById('cfgPinLock')) document.getElementById('cfgPinLock').value = cfg.pinLock || '1234';
+  if (document.getElementById('cfgEventAccessCode')) document.getElementById('cfgEventAccessCode').value = ev.access_code || '';
   if (document.getElementById('cfgDefaultPhotoFilter')) document.getElementById('cfgDefaultPhotoFilter').value = cfg.defaultPhotoFilter || 'normal';
   if (document.getElementById('cfgLivePhotoFilter')) document.getElementById('cfgLivePhotoFilter').checked = Boolean(cfg.livePhotoFilter);
 
@@ -1419,6 +1713,10 @@ async function cleanupUnusedEventBackgrounds() {
 }
 
 function openCreateEventModal() {
+  if (!adminIsMaster) {
+    alert('Hanya Master/Owner yang dapat membuat event baru.');
+    return;
+  }
   const modal = document.getElementById('createEventModal');
   if (modal) {
     modal.style.display = 'flex';
@@ -1427,6 +1725,10 @@ function openCreateEventModal() {
       nameInput.value = '';
       setTimeout(() => nameInput.focus(), 100);
     }
+    const codeInput = document.getElementById('newEventAccessCode');
+    if (codeInput) codeInput.value = '';
+    const setGlobalChk = document.getElementById('newEventSetAsGlobalActive');
+    if (setGlobalChk) setGlobalChk.checked = (eventsList.length === 0);
     const dateInput = document.getElementById('newEventDate');
     if (dateInput && !dateInput.value) {
       // Default to today's local date (YYYY-MM-DD)
@@ -1453,6 +1755,13 @@ async function createNewEvent(event) {
     return;
   }
 
+  const accessCode = (document.getElementById('newEventAccessCode')?.value || '').trim();
+  if (!accessCode || accessCode.length < 4) {
+    alert('Silakan buat Kode Rahasia Khusus Event Baru (minimal 4 karakter & unik)!');
+    document.getElementById('newEventAccessCode')?.focus();
+    return;
+  }
+
   const eventDate = document.getElementById('newEventDate').value;
   if (!eventDate) {
     alert('Silakan pilih tanggal acara!');
@@ -1470,9 +1779,11 @@ async function createNewEvent(event) {
 
   const newWelcomeHeadline = (document.getElementById('newWelcomeHeadline')?.value || '').trim() || 'Abadikan Momen Spesialmu Di Sini! 😊';
   const newWelcomeBtnText = (document.getElementById('newWelcomeBtnText')?.value || '').trim() || 'Mulai Foto ➔';
+  const shouldSetGlobal = Boolean(document.getElementById('newEventSetAsGlobalActive')?.checked);
 
   const payload = {
     name: name,
+    accessCode: accessCode,
     eventDate: eventDate,
     eventTime: eventTime,
     timezone: timezone,
@@ -1505,10 +1816,21 @@ async function createNewEvent(event) {
 
     if (res.ok) {
       const created = await res.json();
-      alert(`🎉 Event "${created.name}" berhasil dibuat!\n\n📅 Tanggal Acara: ${eventDate}\n📸 Jumlah Cekrek: ${shotsCount}x Pose\n🗑️ Hapus Otomatis: 1 Tahun setelah acara`);
+      const adminLink = `${window.location.origin}/admin?event=${encodeURIComponent(created.id)}`;
       closeCreateEventModal();
-      await setActiveKioskEvent(created.id);
       await loadEvents();
+      if (shouldSetGlobal) {
+        await setActiveKioskEvent(created.id, true);
+      } else {
+        await switchAdminWorkspaceEvent(created.id);
+      }
+      alert(
+        `🎉 Event "${created.name}" berhasil dibuat!\n\n` +
+        `🔑 Kode Rahasia Event: ${created.access_code || accessCode}\n` +
+        `🔗 Link Admin Khusus Event:\n${adminLink}\n\n` +
+        `📅 Tanggal Acara: ${eventDate}\n📸 Jumlah Cekrek: ${shotsCount}x Pose\n` +
+        (shouldSetGlobal ? '⭐ Diatur sebagai Event Aktif Utama.' : '✅ Event Utama lain yang sedang berjalan tetap aman dan tidak berubah!')
+      );
     } else {
       const err = await res.json();
       alert('Gagal membuat event: ' + (err.error || 'Terjadi kesalahan'));
@@ -1589,6 +1911,11 @@ async function saveEventConfig() {
   if (document.getElementById('m_gif').checked) payload.enabledModes.push('gif');
   if (document.getElementById('m_boomerang').checked) payload.enabledModes.push('boomerang');
 
+  const cfgAccessCodeInput = document.getElementById('cfgEventAccessCode');
+  if (adminIsMaster && cfgAccessCodeInput && cfgAccessCodeInput.value.trim()) {
+    payload.accessCode = cfgAccessCodeInput.value.trim();
+  }
+
   try {
     const res = await fetch(`/api/events/${currentEditingEventId}`, {
       method: 'PATCH',
@@ -1598,6 +1925,9 @@ async function saveEventConfig() {
     if (res.ok) {
       alert('✅ Konfigurasi Event berhasil disimpan & disinkronkan ke Kiosk!');
       await loadEvents();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert('Gagal menyimpan konfigurasi: ' + (err.error || 'Terjadi kesalahan'));
     }
   } catch (e) {
     alert('Gagal menyimpan konfigurasi');
@@ -3706,21 +4036,53 @@ async function loadSystemPrinters(isUserTriggered = false) {
   }
 
   try {
-    const [sysRes, profRes] = await Promise.all([
-      fetch('/api/printers/system'),
-      fetch('/api/printers/profile')
+    const targetEventId = getEffectivePrinterEventId();
+    const evQuery = targetEventId ? `?eventId=${encodeURIComponent(targetEventId)}` : '';
+    const localAgentProbe = (async () => {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 550);
+        const r = await fetch('http://127.0.0.1:19899/status', { mode: 'cors', cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(t);
+        if (r.ok) return await r.json();
+      } catch (e) {}
+      return null;
+    })();
+
+    const [sysRes, profRes, localAgentStatus] = await Promise.all([
+      fetch(`/api/printers/system${evQuery}`),
+      fetch(`/api/printers/profile${evQuery}`),
+      localAgentProbe
     ]);
 
     const sysData = sysRes.ok ? await sysRes.json() : { detectedPrinters: [], photoboothPresets: [] };
     const savedProfile = profRes.ok ? await profRes.json() : null;
 
-    currentSystemPrinters = sysData.detectedPrinters || [];
+    const localAgentPrinters = Array.isArray(localAgentStatus?.printers)
+      ? localAgentStatus.printers.map(p => (typeof p === 'string' ? { id: p, name: p, status: 'idle', isDefault: false } : p))
+      : [];
+    const serverPrinters = sysData.detectedPrinters || [];
+    const mergedPrinterMap = new Map();
+    [...localAgentPrinters, ...serverPrinters].forEach(p => {
+      if (!p || !p.name) return;
+      if (!mergedPrinterMap.has(p.name)) mergedPrinterMap.set(p.name, p);
+    });
+    currentSystemPrinters = Array.from(mergedPrinterMap.values());
     const presets = sysData.photoboothPresets || [];
-    const defaultPrinter = sysData.defaultPrinter;
+    const defaultPrinter = sysData.defaultPrinter || (localAgentPrinters[0]?.name || null);
 
-    // Pengaturan tersimpan di server (berlaku sama di Windows, Mac, Android & iPad); localStorage hanya cadangan
-    const localSettings = { ...JSON.parse(localStorage.getItem('pb_printer_settings') || '{}'), ...(savedProfile?.settings || {}) };
-    const activeModel = savedProfile?.model || localSettings.model || defaultPrinter || '';
+    // Saat Local Print Only aktif, prioritaskan pilihan printer lokal perangkat ini agar tiap venue bebas memakai printer berbeda.
+    const rawLocalSettings = (() => {
+      try { return JSON.parse(localStorage.getItem('pb_printer_settings') || '{}'); } catch (e) { return {}; }
+    })();
+    const preferLocalOnly = (typeof getStoredLocalPrintOnly === 'function' && getStoredLocalPrintOnly())
+      || localStorage.getItem('pb_local_print_only') === '1';
+    const localSettings = preferLocalOnly
+      ? { ...(savedProfile?.settings || {}), ...rawLocalSettings }
+      : { ...rawLocalSettings, ...(savedProfile?.settings || {}) };
+    const activeModel = (preferLocalOnly && rawLocalSettings.model)
+      ? rawLocalSettings.model
+      : (savedProfile?.model || rawLocalSettings.model || defaultPrinter || '');
 
     if (modelSelect) {
       modelSelect.innerHTML = '';
@@ -4011,11 +4373,14 @@ async function savePrinterSettings() {
   try {
     const matchedSys = currentSystemPrinters.find(p => p.name === chosenModel || p.id === chosenModel);
     const chosenDriver = matchedSys ? matchedSys.id : chosenModel;
+    const targetEventId = getEffectivePrinterEventId();
+    const targetEvObj = targetEventId ? (eventsList || []).find(e => e.id === targetEventId) : null;
 
     const res = await fetch('/api/printers/profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        eventId: targetEventId || null,
         name: chosenModel,
         model: chosenModel,
         driverName: chosenDriver,
@@ -4037,7 +4402,9 @@ async function savePrinterSettings() {
     }
 
     localStorage.setItem('pb_printer_settings', JSON.stringify({
+      eventId: targetEventId || null,
       model: chosenModel,
+      driverName: chosenDriver,
       mediaType: chosenMediaType,
       mediaLabel: chosenMediaLabel,
       paperSize: paper,
@@ -4048,7 +4415,8 @@ async function savePrinterSettings() {
       safeMargin: safeMargin
     }));
 
-    alert(`✅ Pengaturan Printer Berhasil Disimpan!\n\n• Printer: ${chosenModel}\n• Jenis Kertas: ${chosenMediaLabel}\n• Ukuran Kertas: ${paper}\n• Mode Eksekusi: ${mode === 'auto' ? 'Otomatis Langsung Cetak' : 'Manual Pilihan Tamu'}\n• Maksimal: ${maxCopies} Lembar\n• Borderless: ${borderless ? 'Aktif' : 'Nonaktif'}\n• Kualitas: ${highDpi ? '300 DPI' : 'Standard'}\n• Jarak Aman Cetak: ${safeMargin}%\n\nSpooler siap memproses antrean cetak!`);
+    const scopeText = targetEvObj ? `\n• Scope Event: ${targetEvObj.name} (Terisolasi)` : '';
+    alert(`✅ Pengaturan Printer Berhasil Disimpan!${scopeText}\n\n• Printer: ${chosenModel}\n• Jenis Kertas: ${chosenMediaLabel}\n• Ukuran Kertas: ${paper}\n• Mode Eksekusi: ${mode === 'auto' ? 'Otomatis Langsung Cetak' : 'Manual Pilihan Tamu'}\n• Maksimal: ${maxCopies} Lembar\n• Borderless: ${borderless ? 'Aktif' : 'Nonaktif'}\n• Kualitas: ${highDpi ? '300 DPI' : 'Standard'}\n• Jarak Aman Cetak: ${safeMargin}%\n\nSpooler siap memproses antrean cetak!`);
   } catch (err) {
     alert(`Gagal menyimpan pengaturan printer: ${err.message}`);
   }
@@ -4059,21 +4427,36 @@ async function loadPrintAgentStatus(isUserTriggered = false) {
   const text = document.getElementById('agentStatusText');
   const pqBadge = document.getElementById('pqAgentBadge');
   const pqDevice = document.getElementById('pqAgentDevice');
+  const scopeBadge = document.getElementById('printerScopeBadge');
   const macLink = document.getElementById('agentDownloadMac');
   const winLink = document.getElementById('agentDownloadWin');
   const winSuiteLink = document.getElementById('btnDownloadWindowsAllInOne');
   const origin = encodeURIComponent(window.location.origin);
+  const targetEventId = getEffectivePrinterEventId();
+  const targetEventObj = targetEventId ? (eventsList || []).find(e => e.id === targetEventId) : null;
+  const targetEventName = targetEventObj?.name || (targetEventId === adminScopedEventId ? adminScopedEventName : '') || '';
+  const eventSuffix = targetEventId ? `&eventId=${encodeURIComponent(targetEventId)}` : '';
+
+  if (scopeBadge) {
+    if (targetEventId) {
+      scopeBadge.style.display = 'inline-block';
+      scopeBadge.textContent = `🎪 Scope Printer & Print Agent: ${targetEventName || targetEventId} (Terisolasi per Event)`;
+    } else {
+      scopeBadge.style.display = 'none';
+    }
+  }
+
   let tokenSuffix = '';
   try {
     const t = localStorage.getItem('pb_admin_token');
     if (t) tokenSuffix = `&token=${encodeURIComponent(t)}`;
   } catch (e) {}
-  if (macLink) macLink.href = `/api/print-agent/download/macos?serverUrl=${origin}${tokenSuffix}`;
-  if (winLink) winLink.href = `/api/print-agent/download/windows?serverUrl=${origin}${tokenSuffix}`;
+  if (macLink) macLink.href = `/api/print-agent/download/macos?serverUrl=${origin}${tokenSuffix}${eventSuffix}`;
+  if (winLink) winLink.href = `/api/print-agent/download/windows?serverUrl=${origin}${tokenSuffix}${eventSuffix}`;
   if (winSuiteLink) {
     const appUrlInput = document.getElementById('appServerUrlInput');
     const targetOrigin = (appUrlInput && appUrlInput.value.trim()) || window.location.origin;
-    winSuiteLink.href = `/api/apps/download/windows-suite?serverUrl=${encodeURIComponent(targetOrigin)}${tokenSuffix}`;
+    winSuiteLink.href = `/api/apps/download/windows-suite?serverUrl=${encodeURIComponent(targetOrigin)}${tokenSuffix}${eventSuffix}`;
   }
 
   try {
@@ -4082,7 +4465,10 @@ async function loadPrintAgentStatus(isUserTriggered = false) {
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 2000);
-      const res = await fetch('/api/print-agent/status', { signal: ctrl.signal, cache: 'no-store' });
+      const statusUrl = targetEventId
+        ? `/api/print-agent/status?eventId=${encodeURIComponent(targetEventId)}`
+        : '/api/print-agent/status';
+      const res = await fetch(statusUrl, { signal: ctrl.signal, cache: 'no-store' });
       clearTimeout(t);
       if (res.ok) st = await res.json();
     } catch (e) {}
@@ -4096,7 +4482,14 @@ async function loadPrintAgentStatus(isUserTriggered = false) {
         if (lRes.ok) {
           const lst = await lRes.json();
           if (lst && lst.ok) {
-            st = { online: true, host: lst.host || 'Laptop Lokal', platform: lst.platform, printers: lst.printers || [] };
+            st = {
+              online: true,
+              host: lst.host || 'Laptop Lokal',
+              platform: lst.platform,
+              printers: lst.printers || [],
+              eventId: lst.eventId || null,
+              eventName: lst.eventName || null
+            };
             localDirect = true;
           }
         }
@@ -4111,6 +4504,7 @@ async function loadPrintAgentStatus(isUserTriggered = false) {
     })();
     const printerModel = savedSettings.model || 'Epson L8050 Series';
     const paperName = savedSettings.paperSize === '2x6' ? '4R (2 Strip 2×6")' : (savedSettings.paperSize || '4R 102×152mm');
+    const agentScopeLabel = st.eventName || (st.eventId ? ((eventsList || []).find(e => e.id === st.eventId)?.name || st.eventId) : '');
 
     if (st.online) {
       if (badge) {
@@ -4121,7 +4515,8 @@ async function loadPrintAgentStatus(isUserTriggered = false) {
       }
       const pCount = (st.printers || []).length;
       const hostName = st.host || (st.platform === 'win32' ? 'PC Windows' : 'MacBook');
-      if (text) text.textContent = `Komputer: ${hostName} (${st.platform === 'win32' ? 'Windows' : 'macOS'}) • ${pCount} printer terbaca • cetak otomatis tanpa popup`;
+      const scopeSuffix = agentScopeLabel ? ` • Khusus Event: ${agentScopeLabel}` : '';
+      if (text) text.textContent = `Komputer: ${hostName} (${st.platform === 'win32' ? 'Windows' : 'macOS'}) • ${pCount} printer terbaca${scopeSuffix} • cetak otomatis tanpa popup`;
 
       if (pqBadge) {
         pqBadge.textContent = localDirect ? '🟢 Print Agent Lokal Terhubung' : '🟢 Print Agent Terhubung';
@@ -4130,7 +4525,7 @@ async function loadPrintAgentStatus(isUserTriggered = false) {
         pqBadge.style.borderColor = 'rgba(39, 174, 96, 0.35)';
       }
       if (pqDevice) {
-        pqDevice.textContent = `${printerModel} • ${hostName} (${pCount} printer terbaca)`;
+        pqDevice.textContent = `${printerModel} • ${hostName} (${pCount} printer terbaca)${scopeSuffix}`;
       }
     } else {
       if (badge) {
@@ -4139,7 +4534,11 @@ async function loadPrintAgentStatus(isUserTriggered = false) {
         badge.style.color = '#b3402f';
         badge.style.borderColor = 'rgba(230, 120, 107, 0.35)';
       }
-      if (text) text.textContent = 'Unduh & jalankan di komputer studio. Sementara itu cetak memakai dialog browser (cadangan).';
+      if (text) {
+        text.textContent = targetEventName
+          ? `Unduh & jalankan Print Agent khusus "${targetEventName}" di laptop venue ini agar cetak tidak bercampur dengan event lain.`
+          : 'Unduh & jalankan di komputer studio. Sementara itu cetak memakai dialog browser (cadangan).';
+      }
 
       if (pqBadge) {
         pqBadge.textContent = '⚪ Mode Dialog Browser';
@@ -4175,7 +4574,7 @@ async function testPrintFromAdmin() {
     const res = await fetch('/api/printers/test-print', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: chosenModel })
+      body: JSON.stringify({ model: chosenModel, eventId: getEffectiveAdminEventId() })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Gagal mengirim test print');
@@ -4204,24 +4603,38 @@ function populateGalleryEventFilter(preferredEventId = null) {
   const filterSelect = document.getElementById('galleryEventFilter');
   if (!filterSelect) return;
 
-  const currentVal = preferredEventId !== null ? preferredEventId : (filterSelect.value || activeKioskEventId || '');
+  const isLockedEventAdmin = !adminIsMaster && Boolean(adminScopedEventId);
+  const currentVal = isLockedEventAdmin
+    ? adminScopedEventId
+    : (preferredEventId !== null ? preferredEventId : (filterSelect.value || activeKioskEventId || ''));
 
-  filterSelect.innerHTML = '<option value="">Semua Event</option>';
-  if (eventsList && eventsList.length > 0) {
-    eventsList.forEach(ev => {
+  filterSelect.innerHTML = isLockedEventAdmin ? '' : '<option value="">Semua Event</option>';
+  const sourceEvents = isLockedEventAdmin
+    ? (eventsList || []).filter(ev => ev.id === adminScopedEventId)
+    : (eventsList || []);
+
+  if (sourceEvents.length > 0) {
+    sourceEvents.forEach(ev => {
       const opt = document.createElement('option');
       opt.value = ev.id;
       opt.textContent = ev.name + (ev.id === activeKioskEventId ? ' ⭐ (Event Aktif)' : '');
       filterSelect.appendChild(opt);
     });
+  } else if (isLockedEventAdmin) {
+    const opt = document.createElement('option');
+    opt.value = adminScopedEventId;
+    opt.textContent = adminScopedEventName || 'Event Ini';
+    filterSelect.appendChild(opt);
   }
+
+  filterSelect.disabled = isLockedEventAdmin;
 
   if (currentVal && Array.from(filterSelect.options).some(o => o.value === currentVal)) {
     filterSelect.value = currentVal;
   } else if (activeKioskEventId && Array.from(filterSelect.options).some(o => o.value === activeKioskEventId)) {
     filterSelect.value = activeKioskEventId;
   } else {
-    filterSelect.value = '';
+    filterSelect.value = isLockedEventAdmin ? adminScopedEventId : '';
   }
 }
 
@@ -5137,31 +5550,66 @@ async function quickPrintPhoto(assetId, existingJobId) {
 let printQueuePollInterval = null;
 let cachedPrintAgentStatus = null;
 
-function populatePrintQueueEventFilter() {
+function populatePrintQueueEventFilter(preferredEventId = null) {
   const selects = [
     document.getElementById('pqTopEventFilter'),
     document.getElementById('pqFilterEvent')
   ].filter(Boolean);
   if (selects.length === 0) return;
-  const currentVal = selects[0].value || (selects[1] && selects[1].value) || '';
+
+  const isLockedEventAdmin = !adminIsMaster && Boolean(adminScopedEventId);
+  const existingVal = selects[0].value || (selects[1] && selects[1].value) || '';
+  const targetVal = isLockedEventAdmin
+    ? adminScopedEventId
+    : (preferredEventId !== null ? preferredEventId : (existingVal || activeKioskEventId || ''));
+
+  const sourceEvents = isLockedEventAdmin
+    ? (eventsList || []).filter(ev => ev.id === adminScopedEventId)
+    : (eventsList || []);
+
   selects.forEach(filterSelect => {
-    filterSelect.innerHTML = '<option value="">Semua Event</option>';
-    if (eventsList && eventsList.length > 0) {
-      eventsList.forEach(ev => {
+    filterSelect.innerHTML = isLockedEventAdmin ? '' : '<option value="">Semua Event</option>';
+    if (sourceEvents.length > 0) {
+      sourceEvents.forEach(ev => {
         const opt = document.createElement('option');
         opt.value = ev.id;
         opt.textContent = ev.name + (ev.id === activeKioskEventId ? ' ⭐ (Aktif)' : '');
         filterSelect.appendChild(opt);
       });
+    } else if (isLockedEventAdmin) {
+      const opt = document.createElement('option');
+      opt.value = adminScopedEventId;
+      opt.textContent = adminScopedEventName || 'Event Ini';
+      filterSelect.appendChild(opt);
     }
-    if (currentVal) filterSelect.value = currentVal;
+    filterSelect.disabled = isLockedEventAdmin;
+    if (targetVal && Array.from(filterSelect.options).some(o => o.value === targetVal)) {
+      filterSelect.value = targetVal;
+    } else if (isLockedEventAdmin) {
+      filterSelect.value = adminScopedEventId;
+    } else {
+      filterSelect.value = '';
+    }
   });
 }
 
 function getSelectedPrintQueueEventId() {
+  if (!adminIsMaster && adminScopedEventId) return adminScopedEventId;
   return document.getElementById('pqTopEventFilter')?.value
     || document.getElementById('pqFilterEvent')?.value
     || '';
+}
+
+function buildPrintJobsApiUrl() {
+  const scopeEv = (!adminIsMaster && adminScopedEventId) ? adminScopedEventId : '';
+  return scopeEv ? `/api/print-jobs?eventId=${encodeURIComponent(scopeEv)}` : '/api/print-jobs';
+}
+
+function getMonitoredPrintEventId() {
+  if (!adminIsMaster && adminScopedEventId) return adminScopedEventId;
+  const selected = getSelectedPrintQueueEventId();
+  if (selected) return selected;
+  return '';
 }
 
 function getEventScopedPrintJobs(jobs) {
@@ -5176,10 +5624,11 @@ function isLocalPrintJob(job) {
 }
 
 function onPrintQueueEventFilterChange(eventId) {
+  const effectiveId = (!adminIsMaster && adminScopedEventId) ? adminScopedEventId : eventId;
   const topSel = document.getElementById('pqTopEventFilter');
   const tblSel = document.getElementById('pqFilterEvent');
-  if (topSel && topSel.value !== eventId) topSel.value = eventId;
-  if (tblSel && tblSel.value !== eventId) tblSel.value = eventId;
+  if (topSel && topSel.value !== effectiveId) topSel.value = effectiveId;
+  if (tblSel && tblSel.value !== effectiveId) tblSel.value = effectiveId;
   updatePrintQueueStats(cachedPrintJobs);
   renderActivePrintBanner(cachedPrintJobs);
   renderPrintQueueTable();
@@ -5205,7 +5654,7 @@ async function refreshPrintQueueSilently() {
   }
   if (Date.now() - lastPrintJobsFetchAt < 3000) return;
   try {
-    const res = await fetch('/api/print-jobs');
+    const res = await fetch(buildPrintJobsApiUrl());
     if (res.ok) {
       lastPrintJobsFetchAt = Date.now();
       const jobs = await res.json();
@@ -5586,7 +6035,7 @@ async function loadPrintJobs(isUserTriggered = false) {
   if (refreshIcon) refreshIcon.style.transform = 'rotate(360deg)';
 
   try {
-    const res = await fetch('/api/print-jobs');
+    const res = await fetch(buildPrintJobsApiUrl());
     if (!res.ok) throw new Error('Gagal mengambil data antrean cetak');
     const jobs = await res.json();
     cachedPrintJobs = jobs || [];
@@ -5960,7 +6409,7 @@ window.cancelAdminPaper5R = cancelAdminPaper5R;
 async function pollGlobalPrintStation() {
   if (document.visibilityState === 'hidden') return;
   try {
-    const res = await fetch('/api/print-jobs');
+    const res = await fetch(buildPrintJobsApiUrl());
     if (!res.ok) return;
     lastPrintJobsFetchAt = Date.now();
     const jobs = await res.json();
@@ -5971,8 +6420,13 @@ async function pollGlobalPrintStation() {
     renderActivePrintBanner(cachedPrintJobs);
     updateTabPrintsTable(cachedPrintJobs);
 
-    // 1. Cek jika ada job 5R menunggu konfirmasi kertas ('awaiting_paper')
-    const awaitingPaperJob = cachedPrintJobs.find(j => j.state === 'awaiting_paper' && !adminPromptedPaperJobIds.has(j.id));
+    const monitorEventId = getMonitoredPrintEventId();
+    const monitoredJobs = monitorEventId
+      ? cachedPrintJobs.filter(j => j.event_id === monitorEventId)
+      : cachedPrintJobs;
+
+    // 1. Cek jika ada job 5R menunggu konfirmasi kertas ('awaiting_paper') khusus event yg dipantau
+    const awaitingPaperJob = monitoredJobs.find(j => j.state === 'awaiting_paper' && !adminPromptedPaperJobIds.has(j.id));
     if (awaitingPaperJob) {
       playPrintStationChime(true);
       openAdminPaperConfirmModal(awaitingPaperJob.id);
@@ -5988,6 +6442,9 @@ async function pollGlobalPrintStation() {
     for (const j of cachedPrintJobs) {
       if (adminSeenJobIds.has(j.id)) continue;
       adminSeenJobIds.add(j.id);
+
+      // Jangan bunyikan bel / auto-print browser untuk event lain yg tidak sedang dipantau
+      if (monitorEventId && j.event_id && j.event_id !== monitorEventId) continue;
 
       const paperInfo = getPrintJobPaperBadge(j);
       if (j.state === 'queued' || j.state === 'processing') {
@@ -6011,8 +6468,12 @@ function initGlobalPrintStationMonitor() {
   (cachedPrintJobs || []).forEach(j => adminSeenJobIds.add(j.id));
   adminInitialScanDone = true;
 
-  // Langsung tampilkan konfirmasi 5R jika saat halaman dibuka memang ada job awaiting_paper
-  const pending5r = (cachedPrintJobs || []).find(j => j.state === 'awaiting_paper' && !adminPromptedPaperJobIds.has(j.id));
+  // Langsung tampilkan konfirmasi 5R jika saat halaman dibuka memang ada job awaiting_paper utk event yg dipantau
+  const monitorEventId = getMonitoredPrintEventId();
+  const monitoredJobs = monitorEventId
+    ? (cachedPrintJobs || []).filter(j => j.event_id === monitorEventId)
+    : (cachedPrintJobs || []);
+  const pending5r = monitoredJobs.find(j => j.state === 'awaiting_paper' && !adminPromptedPaperJobIds.has(j.id));
   if (pending5r) {
     openAdminPaperConfirmModal(pending5r.id);
   }
@@ -6192,12 +6653,14 @@ async function loadAppDownloadInfo(customServerUrl = null) {
       if (btnWinSuite) {
         const appUrlInput = document.getElementById('appServerUrlInput');
         const resolvedUrl = (data && data.targetServerUrl) || (appUrlInput && appUrlInput.value.trim()) || window.location.origin;
+        const targetEv = getEffectivePrinterEventId();
+        const evSuffix = targetEv ? `&eventId=${encodeURIComponent(targetEv)}` : '';
         let tokenSuffix = '';
         try {
           const t = localStorage.getItem('pb_admin_token');
           if (t) tokenSuffix = `&token=${encodeURIComponent(t)}`;
         } catch (e) {}
-        btnWinSuite.href = `/api/apps/download/windows-suite?serverUrl=${encodeURIComponent(resolvedUrl)}${tokenSuffix}`;
+        btnWinSuite.href = `/api/apps/download/windows-suite?serverUrl=${encodeURIComponent(resolvedUrl)}${tokenSuffix}${evSuffix}`;
       }
       if (btnMac) btnMac.href = data.downloads.macos;
       if (btnAndZip) btnAndZip.href = data.downloads.androidZip;
@@ -6466,23 +6929,47 @@ async function populateSalesEventSelectors() {
     } catch (e) {}
   }
 
+  const isLockedEventAdmin = !adminIsMaster && Boolean(adminScopedEventId);
+  const sourceEvents = isLockedEventAdmin
+    ? (eventsList || []).filter(ev => ev.id === adminScopedEventId)
+    : (eventsList || []);
+
   const filterSel = document.getElementById('salesFilterEvent');
   const txSel = document.getElementById('salesTxEventId');
   if (filterSel) {
-    const prev = filterSel.value || 'all';
-    filterSel.innerHTML = '<option value="all">🎪 Semua Event</option>' +
-      (eventsList || []).map(ev => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.name)}</option>`).join('');
-    filterSel.value = Array.from(filterSel.options).some(o => o.value === prev) ? prev : 'all';
+    const prev = filterSel.value || (isLockedEventAdmin ? adminScopedEventId : 'all');
+    if (isLockedEventAdmin) {
+      filterSel.innerHTML = sourceEvents.length > 0
+        ? sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.name)}</option>`).join('')
+        : `<option value="${escapeHtml(adminScopedEventId)}">${escapeHtml(adminScopedEventName || 'Event Ini')}</option>`;
+      filterSel.value = adminScopedEventId;
+      filterSel.disabled = true;
+    } else {
+      filterSel.innerHTML = '<option value="all">🎪 Semua Event</option>' +
+        sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.name)}</option>`).join('');
+      filterSel.disabled = false;
+      filterSel.value = Array.from(filterSel.options).some(o => o.value === prev) ? prev : 'all';
+    }
   }
   if (txSel) {
     const prevTx = txSel.value;
-    txSel.innerHTML = '<option value="">Umum (Tanpa Event)</option>' +
-      (eventsList || []).map(ev => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.name)}</option>`).join('');
-    if (!salesDefaultEventApplied && activeKioskEventId && Array.from(txSel.options).some(o => o.value === activeKioskEventId)) {
-      txSel.value = activeKioskEventId;
+    if (isLockedEventAdmin) {
+      txSel.innerHTML = sourceEvents.length > 0
+        ? sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.name)}</option>`).join('')
+        : `<option value="${escapeHtml(adminScopedEventId)}">${escapeHtml(adminScopedEventName || 'Event Ini')}</option>`;
+      txSel.value = adminScopedEventId;
+      txSel.disabled = true;
       salesDefaultEventApplied = true;
-    } else if (prevTx && Array.from(txSel.options).some(o => o.value === prevTx)) {
-      txSel.value = prevTx;
+    } else {
+      txSel.innerHTML = '<option value="">Umum (Tanpa Event)</option>' +
+        sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.name)}</option>`).join('');
+      txSel.disabled = false;
+      if (!salesDefaultEventApplied && activeKioskEventId && Array.from(txSel.options).some(o => o.value === activeKioskEventId)) {
+        txSel.value = activeKioskEventId;
+        salesDefaultEventApplied = true;
+      } else if (prevTx && Array.from(txSel.options).some(o => o.value === prevTx)) {
+        txSel.value = prevTx;
+      }
     }
   }
 }
@@ -7363,7 +7850,9 @@ function openSpecialGalleryModal(targetSessionId = null, targetEventId = null) {
   modal.style.display = 'flex';
 
   const mainEventSelect = document.getElementById('galleryEventFilter');
-  if (targetEventId !== null && targetEventId !== undefined) {
+  if (!adminIsMaster && adminScopedEventId) {
+    sgState.eventId = adminScopedEventId;
+  } else if (targetEventId !== null && targetEventId !== undefined) {
     sgState.eventId = targetEventId;
   } else if (targetSessionId) {
     sgState.eventId = '';
@@ -7438,12 +7927,15 @@ async function loadSpecialGallerySessions(preferredSessionId = null) {
       }
       renderSpecialGalleryPoses();
       if (posesGrid && eventId) {
+        const showAllBtn = (!adminIsMaster && adminScopedEventId)
+          ? ''
+          : `<button type="button" class="sg-slot-pill" onclick="sgState.eventId=''; loadSpecialGallerySessions();" style="background: var(--coral); color: #fff; border-color: var(--coral);">
+              📂 Tampilkan Semua Event
+            </button>`;
         posesGrid.innerHTML = `
           <div style="grid-column: 1 / -1; text-align: center; font-size: 12px; color: var(--text-muted); padding: 12px; display: flex; flex-direction: column; gap: 8px; align-items: center;">
             <span>Belum ada sesi foto di event ini.</span>
-            <button type="button" class="sg-slot-pill" onclick="sgState.eventId=''; loadSpecialGallerySessions();" style="background: var(--coral); color: #fff; border-color: var(--coral);">
-              📂 Tampilkan Semua Event
-            </button>
+            ${showAllBtn}
           </div>
         `;
       }
@@ -8449,7 +8941,10 @@ async function logoutAdmin() {
     if (window.pbNotify) {
       window.pbNotify.info('Mengunci Dashboard Admin...', { title: 'Keluar' });
     }
-    try { localStorage.removeItem('pb_admin_token'); } catch (e) {}
+    try {
+      localStorage.removeItem('pb_admin_token');
+      localStorage.removeItem('pb_admin_focus_event_id');
+    } catch (e) {}
     await fetch('/api/admin/logout', { method: 'POST' });
   } catch (e) {
     console.error('Logout error:', e);

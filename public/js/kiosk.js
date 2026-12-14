@@ -10,7 +10,14 @@ class KioskEngine {
     this.currentScreen = 'screenWelcome';
     this.tenantId = 'tenant_studiokeren_01';
     const urlParams = new URLSearchParams(window.location.search);
-    this.eventId = urlParams.get('eventId') || localStorage.getItem('pb_active_event_id') || 'event_wedding_dimas_sarah';
+    const urlEventId = (urlParams.get('eventId') || '').trim();
+    if (urlEventId && urlParams.get('lockEvent') === '1') {
+      try { localStorage.setItem('pb_device_locked_event_id', urlEventId); } catch (e) {}
+    }
+    const lockedEventId = (() => {
+      try { return String(localStorage.getItem('pb_device_locked_event_id') || '').trim(); } catch (e) { return ''; }
+    })();
+    this.eventId = urlEventId || lockedEventId || localStorage.getItem('pb_active_event_id') || 'event_wedding_dimas_sarah';
     this.deviceId = 'dev_kiosk_win_01';
     this.guestPass = null;
     this.selectedMode = 'strip'; // 'strip' or 'single'
@@ -255,7 +262,7 @@ class KioskEngine {
       };
 
       if (window.pbOfflineStore) {
-        window.pbOfflineStore.getPendingCount().then((count) => {
+        window.pbOfflineStore.getPendingCount(this.eventId).then((count) => {
           applyGalleryBtn(count);
           if (!badge) return;
           if (isLocal) {
@@ -394,17 +401,23 @@ class KioskEngine {
   }
 
   async fetchPrinterProfile() {
+    const evId = this.eventId || '';
+    const cacheKey = evId ? `pb_printer_profile_cache_${evId}` : 'pb_printer_profile_cache';
     try {
-      const res = await this.fetchWithTimeout('/api/printers/profile', {}, 1800);
+      const url = evId ? `/api/printers/profile?eventId=${encodeURIComponent(evId)}` : '/api/printers/profile';
+      const res = await this.fetchWithTimeout(url, {}, 1800);
       if (res.ok) {
         const profile = await res.json();
-        try { localStorage.setItem('pb_printer_profile_cache', JSON.stringify(profile)); } catch (e) {}
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(profile));
+          localStorage.setItem('pb_printer_profile_cache', JSON.stringify(profile));
+        } catch (e) {}
         this.applyPrinterProfileData(profile);
         return;
       }
     } catch (e) {}
     try {
-      const cached = localStorage.getItem('pb_printer_profile_cache');
+      const cached = localStorage.getItem(cacheKey) || localStorage.getItem('pb_printer_profile_cache');
       if (cached) this.applyPrinterProfileData(JSON.parse(cached));
     } catch (e) {}
   }
@@ -421,11 +434,64 @@ class KioskEngine {
     }
   }
 
+  syncDeviceEventLockUI() {
+    const lockBtn = document.getElementById('btnKioskDeviceEventLock');
+    if (window.MafazaDeviceEventLock && lockBtn) {
+      window.MafazaDeviceEventLock.syncButtonStyle(lockBtn, this.eventData?.name || '');
+    }
+    const brandEl = document.getElementById('kioskBrandTitle');
+    if (brandEl && this.eventData && this.eventData.name) {
+      const isLocked = Boolean(window.MafazaDeviceEventLock && window.MafazaDeviceEventLock.isLocked());
+      brandEl.innerText = isLocked
+        ? `MAFAZA • ${this.eventData.name} 🔒`
+        : `MAFAZA • ${this.eventData.name}`;
+    }
+  }
+
+  openDeviceEventLockModal() {
+    if (!window.MafazaDeviceEventLock) return;
+    window.MafazaDeviceEventLock.open({
+      currentEventId: this.eventId || '',
+      currentEventName: (this.eventData && this.eventData.name) || '',
+      onApplied: async ({ locked, event }) => {
+        this.selectedTemplate = null;
+        this.templates = [];
+        if (locked && event && event.id) {
+          this.eventId = event.id;
+        }
+        await this.fetchEventConfig();
+        await Promise.allSettled([
+          this.fetchTemplates(),
+          this.fetchPrinterProfile()
+        ]);
+        if (this.currentScreen === 'screenTemplate') {
+          this.renderTemplateSelection('all');
+        }
+        if (window.pbOfflineStore) window.pbOfflineStore.notifyChange();
+        this.showToast(
+          locked
+            ? `🔒 Perangkat terkunci ke Event "${(event && event.name) || this.eventData?.name || this.eventId}"`
+            : `🔓 Kunci dilepas — mengikuti Event Utama "${this.eventData?.name || ''}"`,
+          locked ? '🔒' : '🌐',
+          3600
+        );
+      }
+    });
+  }
+
   async fetchEventConfig() {
     try {
       const urlParams = new URLSearchParams(window.location.search);
-      const paramEventId = urlParams.get('eventId');
-      if (!paramEventId) {
+      const paramEventId = (urlParams.get('eventId') || '').trim();
+      const lockedEventId = (() => {
+        try { return String(localStorage.getItem('pb_device_locked_event_id') || '').trim(); } catch (e) { return ''; }
+      })();
+
+      if (paramEventId) {
+        this.eventId = paramEventId;
+      } else if (lockedEventId) {
+        this.eventId = lockedEventId;
+      } else {
         try {
           const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
           if (activeRes.ok) {
@@ -438,23 +504,40 @@ class KioskEngine {
         } catch (err) {}
       }
 
-      const res = await this.fetchWithTimeout(`/api/events/${this.eventId}`, {}, 2000);
+      let res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+      // Jika event terkunci sudah dihapus di server (404), otomatis lepas kunci & fallback ke event aktif utama
+      if (res.status === 404 && lockedEventId && !paramEventId) {
+        try {
+          localStorage.removeItem('pb_device_locked_event_id');
+          localStorage.removeItem('pb_device_locked_event_name');
+        } catch (e) {}
+        const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+        if (activeRes.ok) {
+          const activeData = await activeRes.json();
+          if (activeData.activeEventId) {
+            this.eventId = activeData.activeEventId;
+            res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+          }
+        }
+      }
       if (res.ok) {
         this.eventData = await res.json();
+        if (this.eventData && this.eventData.name && lockedEventId && this.eventId === lockedEventId) {
+          try { localStorage.setItem('pb_device_locked_event_name', this.eventData.name); } catch (e) {}
+        }
         if (this.eventData && window.pbOfflineStore) {
           window.pbOfflineStore.cacheConfig('event_' + this.eventId, this.eventData);
         }
         this.eventConfig = this.eventData.config || {};
         this.updateLocalModeUI();
-    this.replenishGuestPassPool(20).catch(() => {});
+        this.replenishGuestPassPool(20).catch(() => {});
         if (this.eventConfig.shotsCount) {
           this.totalPosesRequired = parseInt(this.eventConfig.shotsCount) || 3;
         }
         if (this.eventData && this.eventData.name) {
           document.title = `Mafaza — ${this.eventData.name}`;
-          const brandEl = document.getElementById('kioskBrandTitle');
-          if (brandEl) brandEl.innerText = `MAFAZA • ${this.eventData.name}`;
         }
+        this.syncDeviceEventLockUI();
         this.applyKioskWelcomeText();
         this.applyKioskBackground();
         this.syncDefaultEventPhotoFilter(false);
@@ -472,9 +555,8 @@ class KioskEngine {
           }
           if (this.eventData && this.eventData.name) {
             document.title = `Mafaza — ${this.eventData.name}`;
-            const brandEl = document.getElementById('kioskBrandTitle');
-            if (brandEl) brandEl.innerText = `MAFAZA • ${this.eventData.name}`;
           }
+          this.syncDeviceEventLockUI();
           this.applyKioskWelcomeText();
           this.applyKioskBackground();
           this.syncDefaultEventPhotoFilter(false);
@@ -482,6 +564,7 @@ class KioskEngine {
           this.renderStepProgressBars();
         }
       }
+      this.syncDeviceEventLockUI();
     }
   }
 
@@ -1446,8 +1529,14 @@ class KioskEngine {
     if (!window.MafazaEventGalleryViewer) return;
     window.MafazaEventGalleryViewer.open({
       eventId: this.eventId || null,
+      eventName: (this.eventData && this.eventData.name) || null,
       onToast: (msg, icon, ms) => this.showToast(msg, icon, ms)
     });
+  }
+
+  openLocalGalleryModal() {
+    if (!window.pbOfflineStore || typeof window.pbOfflineStore.openLocalGallery !== 'function') return;
+    window.pbOfflineStore.openLocalGallery(this.eventId || null, (this.eventData && this.eventData.name) || null);
   }
 
   returnToCameraFromPreview() {
@@ -6775,7 +6864,14 @@ async function verifyOperatorPin() {
     clearTimeout(timer);
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.valid) {
-      window.location.href = '/admin?tab=photos';
+      try {
+        if (data.token) localStorage.setItem('pb_admin_token', data.token);
+        if (data.scopedEventId) localStorage.setItem('pb_admin_focus_event_id', data.scopedEventId);
+      } catch (e) {}
+      const targetUrl = data.scopedEventId
+        ? `/admin?tab=photos&event=${encodeURIComponent(data.scopedEventId)}`
+        : '/admin?tab=photos';
+      window.location.href = targetUrl;
       return;
     }
     alert(data.error || 'Password Admin / PIN Operator salah!');

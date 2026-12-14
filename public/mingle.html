@@ -1091,12 +1091,13 @@
 
         <div class="mingle-topbar-actions">
           <span id="mingleCamStatusPill" class="mingle-status-pill offline">⏳ Memeriksa kamera...</span>
+          <button type="button" id="btnMingleDeviceEventLock" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800; border-color: #D4A754; color: #7B482E;" onclick="mingle.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini">🎪 Event</button>
           <button type="button" id="btnMingleEventPhotos" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800; border-color: #7B482E; color: #7B482E;" onclick="mingle.openEventPhotosModal()">🖼️ Hasil Foto</button>
-          <button type="button" id="btnMingleOfflineGallery" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery()">📂 Antrean Offline</button>
+          <button type="button" id="btnMingleOfflineGallery" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(mingle.eventId, mingle.eventName)">📂 Antrean Offline</button>
           <button type="button" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px;" onclick="mingle.refreshAll()">🔄 Refresh</button>
           <button type="button" id="btnMingleHardReload" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800;" onclick="window.pbHardReloadApp && window.pbHardReloadApp(this)" title="Muat Ulang Bersih (setara Ctrl+Shift+R)">⚡ Hard Refresh</button>
           <button type="button" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px;" onclick="mingle.toggleFullScreen()">⛶ Layar Penuh</button>
-          <a href="/kiosk?fullscreen=1" class="btn btn-coral" style="padding: 7px 14px; font-size: 12px; text-decoration: none;">🖥️ Mode Kiosk</a>
+          <a id="linkMingleToKioskTop" href="/kiosk?fullscreen=1" class="btn btn-coral" style="padding: 7px 14px; font-size: 12px; text-decoration: none;">🖥️ Mode Kiosk</a>
         </div>
       </header>
 
@@ -1111,10 +1112,13 @@
 
         <div class="mingle-welcome-top-right">
           <span id="mingleWelcomeCamPill" class="mingle-status-pill offline" style="background: var(--cream-card); box-shadow: 0 4px 12px rgba(123,72,46,0.12);">📷 Mode Kamera Tablet</span>
+          <button type="button" id="btnMingleWelcomeDeviceEventLock" onclick="mingle.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #D4A754; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
+            🎪 Event
+          </button>
           <button type="button" id="btnMingleWelcomeEventPhotos" onclick="mingle.openEventPhotosModal()" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #7B482E; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
             🖼️ Hasil Foto
           </button>
-          <button type="button" id="btnMingleWelcomeOfflineGallery" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery()" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
+          <button type="button" id="btnMingleWelcomeOfflineGallery" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(mingle.eventId, mingle.eventName)" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
             📂 Antrean Offline
           </button>
           <button type="button" id="btnMingleWelcomeHardReload" onclick="window.pbHardReloadApp && window.pbHardReloadApp(this)" title="Muat Ulang Bersih (setara Ctrl+Shift+R)" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
@@ -1123,7 +1127,7 @@
           <button type="button" onclick="mingle.toggleFullScreen()" style="background: var(--cream-card); padding: 8px 16px; border-radius: var(--radius-pill); border: 2px solid var(--coral); font-size: 13px; font-weight: 800; color: var(--coral); cursor: pointer; box-shadow: 0 4px 12px rgba(230,120,107,0.18);">
             ⛶ Layar Penuh
           </button>
-          <a href="/kiosk?fullscreen=1" style="background: var(--cream-card); padding: 8px 16px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 700; color: var(--caramel-brown); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
+          <a id="linkMingleToKioskWelcome" href="/kiosk?fullscreen=1" style="background: var(--cream-card); padding: 8px 16px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 700; color: var(--caramel-brown); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
             🖥️ Mode Kiosk
           </a>
         </div>
@@ -1601,10 +1605,10 @@
   </div>
 
   <script src="/js/notify.js?v=warm-retro-v3.5"></script>
-  <script src="/js/offline-store.js?v=1.7"></script>
-  <script src="/js/event-gallery-viewer.js?v=1.0"></script>
-  <script src="/js/print-client.js?v=1.8"></script>
+  <script src="/js/offline-store.js?v=1.8"></script>
+  <script src="/js/event-gallery-viewer.js?v=1.1"></script>
+  <script src="/js/print-client.js?v=1.9"></script>
   <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/mingle.js?v=4.1"></script>
+  <script src="/js/mingle.js?v=4.1.1"></script>
 </body>
 </html>

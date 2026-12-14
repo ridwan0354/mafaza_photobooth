@@ -223,10 +223,11 @@
       });
     },
 
-    // 3. Hitung jumlah sesi offline yang antre
-    async getPendingCount() {
+    // 3. Hitung jumlah sesi offline yang antre (opsional difilter per event)
+    async getPendingCount(eventId = null) {
       const pending = await this.getPendingSessions();
-      return pending.length;
+      if (!eventId) return pending.length;
+      return pending.filter(s => !s.eventId || s.eventId === eventId).length;
     },
 
     // 4. Hapus sesi setelah sukses sinkronisasi
@@ -659,6 +660,7 @@
         const list = raw ? JSON.parse(raw) : [];
         const entry = {
           id: session.id,
+          eventId: session.eventId || null,
           syncedAt: Date.now(),
           createdAt: session.createdAt || Date.now(),
           mode: session.mode || 'single',
@@ -745,7 +747,7 @@
         <div style="background:#FFFDF9;border:2px solid #EAD8C7;border-radius:24px;width:min(96vw,880px);max-height:90dvh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.45);font-family:inherit;color:#381E11;" onclick="event.stopPropagation()">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1.5px solid #EAD8C7;background:#FFF7EB;flex-wrap:wrap;">
             <div>
-              <h3 style="margin:0;font-size:18px;font-weight:800;color:#7B482E;">📂 Galeri Foto Lokal &amp; Antrean Offline</h3>
+              <h3 id="pbOfflineGalleryTitle" style="margin:0;font-size:18px;font-weight:800;color:#7B482E;">📂 Galeri Foto Lokal &amp; Antrean Offline</h3>
               <div id="pbOfflineGalleryNetStatus" style="font-size:12px;font-weight:700;margin-top:3px;color:#6E584B;">Memeriksa...</div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -776,8 +778,16 @@
       };
     },
 
-    async openLocalGallery() {
+    async openLocalGallery(eventId = null, eventName = null) {
+      this._galleryFilterEventId = eventId || null;
+      this._galleryFilterEventName = eventName || null;
       this._ensureGalleryModalDom();
+      const titleEl = document.getElementById('pbOfflineGalleryTitle');
+      if (titleEl) {
+        titleEl.textContent = this._galleryFilterEventName
+          ? `📂 Galeri Lokal — ${this._galleryFilterEventName}`
+          : '📂 Galeri Foto Lokal & Antrean Offline';
+      }
       const modal = document.getElementById('pbLocalOfflineGalleryModal');
       if (modal) modal.style.display = 'flex';
       this._galleryOpen = true;
@@ -976,9 +986,16 @@
       const isOnline = navigator.onLine !== false;
       const isLocalMode = this.isLocalDirectMode();
       const isLocalPrintOnly = this.isLocalPrintOnlyMode();
-      const pending = await this.getPendingSessions();
+      const filterEventId = this._galleryFilterEventId || null;
+      const allPending = await this.getPendingSessions();
+      const pending = filterEventId
+        ? allPending.filter(s => !s.eventId || s.eventId === filterEventId)
+        : allPending;
       pending.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      const history = this.getRecentSyncedHistory();
+      const allHistory = this.getRecentSyncedHistory();
+      const history = filterEventId
+        ? allHistory.filter(h => !h.eventId || h.eventId === filterEventId)
+        : allHistory;
 
       if (!isOnline) {
         netEl.innerHTML = `<span style="color:#B93829;">⚡ Tanpa Internet (Offline) · ${pending.length} foto aman tersimpan di perangkat</span>`;

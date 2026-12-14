@@ -56,15 +56,36 @@
   }
 
   let cachedProfile = null;
+  let cachedProfileEventKey = null;
+  function resolveClientEventId() {
+    try {
+      if (window.kiosk && window.kiosk.eventId) return String(window.kiosk.eventId);
+      if (window.mingle && window.mingle.eventId) return String(window.mingle.eventId);
+      if (typeof window.getEffectiveAdminEventId === 'function') {
+        const aev = window.getEffectiveAdminEventId();
+        if (aev) return String(aev);
+      }
+      const locked = localStorage.getItem('pb_device_locked_event_id');
+      if (locked) return locked;
+      const params = new URLSearchParams(window.location.search);
+      const qEv = params.get('eventId') || params.get('event');
+      if (qEv) return qEv;
+    } catch (e) {}
+    return '';
+  }
+
   async function getProfile() {
-    if (cachedProfile) return cachedProfile;
+    const evId = resolveClientEventId();
+    const cacheKey = evId ? `pb_printer_profile_cache_${evId}` : 'pb_printer_profile_cache';
+    if (cachedProfile && cachedProfileEventKey === cacheKey) return cachedProfile;
     try {
       const localMode = localStorage.getItem('pb_kiosk_local_mode') === 'true';
-      const lsCache = localStorage.getItem('pb_printer_profile_cache');
+      const lsCache = localStorage.getItem(cacheKey) || localStorage.getItem('pb_printer_profile_cache');
       if (lsCache) {
         const parsed = JSON.parse(lsCache);
         if (localMode || !navigator.onLine) {
           cachedProfile = parsed;
+          cachedProfileEventKey = cacheKey;
           return cachedProfile;
         }
       }
@@ -72,16 +93,24 @@
       const timer = setTimeout(() => ctrl.abort(), 900);
       const token = localStorage.getItem('pb_admin_token');
       const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
-      const res = await fetch('/api/printers/profile', { signal: ctrl.signal, headers });
+      const url = evId ? `/api/printers/profile?eventId=${encodeURIComponent(evId)}` : '/api/printers/profile';
+      const res = await fetch(url, { signal: ctrl.signal, headers });
       clearTimeout(timer);
       if (res.ok) {
         cachedProfile = await res.json();
-        try { localStorage.setItem('pb_printer_profile_cache', JSON.stringify(cachedProfile)); } catch (e) {}
+        cachedProfileEventKey = cacheKey;
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(cachedProfile));
+          localStorage.setItem('pb_printer_profile_cache', JSON.stringify(cachedProfile));
+        } catch (e) {}
       }
     } catch (e) {
       try {
-        const lsCache = localStorage.getItem('pb_printer_profile_cache');
-        if (lsCache) cachedProfile = JSON.parse(lsCache);
+        const lsCache = localStorage.getItem(cacheKey) || localStorage.getItem('pb_printer_profile_cache');
+        if (lsCache) {
+          cachedProfile = JSON.parse(lsCache);
+          cachedProfileEventKey = cacheKey;
+        }
       } catch (err) {}
     }
     return cachedProfile;
@@ -370,17 +399,22 @@
   function readLocalPrinterOptions() {
     let savedSettings = {};
     let profCache = cachedProfile || {};
+    const evId = resolveClientEventId();
     try { savedSettings = JSON.parse(localStorage.getItem('pb_printer_settings') || '{}'); } catch (e) {}
     try {
       if (!profCache || !profCache.settings) {
-        profCache = JSON.parse(localStorage.getItem('pb_printer_profile_cache') || '{}');
+        const rawProf = (evId && localStorage.getItem(`pb_printer_profile_cache_${evId}`))
+          || localStorage.getItem('pb_printer_profile_cache')
+          || '{}';
+        profCache = JSON.parse(rawProf);
       }
     } catch (e) {}
     const profSettings = profCache.settings || {};
+    const hasLocalPrinter = Boolean(savedSettings && savedSettings.model);
     return {
-      printerName: savedSettings.model || profCache.name || '',
-      driverName: profCache.driverName || savedSettings.model || '',
-      mediaType: savedSettings.mediaType || profCache.mediaType || 'photographic-glossy',
+      printerName: hasLocalPrinter ? savedSettings.model : (profCache.name || ''),
+      driverName: hasLocalPrinter ? (savedSettings.driverName || savedSettings.model) : (profCache.driver_name || profCache.driverName || ''),
+      mediaType: (savedSettings && savedSettings.mediaType) || profCache.media_type || profCache.mediaType || 'photographic-glossy',
       borderless: savedSettings.borderless !== undefined ? Boolean(savedSettings.borderless) : (profSettings.borderless !== false),
       highDpi: savedSettings.highDpi !== undefined ? Boolean(savedSettings.highDpi) : (profSettings.highDpi !== false)
     };

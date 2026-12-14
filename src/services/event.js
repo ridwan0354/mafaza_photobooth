@@ -3,6 +3,71 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db } from '../db/database.js';
 
+export function getMasterAdminPassword() {
+  return (process.env.MASTER_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || '99313354').trim();
+}
+
+export function normalizeAccessCode(raw) {
+  if (raw === undefined || raw === null) return '';
+  return String(raw).trim();
+}
+
+export function validateEventAccessCode(tenantId, rawCode, { excludeEventId = null, allowEmpty = false } = {}) {
+  const code = normalizeAccessCode(rawCode);
+  if (!code) {
+    if (allowEmpty) return null;
+    throw new Error('Kode rahasia akses event wajib diisi (minimal 4 karakter).');
+  }
+  if (code.length < 4 || code.length > 32) {
+    throw new Error('Kode rahasia event harus terdiri dari 4 sampai 32 karakter.');
+  }
+  if (/\s/.test(code)) {
+    throw new Error('Kode rahasia event tidak boleh mengandung spasi.');
+  }
+  const master = getMasterAdminPassword();
+  if (master && code === master) {
+    throw new Error('Kode rahasia event tidak boleh sama dengan Kode Master/Owner.');
+  }
+  const existing = excludeEventId
+    ? db.prepare('SELECT id, name FROM events WHERE tenant_id = ? AND access_code = ? AND id != ?').get(tenantId, code, excludeEventId)
+    : db.prepare('SELECT id, name FROM events WHERE tenant_id = ? AND access_code = ?').get(tenantId, code);
+  if (existing) {
+    throw new Error(`Kode rahasia "${code}" sudah dipakai oleh event "${existing.name}". Buat kode baru yang berbeda.`);
+  }
+  return code;
+}
+
+export function generateUniqueAccessCode(tenantId) {
+  const master = getMasterAdminPassword();
+  for (let i = 0; i < 30; i++) {
+    const num = String(100000 + crypto.randomInt(0, 900000));
+    if (num === master) continue;
+    const clash = db.prepare('SELECT id FROM events WHERE tenant_id = ? AND access_code = ?').get(tenantId, num);
+    if (!clash) return num;
+  }
+  return 'EV' + crypto.randomBytes(3).toString('hex').toUpperCase();
+}
+
+export function findEventByAccessCode(rawCode, tenantId = null) {
+  const input = normalizeAccessCode(rawCode);
+  if (!input) return null;
+  const rows = tenantId
+    ? db.prepare("SELECT * FROM events WHERE tenant_id = ? AND access_code IS NOT NULL AND access_code != ''").all(tenantId)
+    : db.prepare("SELECT * FROM events WHERE access_code IS NOT NULL AND access_code != ''").all();
+  const bufIn = Buffer.from(input, 'utf8');
+  for (const row of rows) {
+    const candidate = normalizeAccessCode(row.access_code);
+    const bufCand = Buffer.from(candidate, 'utf8');
+    if (bufCand.length > 0 && bufIn.length === bufCand.length && crypto.timingSafeEqual(bufIn, bufCand)) {
+      return {
+        ...row,
+        config: JSON.parse(row.config_json || '{}')
+      };
+    }
+  }
+  return null;
+}
+
 export function getEvents(tenantId) {
   return db.prepare('SELECT * FROM events WHERE tenant_id = ? ORDER BY created_at DESC').all(tenantId).map(e => ({
     ...e,
@@ -86,9 +151,34 @@ export function createEvent(tenantId, data) {
     }
   };
 
+  const hasExplicitAccessCode = (data.accessCode !== undefined || data.access_code !== undefined);
+  const rawAccessCode = data.accessCode !== undefined ? data.accessCode : data.access_code;
+  const accessCode = hasExplicitAccessCode
+    ? validateEventAccessCode(tenantId, rawAccessCode, { allowEmpty: false })
+    : generateUniqueAccessCode(tenantId);
+
+  // Pastikan Event Utama Global sudah terpancang ke event lama sebelum event paralel baru disisipkan
+  try {
+    const tenantRow = db.prepare('SELECT brand_config_json FROM tenants WHERE id = ?').get(tenantId);
+    if (tenantRow) {
+      let cfg = {};
+      try { cfg = JSON.parse(tenantRow.brand_config_json || '{}') || {}; } catch (e) { cfg = {}; }
+      const pinnedExists = cfg.activeEventId
+        ? db.prepare('SELECT id FROM events WHERE id = ? AND tenant_id = ?').get(cfg.activeEventId, tenantId)
+        : null;
+      if (!pinnedExists) {
+        const prevLatest = db.prepare('SELECT id FROM events WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1').get(tenantId);
+        if (prevLatest) {
+          cfg.activeEventId = prevLatest.id;
+          db.prepare('UPDATE tenants SET brand_config_json = ? WHERE id = ?').run(JSON.stringify(cfg), tenantId);
+        }
+      }
+    }
+  } catch (e) {}
+
   db.prepare(`
-    INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone, config_version, config_json)
-    VALUES (?, ?, ?, ?, ?, 'active', ?, 1, ?)
+    INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone, config_version, config_json, access_code)
+    VALUES (?, ?, ?, ?, ?, 'active', ?, 1, ?, ?)
   `).run(
     eventId,
     tenantId,
@@ -96,7 +186,8 @@ export function createEvent(tenantId, data) {
     startsAt,
     endsAt,
     timezone,
-    JSON.stringify(defaultConfig)
+    JSON.stringify(defaultConfig),
+    accessCode
   );
 
   return getEventById(eventId, tenantId);
@@ -106,28 +197,37 @@ export function updateEventConfig(eventId, tenantId, newConfig) {
   const current = getEventById(eventId, tenantId);
   if (!current) throw new Error('Event tidak ditemukan');
 
-  const mergedConfig = { ...current.config, ...newConfig };
+  const safeIncoming = { ...(newConfig || {}) };
+  let nextAccessCode = current.access_code || null;
+  if (safeIncoming.accessCode !== undefined || safeIncoming.access_code !== undefined) {
+    const rawCode = safeIncoming.accessCode !== undefined ? safeIncoming.accessCode : safeIncoming.access_code;
+    nextAccessCode = validateEventAccessCode(tenantId, rawCode, { excludeEventId: eventId, allowEmpty: false });
+    delete safeIncoming.accessCode;
+    delete safeIncoming.access_code;
+  }
+
+  const mergedConfig = { ...current.config, ...safeIncoming };
   const newVersion = current.config_version + 1;
-  const timezone = newConfig.timezone || current.timezone || 'Asia/Makassar';
+  const timezone = safeIncoming.timezone || current.timezone || 'Asia/Makassar';
 
   let startsAt = current.starts_at;
   let endsAt = current.ends_at;
-  if (newConfig.eventDate || newConfig.eventTime) {
-    const eDate = newConfig.eventDate || (current.starts_at ? current.starts_at.split(' ')[0] : new Date().toISOString().split('T')[0]);
-    const eTime = newConfig.eventTime || '08:00';
+  if (safeIncoming.eventDate || safeIncoming.eventTime) {
+    const eDate = safeIncoming.eventDate || (current.starts_at ? current.starts_at.split(' ')[0] : new Date().toISOString().split('T')[0]);
+    const eTime = safeIncoming.eventTime || '08:00';
     startsAt = `${eDate} ${eTime}:00`;
     endsAt = `${eDate} 23:59:59`;
   }
 
   // Sinkronkan autoDeleteAt & pembaruan masa berlaku ke semua guest_passes pada event ini
-  if (newConfig.galleryExpiryMode === 'forever' || newConfig.galleryExpiry === 'forever') {
+  if (safeIncoming.galleryExpiryMode === 'forever' || safeIncoming.galleryExpiry === 'forever') {
     mergedConfig.autoDeleteAt = null;
     db.prepare("UPDATE guest_passes SET expires_at = NULL WHERE event_id = ?").run(eventId);
-  } else if (newConfig.galleryExpiryDate) {
-    mergedConfig.autoDeleteAt = `${newConfig.galleryExpiryDate}T23:59:59.000Z`;
-    db.prepare("UPDATE guest_passes SET expires_at = ? WHERE event_id = ?").run(`${newConfig.galleryExpiryDate} 23:59:59`, eventId);
-  } else if (newConfig.galleryExpiryDays !== undefined && newConfig.galleryExpiryDays !== null && newConfig.galleryExpiryDays !== '') {
-    const days = parseInt(newConfig.galleryExpiryDays, 10);
+  } else if (safeIncoming.galleryExpiryDate) {
+    mergedConfig.autoDeleteAt = `${safeIncoming.galleryExpiryDate}T23:59:59.000Z`;
+    db.prepare("UPDATE guest_passes SET expires_at = ? WHERE event_id = ?").run(`${safeIncoming.galleryExpiryDate} 23:59:59`, eventId);
+  } else if (safeIncoming.galleryExpiryDays !== undefined && safeIncoming.galleryExpiryDays !== null && safeIncoming.galleryExpiryDays !== '') {
+    const days = parseInt(safeIncoming.galleryExpiryDays, 10);
     if (Number.isFinite(days) && days > 0) {
       const baseStr = endsAt || current.starts_at || current.created_at || new Date().toISOString();
       const baseDate = new Date(baseStr);
@@ -141,9 +241,9 @@ export function updateEventConfig(eventId, tenantId, newConfig) {
 
   db.prepare(`
     UPDATE events
-    SET config_json = ?, config_version = ?, timezone = ?, starts_at = ?, ends_at = ?
+    SET config_json = ?, config_version = ?, timezone = ?, starts_at = ?, ends_at = ?, access_code = ?
     WHERE id = ? AND tenant_id = ?
-  `).run(JSON.stringify(mergedConfig), newVersion, timezone, startsAt, endsAt, eventId, tenantId);
+  `).run(JSON.stringify(mergedConfig), newVersion, timezone, startsAt, endsAt, nextAccessCode, eventId, tenantId);
 
   return getEventById(eventId, tenantId);
 }

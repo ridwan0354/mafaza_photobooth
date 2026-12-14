@@ -311,9 +311,13 @@ export function normalizePrintSettings(input = {}) {
   };
 }
 
-export function savePrinterProfile(tenantId, data) {
+export function savePrinterProfile(tenantId, data, eventId = null) {
   const { name, model, driverName, paperSizes, mediaType, settings } = data;
-  const existing = db.prepare('SELECT * FROM printer_profiles WHERE tenant_id = ? AND is_default = 1').get(tenantId);
+  const scopedEv = (eventId && String(eventId).trim()) ? String(eventId).trim() : null;
+  const existing = scopedEv
+    ? db.prepare('SELECT * FROM printer_profiles WHERE tenant_id = ? AND event_id = ?').get(tenantId, scopedEv)
+    : db.prepare('SELECT * FROM printer_profiles WHERE tenant_id = ? AND event_id IS NULL AND is_default = 1').get(tenantId)
+      || db.prepare('SELECT * FROM printer_profiles WHERE tenant_id = ? AND is_default = 1').get(tenantId);
 
   // Ukuran kertas utama diambil dari settings.paperSize, atau elemen pertama paperSizes (kompatibel versi lama)
   const normalized = normalizePrintSettings({
@@ -343,23 +347,26 @@ export function savePrinterProfile(tenantId, data) {
       settingsJson,
       existing.id
     );
-    return { ...existing, name: finalName, model: finalModel, driver_name: finalDriver, paperSizes, media_type: finalMediaType, settings: normalized };
+    return { ...existing, event_id: scopedEv || existing.event_id || null, name: finalName, model: finalModel, driver_name: finalDriver, paperSizes, media_type: finalMediaType, settings: normalized };
   } else {
     const id = 'printer_' + crypto.randomBytes(6).toString('hex');
+    const isDef = scopedEv ? 0 : 1;
     db.prepare(`
-      INSERT INTO printer_profiles (id, tenant_id, name, model, driver_name, paper_sizes_json, media_type, is_default, settings_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+      INSERT INTO printer_profiles (id, tenant_id, event_id, name, model, driver_name, paper_sizes_json, media_type, is_default, settings_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       tenantId,
+      scopedEv,
       finalName,
       finalModel,
       finalDriver,
       paperSizesJson,
       finalMediaType,
+      isDef,
       settingsJson
     );
-    return { id, tenantId, name: finalName, model: finalModel, driver_name: finalDriver, paperSizes, media_type: finalMediaType, is_default: 1, settings: normalized };
+    return { id, tenantId, event_id: scopedEv, name: finalName, model: finalModel, driver_name: finalDriver, paperSizes, media_type: finalMediaType, is_default: isDef, settings: normalized };
   }
 }
 
@@ -378,9 +385,18 @@ export function getPrinterProfiles(tenantId) {
   });
 }
 
-export function getActivePrintProfile(tenantId) {
+export function getActivePrintProfile(tenantId, eventId = null) {
   const profiles = getPrinterProfiles(tenantId);
-  return profiles.find(p => p.is_default === 1) || profiles[0] || null;
+  const scopedEv = (eventId && String(eventId).trim()) ? String(eventId).trim() : null;
+  if (scopedEv) {
+    const eventProfile = profiles.find(p => p.event_id === scopedEv);
+    if (eventProfile) return eventProfile;
+  }
+  return profiles.find(p => !p.event_id && p.is_default === 1)
+    || profiles.find(p => p.is_default === 1)
+    || profiles.find(p => !p.event_id)
+    || profiles[0]
+    || null;
 }
 
 function is5rPaperSize(paperSize) {
@@ -398,8 +414,8 @@ function formatPaperLabel(paperSize) {
 }
 
 // Opsi lengkap yang dipakai mencetak (disimpan di job agar cetak ulang tetap konsisten)
-export function buildPrintOptions(tenantId, copies = 1, paperSizeOverride = null) {
-  const profile = getActivePrintProfile(tenantId);
+export function buildPrintOptions(tenantId, copies = 1, paperSizeOverride = null, eventId = null) {
+  const profile = getActivePrintProfile(tenantId, eventId);
   const settings = normalizePrintSettings(profile?.settings || {});
   const chosenPaperSize = (paperSizeOverride && String(paperSizeOverride).trim())
     ? String(paperSizeOverride).trim()
@@ -427,7 +443,56 @@ export function buildPrintOptions(tenantId, copies = 1, paperSizeOverride = null
 // ==========================================
 const AGENT_ONLINE_WINDOW_MS = 65000;
 const AGENT_JOB_MAX_AGE_MIN = 15;
-const agentSeen = new Map(); // tenantId -> { at, host, platform, printers }
+const agentSeen = new Map(); // tenantId -> Map<scopeKey ('default' | 'event:<id>'), { at, host, platform, printers, canClaim, eventId }>
+
+function getTenantAgentScopeMap(tenantId, createIfMissing = false) {
+  let map = agentSeen.get(tenantId);
+  if (!map && createIfMissing) {
+    map = new Map();
+    agentSeen.set(tenantId, map);
+  }
+  return map || null;
+}
+
+function getTenantGlobalActiveEventId(tenantId) {
+  try {
+    const t = db.prepare('SELECT brand_config_json FROM tenants WHERE id = ?').get(tenantId);
+    if (t && t.brand_config_json) {
+      const cfg = JSON.parse(t.brand_config_json);
+      if (cfg && cfg.activeEventId) return String(cfg.activeEventId).trim();
+    }
+    const latest = db.prepare('SELECT id FROM events WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1').get(tenantId);
+    return latest ? latest.id : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Tentukan apakah event ini terisolasi dari Print Agent legacy (tanpa eventId):
+ * - True jika ada Print Agent khusus yang terdaftar untuk eventId ini, ATAU
+ * - True jika event ini bukan Event Aktif Utama dan memiliki kode akses sendiri (event paralel baru).
+ * Menjamin Print Agent lama (mis. Event 1 yang sedang live) tidak pernah mencuri antrean Event 2!
+ */
+export function isEventIsolatedFromDefaultAgent(tenantId, eventId) {
+  const cleanEv = eventId ? String(eventId).trim() : null;
+  if (!cleanEv) return false;
+  const scopeMap = getTenantAgentScopeMap(tenantId, false);
+  if (scopeMap && scopeMap.has(`event:${cleanEv}`)) {
+    return true;
+  }
+  const activeEventId = getTenantGlobalActiveEventId(tenantId);
+  if (activeEventId && cleanEv === activeEventId) {
+    return false;
+  }
+  try {
+    const ev = db.prepare('SELECT access_code FROM events WHERE id = ? AND tenant_id = ?').get(cleanEv, tenantId);
+    if (ev && ev.access_code && String(ev.access_code).trim()) {
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
 
 export function getOrCreateAgentKey(tenantId) {
   const row = db.prepare('SELECT agent_key FROM tenants WHERE id = ?').get(tenantId);
@@ -452,7 +517,10 @@ export function findTenantByAgentKey(key) {
 }
 
 export function touchAgent(tenantId, info = {}) {
-  const existing = agentSeen.get(tenantId);
+  const boundEventId = info.eventId ? String(info.eventId).trim() : null;
+  const scopeKey = boundEventId ? `event:${boundEventId}` : 'default';
+  const scopeMap = getTenantAgentScopeMap(tenantId, true);
+  const existing = scopeMap.get(scopeKey);
   const incomingCanClaim = info.canClaim !== false;
   const existingFreshPrinter = !!existing && existing.canClaim !== false && (Date.now() - existing.at < AGENT_ONLINE_WINDOW_MS);
   // Jika ada laptop kamera-only yang tidak punya printer online ikut menyalakan layanan,
@@ -460,54 +528,115 @@ export function touchAgent(tenantId, info = {}) {
   if (!incomingCanClaim && existingFreshPrinter && existing.host && existing.host !== (info.host || '')) {
     return;
   }
-  agentSeen.set(tenantId, {
+  scopeMap.set(scopeKey, {
     at: Date.now(),
     host: info.host || '',
     platform: info.platform || '',
     printers: info.printers ?? existing?.printers ?? [],
-    canClaim: incomingCanClaim
+    canClaim: incomingCanClaim,
+    eventId: boundEventId
   });
 }
 
-export function getAgentStatus(tenantId) {
-  const seen = agentSeen.get(tenantId);
+function formatAgentEntry(seen, scopeInfo = {}) {
   const online = !!seen && seen.canClaim !== false && Date.now() - seen.at < AGENT_ONLINE_WINDOW_MS;
   return {
     online,
     host: seen?.host || null,
     platform: seen?.platform || null,
     printers: seen?.printers || [],
+    boundEventId: seen?.eventId || scopeInfo.boundEventId || null,
+    scope: scopeInfo.scope || (seen?.eventId ? 'event' : 'default'),
     lastSeenSecondsAgo: seen ? Math.round((Date.now() - seen.at) / 1000) : null
   };
 }
 
-export function isAgentOnline(tenantId) {
-  return getAgentStatus(tenantId).online;
+export function getAgentStatus(tenantId, eventId = null) {
+  const scopeMap = getTenantAgentScopeMap(tenantId, false);
+  const cleanEv = eventId ? String(eventId).trim() : null;
+
+  if (cleanEv) {
+    const evEntry = scopeMap ? scopeMap.get(`event:${cleanEv}`) : null;
+    if (evEntry && evEntry.canClaim !== false && Date.now() - evEntry.at < AGENT_ONLINE_WINDOW_MS) {
+      return formatAgentEntry(evEntry, { boundEventId: cleanEv, scope: 'event' });
+    }
+    if (!isEventIsolatedFromDefaultAgent(tenantId, cleanEv)) {
+      const defEntry = scopeMap ? scopeMap.get('default') : null;
+      if (defEntry) {
+        return formatAgentEntry(defEntry, { boundEventId: null, scope: 'default' });
+      }
+    }
+    return formatAgentEntry(evEntry || null, { boundEventId: cleanEv, scope: 'event' });
+  }
+
+  const defEntry = scopeMap ? scopeMap.get('default') : null;
+  if (defEntry) {
+    return formatAgentEntry(defEntry, { boundEventId: null, scope: 'default' });
+  }
+  if (scopeMap) {
+    for (const entry of scopeMap.values()) {
+      if (entry && entry.canClaim !== false && Date.now() - entry.at < AGENT_ONLINE_WINDOW_MS) {
+        return formatAgentEntry(entry, { boundEventId: entry.eventId || null, scope: entry.eventId ? 'event' : 'default' });
+      }
+    }
+  }
+  return formatAgentEntry(null, { boundEventId: null, scope: 'default' });
 }
 
-export function claimAgentJobs(tenantId) {
+export function isAgentOnline(tenantId, eventId = null) {
+  return getAgentStatus(tenantId, eventId).online;
+}
+
+export function claimAgentJobs(tenantId, eventId = null) {
+  const cleanEv = eventId ? String(eventId).trim() : null;
+
   // Pulihkan job 'processing' yang macet > 5 menit akibat agent putus/restart di tengah cetak
   try {
-    db.prepare(`
-      UPDATE print_jobs
-      SET state = 'queued', updated_at = datetime('now')
-      WHERE tenant_id = ? AND state = 'processing' AND updated_at <= datetime('now', '-5 minutes')
-        AND created_at >= datetime('now', ?)
-    `).run(tenantId, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+    if (cleanEv) {
+      db.prepare(`
+        UPDATE print_jobs
+        SET state = 'queued', updated_at = datetime('now')
+        WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND updated_at <= datetime('now', '-5 minutes')
+          AND created_at >= datetime('now', ?)
+      `).run(tenantId, cleanEv, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+    } else {
+      const stuck = db.prepare(`
+        SELECT id, event_id FROM print_jobs
+        WHERE tenant_id = ? AND state = 'processing' AND updated_at <= datetime('now', '-5 minutes')
+          AND created_at >= datetime('now', ?)
+      `).all(tenantId, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+      const resetStmt = db.prepare("UPDATE print_jobs SET state = 'queued', updated_at = datetime('now') WHERE id = ? AND state = 'processing'");
+      for (const s of stuck) {
+        if (!isEventIsolatedFromDefaultAgent(tenantId, s.event_id)) {
+          resetStmt.run(s.id);
+        }
+      }
+    }
   } catch (e) {}
 
-  const jobs = db.prepare(`
-    SELECT id, copies, options_json FROM print_jobs
-    WHERE tenant_id = ? AND state = 'queued' AND created_at >= datetime('now', ?)
-    ORDER BY created_at ASC LIMIT 5
-  `).all(tenantId, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+  let candidates = [];
+  if (cleanEv) {
+    candidates = db.prepare(`
+      SELECT id, event_id, copies, options_json FROM print_jobs
+      WHERE tenant_id = ? AND event_id = ? AND state = 'queued' AND created_at >= datetime('now', ?)
+      ORDER BY created_at ASC LIMIT 5
+    `).all(tenantId, cleanEv, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+  } else {
+    const raw = db.prepare(`
+      SELECT id, event_id, copies, options_json FROM print_jobs
+      WHERE tenant_id = ? AND state = 'queued' AND created_at >= datetime('now', ?)
+      ORDER BY created_at ASC LIMIT 25
+    `).all(tenantId, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+    candidates = raw.filter(j => !isEventIsolatedFromDefaultAgent(tenantId, j.event_id)).slice(0, 5);
+  }
 
   const claimed = [];
-  for (const job of jobs) {
+  for (const job of candidates) {
     const res = db.prepare("UPDATE print_jobs SET state = 'processing', updated_at = datetime('now') WHERE id = ? AND state = 'queued'").run(job.id);
     if (res.changes > 0) {
       claimed.push({
         id: job.id,
+        eventId: job.event_id || null,
         copies: job.copies || 1,
         options: parseJson(job.options_json || '{}', {})
       });
@@ -573,7 +702,7 @@ export function getPrintSheetForAsset(assetId, tenantId, extraOptions = {}) {
   const abs = path.join(publicDir, asset.file_path.replace(/^\//, ''));
   if (!fs.existsSync(abs)) return null;
 
-  const options = buildPrintOptions(tenantId, 1, extraOptions.paperSize || null);
+  const options = buildPrintOptions(tenantId, 1, extraOptions.paperSize || null, asset.event_id || null);
   const qrCfg = resolveSessionPrintQrConfig(asset.photo_session_id, tenantId, asset.event_id, {
     ...extraOptions,
     autoIssuePass: true
@@ -878,7 +1007,7 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
   const idempotencyKey = `print_${photoSessionId}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
   // Ambil seluruh pengaturan cetak aktif (plus override ukuran kertas 4R/5R bila dipilih tamu/operator)
-  const options = buildPrintOptions(tenantId, copies, extraOptions.paperSize || null);
+  const options = buildPrintOptions(tenantId, copies, extraOptions.paperSize || null, eventId || null);
   const safeCopies = Math.max(1, Math.min(options.maxCopies || 10, parseInt(copies, 10) || 1));
   if (extraOptions.mediaType) options.mediaType = extraOptions.mediaType;
   if (extraOptions.borderless !== undefined) options.borderless = Boolean(extraOptions.borderless);
@@ -977,7 +1106,7 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
 
   // Server ada di cloud (tanpa printer). Jika Print Agent aktif di komputer studio,
   // biarkan job berstatus 'queued' (atau 'awaiting_paper' untuk 5R) agar diproses agent setelah siap.
-  const awaitingAgent = !completedLocally && !requiresPaperConfirm && !dispatchedToOs && !!absFilePath && !isUnitTestSession && !isSimulator && isAgentOnline(tenantId);
+  const awaitingAgent = !completedLocally && !requiresPaperConfirm && !dispatchedToOs && !!absFilePath && !isUnitTestSession && !isSimulator && isAgentOnline(tenantId, eventId);
 
   if (!completedLocally && !requiresPaperConfirm && !dispatchedToOs && (isUnitTestSession || isSimulator)) {
     // Simulate print spooling progression asynchronously ONLY for unit tests / virtual simulator printers
@@ -1058,7 +1187,7 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null, ex
     dispatchedToOs = disp.dispatchedToOs;
   }
 
-  const awaitingAgent = !completedLocally && !dispatchedToOs && !isSimulator && isAgentOnline(tenantId);
+  const awaitingAgent = !completedLocally && !dispatchedToOs && !isSimulator && isAgentOnline(tenantId, job.event_id || null);
 
   if (operatorId) {
     try {

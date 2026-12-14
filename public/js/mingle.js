@@ -9,7 +9,15 @@ class MingleBoothEngine {
   constructor() {
     this.tenantId = 'tenant_studiokeren_01';
     const urlParams = new URLSearchParams(window.location.search);
-    this.eventId = urlParams.get('eventId') || localStorage.getItem('pb_active_event_id') || 'event_wedding_dimas_sarah';
+    const urlEventId = (urlParams.get('eventId') || '').trim();
+    if (urlEventId && urlParams.get('lockEvent') === '1') {
+      try { localStorage.setItem('pb_device_locked_event_id', urlEventId); } catch (e) {}
+    }
+    const lockedEventId = (() => {
+      try { return String(localStorage.getItem('pb_device_locked_event_id') || '').trim(); } catch (e) { return ''; }
+    })();
+    this.eventId = urlEventId || lockedEventId || localStorage.getItem('pb_active_event_id') || 'event_wedding_dimas_sarah';
+    this.eventName = null;
     this.deviceId = 'dev_mingle_tablet_01';
 
     this.templates = [];
@@ -360,7 +368,7 @@ class MingleBoothEngine {
     let count = 0;
     try {
       if (window.pbOfflineStore && typeof window.pbOfflineStore.getPendingCount === 'function') {
-        count = await window.pbOfflineStore.getPendingCount();
+        count = await window.pbOfflineStore.getPendingCount(this.eventId);
       }
     } catch (e) {}
     const isOnline = navigator.onLine !== false;
@@ -403,11 +411,79 @@ class MingleBoothEngine {
     this.renderFramesGrid();
   }
 
+  syncDeviceEventLockUI() {
+    const isLocked = Boolean(window.MafazaDeviceEventLock && window.MafazaDeviceEventLock.isLocked());
+    const evLabel = this.eventName || (window.MafazaDeviceEventLock && window.MafazaDeviceEventLock.getLockedEventName()) || '';
+    const btns = [
+      document.getElementById('btnMingleDeviceEventLock'),
+      document.getElementById('btnMingleWelcomeDeviceEventLock')
+    ].filter(Boolean);
+    btns.forEach(btn => {
+      if (window.MafazaDeviceEventLock) {
+        window.MafazaDeviceEventLock.syncButtonStyle(btn, evLabel);
+      }
+    });
+
+    const kioskHref = (this.eventId && isLocked)
+      ? `/kiosk?fullscreen=1&eventId=${encodeURIComponent(this.eventId)}`
+      : '/kiosk?fullscreen=1';
+    const topKioskLink = document.getElementById('linkMingleToKioskTop');
+    const welcomeKioskLink = document.getElementById('linkMingleToKioskWelcome');
+    if (topKioskLink) topKioskLink.href = kioskHref;
+    if (welcomeKioskLink) welcomeKioskLink.href = kioskHref;
+
+    const titleEl = document.getElementById('mingleEventTitle');
+    if (titleEl && evLabel) {
+      titleEl.innerText = isLocked ? `🔒 Event: ${evLabel}` : `Event: ${evLabel}`;
+    }
+    const brandEl = document.getElementById('mingleWelcomeBrandTitle');
+    if (brandEl && evLabel) {
+      brandEl.innerText = isLocked ? `MAFAZA • ${evLabel} 🔒` : `MAFAZA • ${evLabel}`;
+    }
+  }
+
+  openDeviceEventLockModal() {
+    if (!window.MafazaDeviceEventLock) return;
+    window.MafazaDeviceEventLock.open({
+      currentEventId: this.eventId || '',
+      currentEventName: this.eventName || '',
+      onApplied: async ({ locked, event }) => {
+        this.selectedTemplate = null;
+        this.templates = [];
+        this.allTemplates = [];
+        if (locked && event && event.id) {
+          this.eventId = event.id;
+          this.eventName = event.name || null;
+        }
+        await this.fetchEventConfig();
+        await this.fetchTemplates();
+        this.renderFramesGrid();
+        await this.updateOfflineGalleryBadge();
+        this.showToast(
+          locked
+            ? `🔒 Perangkat terkunci ke Event "${(event && event.name) || this.eventName || this.eventId}"`
+            : `🔓 Kunci dilepas — mengikuti Event Utama "${this.eventName || ''}"`,
+          locked ? '🔒' : '🌐',
+          3600
+        );
+      }
+    });
+  }
+
   async fetchEventConfig() {
     const titleEl = document.getElementById('mingleEventTitle');
     try {
       const urlParams = new URLSearchParams(window.location.search);
-      if (!urlParams.get('eventId')) {
+      const paramEventId = (urlParams.get('eventId') || '').trim();
+      const lockedEventId = (() => {
+        try { return String(localStorage.getItem('pb_device_locked_event_id') || '').trim(); } catch (e) { return ''; }
+      })();
+
+      if (paramEventId) {
+        this.eventId = paramEventId;
+      } else if (lockedEventId) {
+        this.eventId = lockedEventId;
+      } else {
         try {
           const curRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
           if (curRes.ok) {
@@ -419,11 +495,30 @@ class MingleBoothEngine {
           }
         } catch (err) {}
       }
-      const evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+
+      let evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+      if (evRes.status === 404 && lockedEventId && !paramEventId) {
+        try {
+          localStorage.removeItem('pb_device_locked_event_id');
+          localStorage.removeItem('pb_device_locked_event_name');
+        } catch (e) {}
+        const curRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+        if (curRes.ok) {
+          const curData = await curRes.json();
+          if (curData && curData.activeEventId) {
+            this.eventId = curData.activeEventId;
+            evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+          }
+        }
+      }
       if (evRes.ok) {
         const ev = await evRes.json();
         if (ev && !ev.offline) {
           this.tenantId = ev.tenant_id || this.tenantId;
+          this.eventName = ev.name || null;
+          if (this.eventName && lockedEventId && this.eventId === lockedEventId) {
+            try { localStorage.setItem('pb_device_locked_event_name', this.eventName); } catch (e) {}
+          }
           this.eventConfig = ev.config || {};
           if (this.eventConfig.shotsCount) {
             this.eventShotsCount = parseInt(this.eventConfig.shotsCount, 10) || 1;
@@ -438,6 +533,7 @@ class MingleBoothEngine {
           }
           if (titleEl) titleEl.innerText = `Event: ${ev.name || 'Aktif'}`;
           this.applyEventPresentation(ev.name);
+          this.syncDeviceEventLockUI();
           this.replenishGuestPassPool(20).catch(() => {});
           return;
         }
@@ -449,18 +545,21 @@ class MingleBoothEngine {
         const cachedEv = await window.pbOfflineStore.getCachedConfig('event_' + this.eventId);
         if (cachedEv) {
           this.tenantId = cachedEv.tenant_id || this.tenantId;
+          this.eventName = cachedEv.name || null;
           this.eventConfig = cachedEv.config || {};
           if (this.eventConfig.shotsCount) {
             this.eventShotsCount = parseInt(this.eventConfig.shotsCount, 10) || 1;
           }
           if (titleEl) titleEl.innerText = `Event: ${cachedEv.name || 'Offline Siap'}`;
           this.applyEventPresentation(cachedEv.name);
+          this.syncDeviceEventLockUI();
           return;
         }
       } catch (e) {}
     }
     if (titleEl) titleEl.innerText = 'Mingle Booth · Mode Siap';
     this.applyEventPresentation(null);
+    this.syncDeviceEventLockUI();
   }
 
   applyEventPresentation(eventName) {
@@ -3541,8 +3640,14 @@ class MingleBoothEngine {
     if (!window.MafazaEventGalleryViewer) return;
     window.MafazaEventGalleryViewer.open({
       eventId: this.eventId || null,
+      eventName: this.eventName || null,
       onToast: (msg, icon, ms) => this.showToast(msg, icon, ms)
     });
+  }
+
+  openLocalGalleryModal() {
+    if (!window.pbOfflineStore || typeof window.pbOfflineStore.openLocalGallery !== 'function') return;
+    window.pbOfflineStore.openLocalGallery(this.eventId || null, this.eventName || null);
   }
 
   async loadEventFramedPhotos() {

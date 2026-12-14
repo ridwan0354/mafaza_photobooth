@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS events (
   timezone TEXT NOT NULL DEFAULT 'Asia/Jakarta',
   config_version INTEGER NOT NULL DEFAULT 1,
   config_json TEXT NOT NULL DEFAULT '{}',
+  access_code TEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -187,6 +188,7 @@ CREATE TABLE IF NOT EXISTS media_assets (
 CREATE TABLE IF NOT EXISTS printer_profiles (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  event_id TEXT REFERENCES events(id) ON DELETE CASCADE,
   name TEXT NOT NULL DEFAULT 'Epson SureLab D500 / L8050',
   model TEXT NOT NULL DEFAULT 'Epson L8050',
   driver_name TEXT NOT NULL DEFAULT 'EPSON L8050 Series',

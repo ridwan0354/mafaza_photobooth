@@ -997,7 +997,7 @@
       </div>
 
       <div style="margin-top: auto; padding-top: 24px; border-top: 1px solid rgba(255,255,255,0.12);">
-        <a href="/kiosk?fullscreen=1" target="_blank" class="btn btn-coral" style="width: 100%; font-size: 14px; padding: 12px;">
+        <a id="sidebarKioskLink" href="/kiosk?fullscreen=1" target="_blank" class="btn btn-coral" style="width: 100%; font-size: 14px; padding: 12px;">
           🖥️ Buka Kiosk Full-Screen ➔
         </a>
         <a href="/" style="display: block; text-align: center; color: var(--soft-cream); font-size: 13px; margin-top: 14px; text-decoration: none; font-weight: 600;">
@@ -1019,17 +1019,21 @@
               ☰
             </button>
             <div style="min-width: 0;">
-              <span class="sticker-badge sticker-purple" style="margin-bottom: 2px;">Event Aktif Saat Ini</span>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 2px;">
+                <span id="adminScopeBadge" class="sticker-badge sticker-purple">Event Aktif Saat Ini</span>
+                <select id="adminEventFocusSelect" onchange="switchAdminWorkspaceEvent(this.value)" title="Pindah fokus kelola event di browser ini tanpa mengubah Event Utama di venue lain" style="display: none; padding: 3px 10px; border-radius: 999px; border: 1.5px solid var(--border-soft); background: #fff; color: var(--caramel-brown); font-size: 12px; font-weight: 800; cursor: pointer; max-width: 240px;">
+                </select>
+              </div>
               <h1 id="topActiveEventTitle" style="font-size: 26px; font-weight: 800; color: var(--charcoal); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;">Memuat Event...</h1>
             </div>
           </div>
           <img src="/assets/logo-mafaza.jpg" alt="Mafaza" class="topbar-logo" onclick="toggleMobileSidebar(true)" title="Buka Menu Navigasi">
         </div>
         <div class="topbar-actions-wrap">
-          <a href="/kiosk?fullscreen=1" target="_blank" class="btn btn-coral topbar-kiosk-btn">
+          <a id="topbarKioskLink" href="/kiosk?fullscreen=1" target="_blank" class="btn btn-coral topbar-kiosk-btn">
             🖥️ Buka Kiosk Full-Screen ➔
           </a>
-          <a href="/mingle?fullscreen=1" target="_blank" class="btn btn-secondary topbar-kiosk-btn" style="border-color: rgba(95, 143, 138, 0.55); color: #2E6F69; background: rgba(95, 143, 138, 0.12);">
+          <a id="topbarMingleLink" href="/mingle?fullscreen=1" target="_blank" class="btn btn-secondary topbar-kiosk-btn" style="border-color: rgba(95, 143, 138, 0.55); color: #2E6F69; background: rgba(95, 143, 138, 0.12);">
             📸 Buka Mingle Booth ➔
           </a>
           <button type="button" id="btnAdminHardReload" onclick="window.pbHardReloadApp && window.pbHardReloadApp(this)" class="btn btn-secondary topbar-kiosk-btn" title="Muat Ulang Bersih (setara Ctrl+Shift+R) — bersihkan cache & ambil pembaruan terbaru" style="border-color: rgba(123, 72, 46, 0.32); color: var(--caramel-brown);">
@@ -1189,7 +1193,7 @@
               <button class="btn btn-secondary" style="font-size: 13px; font-weight: 700; padding: 10px 16px; display: flex; align-items: center; gap: 6px; background: #fff;" onclick="filterGalleryByEvent(false)">
                 🔄 Segarkan Galeri
               </button>
-              <button class="btn btn-secondary" style="font-size: 13px; font-weight: 700; padding: 10px 14px; display: flex; align-items: center; gap: 6px; background: rgba(179, 64, 47, 0.08); color: #B3402F; border: 1.5px solid rgba(179, 64, 47, 0.3);" onclick="clearCurrentEventPhotos()" title="Hapus seluruh foto untuk event yang sedang dipilih">
+              <button id="btnClearCurrentEventPhotos" class="btn btn-secondary" style="font-size: 13px; font-weight: 700; padding: 10px 14px; display: flex; align-items: center; gap: 6px; background: rgba(179, 64, 47, 0.08); color: #B3402F; border: 1.5px solid rgba(179, 64, 47, 0.3);" onclick="clearCurrentEventPhotos()" title="Hapus seluruh foto untuk event yang sedang dipilih">
                 🗑️ Kosongkan Foto Event Ini
               </button>
             </div>
@@ -1233,7 +1237,7 @@
             <h2 style="font-size: 26px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 6px;">🎪 Daftar Acara &amp; Pengaturan Kiosk</h2>
             <p style="color: var(--text-muted); font-size: 14px;">Daftar semua acara photobooth Anda. Buat event baru atau atur konfigurasi layar sentuh kiosk.</p>
           </div>
-          <button class="btn btn-coral" style="font-size: 14px; padding: 12px 24px;" onclick="openCreateEventModal()">
+          <button id="btnOpenCreateEvent" class="btn btn-coral" style="font-size: 14px; padding: 12px 24px;" onclick="openCreateEventModal()">
             ✨ + Buat Event Baru
           </button>
         </div>
@@ -1257,6 +1261,7 @@
                 <tr style="border-bottom: 2px solid var(--border-soft); color: var(--text-muted); font-size: 12px; text-transform: uppercase;">
                   <th style="padding: 12px 14px; min-width: 160px; white-space: nowrap;">Nama Event</th>
                   <th style="padding: 12px 14px; min-width: 110px; white-space: nowrap;">Tanggal Acara</th>
+                  <th style="padding: 12px 14px; min-width: 190px; white-space: nowrap;">Kode &amp; Link Akses</th>
                   <th style="padding: 12px 14px; min-width: 220px; white-space: nowrap;">Jumlah Cekrek</th>
                   <th style="padding: 12px 14px; min-width: 130px; white-space: nowrap;">Masa Aktif Foto</th>
                   <th style="padding: 12px 14px; min-width: 90px; white-space: nowrap;">Status</th>
@@ -1337,6 +1342,19 @@
             <div>
               <label style="display: block; font-size: 13.5px; font-weight: 700; margin-bottom: 8px; color: var(--caramel-brown);">PIN Kunci Kiosk Operator</label>
               <input type="text" id="cfgPinLock" value="1234" maxlength="6" style="width: 100%; padding: 12px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 16px; font-weight: 700; color: var(--dark-roast);">
+            </div>
+
+            <div id="cfgAccessCodeGroup" style="background: rgba(212, 167, 84, 0.1); border: 1.5px solid rgba(212, 167, 84, 0.45); border-radius: 14px; padding: 10px 12px;">
+              <label style="display: block; font-size: 13px; font-weight: 800; margin-bottom: 6px; color: var(--caramel-brown);">🔑 Kode Rahasia Login Event Ini</label>
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <input type="text" id="cfgEventAccessCode" maxlength="32" placeholder="Contoh: 354313" style="flex: 1; min-width: 0; padding: 10px; background: #fff; border: 2px solid var(--border-soft); border-radius: 10px; font-size: 15px; font-weight: 800; letter-spacing: 1px; color: var(--dark-roast);">
+                <button type="button" id="btnRandomCfgAccessCode" class="btn btn-secondary" style="padding: 9px 10px; font-size: 12px; white-space: nowrap; background: #fff;" onclick="randomizeEventAccessCode('cfgEventAccessCode')" title="Buat kode acak 6 digit">🎲</button>
+              </div>
+              <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-secondary" style="padding: 5px 9px; font-size: 11px; font-weight: 800; background: #fff;" onclick="copyCurrentConfigEventLink('admin')">🔗 Salin Link Admin</button>
+                <button type="button" class="btn btn-secondary" style="padding: 5px 9px; font-size: 11px; font-weight: 800; background: #fff;" onclick="copyCurrentConfigEventLink('kiosk')">🖥️ Link Kiosk</button>
+                <button type="button" class="btn btn-secondary" style="padding: 5px 9px; font-size: 11px; font-weight: 800; background: #fff;" onclick="copyCurrentConfigEventLink('mingle')">📸 Link Mingle</button>
+              </div>
             </div>
 
             <div>
@@ -2308,6 +2326,9 @@
           <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap;">
             <div style="flex: 1; min-width: 260px;">
               <h3 style="font-size: 18px; font-weight: 800; color: var(--caramel-brown); margin: 0 0 6px 0;">⚡ Mafaza Print Agent — Cetak Otomatis Tanpa Popup</h3>
+              <div id="printerScopeBadge" style="display: inline-block; margin-bottom: 8px; font-size: 11.5px; font-weight: 800; padding: 3px 10px; border-radius: 99px; background: rgba(95, 143, 138, 0.14); color: #1F5B56; border: 1px solid rgba(95, 143, 138, 0.35);">
+                🎯 Mode Print Agent: Event Aktif
+              </div>
               <p style="font-size: 13.5px; line-height: 1.65; color: #5a3825; margin: 0 0 12px 0;">
                 Pasang sekali di komputer studio (Windows / MacBook) yang tersambung ke printer. Setelah itu tombol <strong>Cetak</strong> dari
                 <strong>Windows, MacBook, Android maupun iPad</strong> langsung keluar di printer sesuai pengaturan di bawah
@@ -3108,6 +3129,23 @@
             Nama Acara / Event <span style="color: var(--coral);">*</span>
           </label>
           <input type="text" id="newEventName" required placeholder="Contoh: Arum &amp; Ridwan / Sweet 17 Nadia" style="width: 100%; padding: 12px 14px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 15px; font-weight: 600; color: var(--dark-roast);">
+        </div>
+
+        <div style="margin-bottom: 16px; background: #FFF8EB; border: 2px solid #E5C17B; border-radius: 14px; padding: 12px 14px;">
+          <label style="display: block; font-size: 13.5px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 6px;">
+            🔑 Kode Rahasia Khusus Event Baru <span style="color: var(--coral);">*</span>
+          </label>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <input type="text" id="newEventAccessCode" required minlength="4" maxlength="32" placeholder="Contoh: 354313 (unik untuk event ini)" style="flex: 1; padding: 11px 14px; background: #fff; border: 2px solid var(--border-soft); border-radius: 10px; font-size: 16px; font-weight: 800; letter-spacing: 2px; color: var(--dark-roast);">
+            <button type="button" class="btn btn-secondary" style="padding: 11px 14px; font-size: 12.5px; font-weight: 800; background: #fff; white-space: nowrap;" onclick="randomizeEventAccessCode('newEventAccessCode')">🎲 Acak Kode</button>
+          </div>
+          <p style="font-size: 11.5px; color: #7B5836; margin: 6px 0 0; line-height: 1.45;">
+            Kode ini dipakai crew untuk masuk ke <strong>Dashboard Admin khusus event ini</strong> dan untuk mengunci <strong>Redmi Pad / APK / Kiosk</strong> ke event ini tanpa mengganggu event lain.
+          </p>
+          <label style="display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 12px; font-weight: 700; color: var(--caramel-brown); cursor: pointer;">
+            <input type="checkbox" id="newEventSetAsGlobalActive" style="margin-top: 2px;">
+            <span>Langsung jadikan Event Aktif Utama global (<strong>jangan dicentang</strong> jika ada event lain sedang berjalan hari ini!)</span>
+          </label>
         </div>
 
         <!-- Tanggal Acara, Jam & Zona Waktu -->
@@ -3916,9 +3954,9 @@
   </div>
 
   <script src="/js/notify.js?v=warm-retro-v3.4"></script>
-  <script src="/js/offline-store.js?v=1.7"></script>
-  <script src="/js/print-client.js?v=1.8"></script>
+  <script src="/js/offline-store.js?v=1.8"></script>
+  <script src="/js/print-client.js?v=1.9"></script>
   <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/admin.js?v=responsive-v8.8"></script>
+  <script src="/js/admin.js?v=responsive-v8.9"></script>
 </body>
 </html>

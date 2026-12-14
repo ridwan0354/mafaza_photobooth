@@ -232,9 +232,76 @@ function runMigrations() {
   // ID nota bersama agar 1 pembeli bisa membeli beberapa produk sekaligus dalam 1 transaksi
   ensureColumn('sales_transactions', 'receipt_id', 'TEXT');
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_sales_tx_receipt ON sales_transactions(receipt_id)'); } catch (e) {}
+  // Kode rahasia akses khusus per event (untuk login Admin khusus 1 event & kunci perangkat Kiosk/Mingle)
+  ensureColumn('events', 'access_code', 'TEXT');
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_events_access_code ON events(tenant_id, access_code)'); } catch (e) {}
+  // Profil printer terpisah per event (NULL = profil default global)
+  ensureColumn('printer_profiles', 'event_id', 'TEXT');
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_printer_profiles_event ON printer_profiles(tenant_id, event_id)'); } catch (e) {}
 
   ensureStarterLandscapeTemplates();
   ensureStarterSalesProducts();
+  ensurePinnedGlobalActiveEvent();
+  ensureActiveEventAccessCode();
+}
+
+function ensurePinnedGlobalActiveEvent() {
+  try {
+    const tenants = db.prepare('SELECT id, brand_config_json FROM tenants').all();
+    for (const t of tenants) {
+      let cfg = {};
+      if (t.brand_config_json) {
+        try { cfg = JSON.parse(t.brand_config_json) || {}; } catch (e) { cfg = {}; }
+      }
+      const existingActive = cfg.activeEventId
+        ? db.prepare('SELECT id FROM events WHERE id = ? AND tenant_id = ?').get(cfg.activeEventId, t.id)
+        : null;
+      if (existingActive) continue;
+
+      const latestEv = db.prepare('SELECT id FROM events WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1').get(t.id);
+      if (latestEv) {
+        cfg.activeEventId = latestEv.id;
+        db.prepare('UPDATE tenants SET brand_config_json = ? WHERE id = ?').run(JSON.stringify(cfg), t.id);
+      }
+    }
+  } catch (e) {
+    console.warn('ensurePinnedGlobalActiveEvent skipped:', e.message);
+  }
+}
+
+function ensureActiveEventAccessCode() {
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS app_migrations (id TEXT PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
+    const already = db.prepare("SELECT id FROM app_migrations WHERE id = 'seed_active_event_access_code_v1'").get();
+    if (already) return;
+
+    const masterCode = (process.env.MASTER_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || '99313354').trim();
+    const legacyEvent1Code = '313354';
+    const tenants = db.prepare('SELECT id, brand_config_json FROM tenants').all();
+    for (const t of tenants) {
+      let activeEventId = null;
+      if (t.brand_config_json) {
+        try {
+          activeEventId = JSON.parse(t.brand_config_json).activeEventId || null;
+        } catch (e) {}
+      }
+      let targetEv = activeEventId
+        ? db.prepare('SELECT id, access_code FROM events WHERE id = ? AND tenant_id = ?').get(activeEventId, t.id)
+        : null;
+      if (!targetEv) {
+        targetEv = db.prepare("SELECT id, access_code FROM events WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1").get(t.id);
+      }
+      if (targetEv && !targetEv.access_code && masterCode !== legacyEvent1Code) {
+        const collision = db.prepare('SELECT id FROM events WHERE tenant_id = ? AND access_code = ?').get(t.id, legacyEvent1Code);
+        if (!collision) {
+          db.prepare('UPDATE events SET access_code = ? WHERE id = ?').run(legacyEvent1Code, targetEv.id);
+        }
+      }
+    }
+    db.prepare("INSERT OR IGNORE INTO app_migrations (id) VALUES ('seed_active_event_access_code_v1')").run();
+  } catch (e) {
+    console.warn('ensureActiveEventAccessCode skipped:', e.message);
+  }
 }
 
 function ensureStarterLandscapeTemplates() {
@@ -455,8 +522,8 @@ function seedDatabase() {
   // 7. Events
   const eventId = 'event_wedding_dimas_sarah';
   db.prepare(`
-    INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone, config_version, config_json)
-    VALUES (?, ?, ?, datetime('now', '-2 hours'), datetime('now', '+8 hours'), ?, ?, ?, ?)
+    INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone, config_version, config_json, access_code)
+    VALUES (?, ?, ?, datetime('now', '-2 hours'), datetime('now', '+8 hours'), ?, ?, ?, ?, ?)
   `).run(
     eventId,
     tenantId,
@@ -479,7 +546,8 @@ function seedDatabase() {
         bgGradient: 'from-pink-500 via-purple-500 to-indigo-500',
         ctaText: 'Mulai Foto Sekarang'
       }
-    })
+    }),
+    '313354'
   );
 
   // 8. Templates with Green Area photo slots!

@@ -30,6 +30,9 @@ function loadConfig() {
   return {
     server: String(process.env.PB_SERVER || cfg.server || '').replace(/\/+$/, ''),
     key: process.env.PB_KEY || cfg.key || '',
+    eventId: String(process.env.PB_EVENT_ID || cfg.eventId || '').trim(),
+    eventName: String(process.env.PB_EVENT_NAME || cfg.eventName || '').trim(),
+    localOnly: Boolean(cfg.localOnly),
     intervalMs: Number(process.env.PB_INTERVAL_MS || cfg.intervalMs || 2000)
   };
 }
@@ -1374,7 +1377,13 @@ async function tick() {
     const printersPayload = printersNeedSend ? physicalPrinters : undefined;
     const res = await api('/api/print-agent/poll', {
       method: 'POST',
-      body: { host: os.hostname(), platform: PLATFORM, printers: printersPayload, canClaim }
+      body: {
+        host: os.hostname(),
+        platform: PLATFORM,
+        printers: printersPayload,
+        canClaim,
+        eventId: CONFIG.eventId || null
+      }
     });
     if (printersPayload) printersNeedSend = false;
     if (lastError) {
@@ -1504,6 +1513,8 @@ function startLocalPrintBridge() {
         localPrint: true,
         host: os.hostname(),
         platform: PLATFORM,
+        eventId: CONFIG.eventId || null,
+        eventName: CONFIG.eventName || null,
         printers: printersCache,
         lastPrint: lastPrintDiagnostic,
         recentLogs: recentLogs.slice(-15)
@@ -1576,7 +1587,7 @@ function startLocalPrintBridge() {
 }
 
 async function main() {
-  const localOnly = process.argv.includes('--local') || process.env.PB_LOCAL_ONLY === '1';
+  const localOnly = process.argv.includes('--local') || process.env.PB_LOCAL_ONLY === '1' || CONFIG.localOnly;
   if (!localOnly && (!CONFIG.server || !CONFIG.key)) {
     console.error('Konfigurasi belum lengkap. Isi config.json (server & key) atau unduh Print Agent dari menu Printer di dashboard admin.');
     process.exit(1);
@@ -1584,6 +1595,7 @@ async function main() {
   console.log('==============================================================');
   console.log(' MAFAZA PRINT AGENT');
   console.log(` Server  : ${CONFIG.server || '(Mode Lokal Saja)'}`);
+  console.log(` Event   : ${CONFIG.eventName || CONFIG.eventId || '(Event Aktif Utama)'}`);
   console.log(` Sistem  : ${PLATFORM} (${os.hostname()})${DRY_RUN ? '  [MODE UJI - TANPA CETAK]' : ''}`);
   console.log(' Biarkan jendela ini tetap terbuka agar cetak otomatis berjalan.');
   console.log('==============================================================');
@@ -1601,7 +1613,7 @@ async function main() {
       if (!busy) return;
       api('/api/print-agent/poll', {
         method: 'POST',
-        body: { host: os.hostname(), platform: PLATFORM, canClaim: false },
+        body: { host: os.hostname(), platform: PLATFORM, canClaim: false, eventId: CONFIG.eventId || null },
         timeoutMs: 8000
       }).catch(() => {});
     }, 15000);

@@ -3617,3 +3617,112 @@ test('Hard Refresh button (Ctrl+Shift+R equivalent) exists across Admin, Kiosk, 
   assert.equal(unregisteredCount, 1);
   assert.match(replacedUrl, /^https:\/\/mafaza\.galipatsistem\.com\/kiosk\?fullscreen=1&_r=\d+$/);
 });
+
+test('Admin /api/photos/recent supports per-event pagination (page/limit) so older photos remain accessible while preserving legacy array mode', async () => {
+  const express = (await import('express')).default;
+  const { apiRouter } = await import('../src/routes/api.js');
+  const { createToken } = await import('../src/services/auth.js');
+
+  const app = express();
+  app.use('/api', apiRouter);
+  const srv = app.listen(0);
+  const port = srv.address().port;
+
+  const evA = `ev_pg_a_${Date.now()}`;
+  const evB = `ev_pg_b_${Date.now()}`;
+  const createdSessionIds = [];
+  const createdAssetIds = [];
+
+  try {
+    db.prepare(`INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status) VALUES (?, 'tenant_studiokeren_01', 'Event Pagination A', '2026-12-01T00:00:00Z', '2026-12-05T00:00:00Z', 'active')`).run(evA);
+    db.prepare(`INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status) VALUES (?, 'tenant_studiokeren_01', 'Event Pagination B', '2026-12-01T00:00:00Z', '2026-12-05T00:00:00Z', 'active')`).run(evB);
+
+    const insertPhoto = (evId, idx, createdAt, requestedCopies = 0) => {
+      const sId = `sess_pg_${evId}_${idx}`;
+      const aId = `asset_pg_${evId}_${idx}`;
+      createdSessionIds.push(sId);
+      createdAssetIds.push(aId);
+      db.prepare(`
+        INSERT INTO photo_sessions (id, tenant_id, event_id, mode, status, requested_print_paper, requested_print_copies)
+        VALUES (?, 'tenant_studiokeren_01', ?, 'single', 'completed', ?, ?)
+      `).run(sId, evId, requestedCopies > 0 ? '4x6' : null, requestedCopies);
+      db.prepare(`
+        INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, created_at)
+        VALUES (?, 'tenant_studiokeren_01', ?, ?, 'final_photo', 'framed', ?, ?)
+      `).run(aId, evId, sId, `/uploads/test_${aId}.jpg`, createdAt);
+    };
+
+    // 5 photos in Event A (ordered newest to oldest) + 2 photos in Event B
+    insertPhoto(evA, 1, '2026-12-01T10:00:00.000Z', 1);
+    insertPhoto(evA, 2, '2026-12-01T11:00:00.000Z', 0);
+    insertPhoto(evA, 3, '2026-12-02T10:00:00.000Z', 0);
+    insertPhoto(evA, 4, '2026-12-03T10:00:00.000Z', 2);
+    insertPhoto(evA, 5, '2026-12-04T10:00:00.000Z', 0);
+    insertPhoto(evB, 1, '2026-12-04T12:00:00.000Z', 0);
+    insertPhoto(evB, 2, '2026-12-04T13:00:00.000Z', 0);
+
+    const token = createToken({ id: 'user_admin_test', tenantId: 'tenant_studiokeren_01', role: 'admin', name: 'Tester' });
+    const headers = { Authorization: `Bearer ${token}` };
+
+    // 1. Legacy unpaginated call returns a plain array
+    const legacyRes = await fetch(`http://127.0.0.1:${port}/api/photos/recent?eventId=${encodeURIComponent(evA)}`, { headers });
+    assert.equal(legacyRes.status, 200);
+    const legacyList = await legacyRes.json();
+    assert.equal(Array.isArray(legacyList), true);
+    assert.equal(legacyList.length, 5);
+
+    // 2. Paginated page 1 (limit=2) for Event A -> newest 2 photos
+    const p1Res = await fetch(`http://127.0.0.1:${port}/api/photos/recent?eventId=${encodeURIComponent(evA)}&page=1&limit=2`, { headers });
+    assert.equal(p1Res.status, 200);
+    const p1 = await p1Res.json();
+    assert.equal(p1.photos.length, 2);
+    assert.deepEqual(p1.photos.map(x => x.asset_id), [`asset_pg_${evA}_5`, `asset_pg_${evA}_4`]);
+    assert.equal(p1.pagination.page, 1);
+    assert.equal(p1.pagination.total, 5);
+    assert.equal(p1.pagination.totalPages, 3);
+    assert.equal(p1.pagination.hasPrev, false);
+    assert.equal(p1.pagination.hasNext, true);
+    assert.equal(p1.pagination.pendingOrderCount, 2);
+
+    // 3. Page 2 -> middle 2 photos, strictly Event A
+    const p2Res = await fetch(`http://127.0.0.1:${port}/api/photos/recent?eventId=${encodeURIComponent(evA)}&page=2&limit=2`, { headers });
+    const p2 = await p2Res.json();
+    assert.deepEqual(p2.photos.map(x => x.asset_id), [`asset_pg_${evA}_3`, `asset_pg_${evA}_2`]);
+    assert.equal(p2.pagination.hasPrev, true);
+    assert.equal(p2.pagination.hasNext, true);
+
+    // 4. Page 3 (and out-of-range page 99 clamped to 3) -> oldest photo of Event A
+    const p3Res = await fetch(`http://127.0.0.1:${port}/api/photos/recent?eventId=${encodeURIComponent(evA)}&page=99&limit=2`, { headers });
+    const p3 = await p3Res.json();
+    assert.deepEqual(p3.photos.map(x => x.asset_id), [`asset_pg_${evA}_1`]);
+    assert.equal(p3.pagination.page, 3);
+    assert.equal(p3.pagination.hasPrev, true);
+    assert.equal(p3.pagination.hasNext, false);
+
+    // 5. Event B filter isolates Event B photos only
+    const evBRes = await fetch(`http://127.0.0.1:${port}/api/photos/recent?eventId=${encodeURIComponent(evB)}&page=1&limit=2`, { headers });
+    const evBData = await evBRes.json();
+    assert.equal(evBData.pagination.total, 2);
+    assert.deepEqual(evBData.photos.map(x => x.asset_id), [`asset_pg_${evB}_2`, `asset_pg_${evB}_1`]);
+
+    // 6. Admin HTML & JS expose Next/Prev pagination controls & preserve per-event filter
+    const adminHtml = fs.readFileSync(path.join(process.cwd(), 'public/admin.html'), 'utf8');
+    const adminJs = fs.readFileSync(path.join(process.cwd(), 'public/js/admin.js'), 'utf8');
+    assert.match(adminHtml, /id="galleryPaginationBar"/);
+    assert.match(adminHtml, /onchange="filterGalleryByEvent\(true\)"/);
+    assert.match(adminJs, /function renderGalleryPaginationBar\(/);
+    assert.match(adminJs, /function goToGalleryPage\(/);
+    assert.match(adminJs, /Sebelumnya/);
+    assert.match(adminJs, /Berikutnya/);
+  } finally {
+    srv.closeAllConnections?.();
+    srv.close();
+    for (const aId of createdAssetIds) {
+      db.prepare('DELETE FROM media_assets WHERE id = ?').run(aId);
+    }
+    for (const sId of createdSessionIds) {
+      db.prepare('DELETE FROM photo_sessions WHERE id = ?').run(sId);
+    }
+    db.prepare('DELETE FROM events WHERE id IN (?, ?)').run(evA, evB);
+  }
+});

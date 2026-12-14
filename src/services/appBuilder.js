@@ -425,15 +425,26 @@ CARA MENJALANKAN:
   return createZipArchive(entries);
 }
 
-export function getWindowsAppFiles(serverUrl = 'http://localhost:3000', lanUrl = 'http://localhost:3000') {
+function sanitizeEventScope(eventScope = null) {
+  if (!eventScope || typeof eventScope !== 'object') return null;
+  const eventId = String(eventScope.eventId || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
+  if (!eventId) return null;
+  const eventName = String(eventScope.eventName || '').trim().replace(/[\r\n"<>`$&|]/g, '').slice(0, 80);
+  return { eventId, eventName };
+}
+
+export function getWindowsAppFiles(serverUrl = 'http://localhost:3000', lanUrl = 'http://localhost:3000', eventScope = null) {
   const cleanServer = serverUrl.replace(/\/$/, '');
   const cleanLan = lanUrl.replace(/\/$/, '');
+  const scope = sanitizeEventScope(eventScope);
+  const kioskEvQuery = scope ? `&eventId=${scope.eventId}` : '';
+  const adminEvQuery = scope ? `&event=${scope.eventId}` : '';
 
   const winKioskBat = `@echo off
 title Photobooth Kiosk Full-Screen Launcher (Windows 10/11)
-set "LOCAL_URL=http://localhost:3000/kiosk?app=windows&fullscreen=1"
-set "SERVER_URL=${cleanServer}/kiosk?app=windows&fullscreen=1"
-set "LAN_URL=${cleanLan}/kiosk?app=windows&fullscreen=1"
+set "LOCAL_URL=http://localhost:3000/kiosk?app=windows&fullscreen=1${kioskEvQuery}"
+set "SERVER_URL=${cleanServer}/kiosk?app=windows&fullscreen=1${kioskEvQuery}"
+set "LAN_URL=${cleanLan}/kiosk?app=windows&fullscreen=1${kioskEvQuery}"
 
 :: Cek apakah server berjalan di localhost komputer ini, jika tidak gunakan IP Server LAN
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -Uri 'http://localhost:3000/kiosk' -UseBasicParsing -TimeoutSec 2; exit 0 } catch { exit 1 }"
@@ -479,7 +490,7 @@ exit
     .replace(/PhotoboothKioskApp/g, 'PhotoboothMingleApp');
 
   const winAdminBat = winKioskBat
-    .replace(/\/kiosk\?app=windows&fullscreen=1/g, '/admin?app=windows')
+    .replace(/\/kiosk\?app=windows&fullscreen=1[^"]*/g, `/admin?app=windows${adminEvQuery}`)
     .replace(/PhotoboothKioskApp/g, 'PhotoboothAdminApp');
 
   const winSilentVbs = `Set WshShell = CreateObject("WScript.Shell")
@@ -842,9 +853,16 @@ CARA KERJA FITUR PRINT DI ANDROID:
  * Paket "Mafaza Print Agent" untuk komputer studio (Windows / macOS).
  * Sudah berisi alamat server & kunci rahasia, tinggal ekstrak lalu klik 2x.
  */
-export function getWindowsPrintAgentFiles(serverUrl = 'http://localhost:3000', agentKey = '') {
+export function getWindowsPrintAgentFiles(serverUrl = 'http://localhost:3000', agentKey = '', eventScope = null) {
   const agentScript = fs.readFileSync(path.join(__dirname, '../../print-agent/mafaza-print-agent.mjs'), 'utf8');
-  const configJson = JSON.stringify({ server: serverUrl, key: agentKey, intervalMs: 2000 }, null, 2);
+  const scope = sanitizeEventScope(eventScope);
+  const configObj = {
+    server: serverUrl,
+    key: agentKey,
+    intervalMs: 2000,
+    ...(scope ? { eventId: scope.eventId, eventName: scope.eventName || '' } : {})
+  };
+  const configJson = JSON.stringify(configObj, null, 2);
 
   const startBat = `@echo off
 chcp 65001 >nul
@@ -942,12 +960,19 @@ pause
   ];
 }
 
-export function buildPrintAgentZip(targetOs = 'macos', serverUrl = 'http://localhost:3000', agentKey = '') {
+export function buildPrintAgentZip(targetOs = 'macos', serverUrl = 'http://localhost:3000', agentKey = '', eventScope = null) {
   if (targetOs === 'windows') {
-    return createZipArchive(getWindowsPrintAgentFiles(serverUrl, agentKey));
+    return createZipArchive(getWindowsPrintAgentFiles(serverUrl, agentKey, eventScope));
   }
   const agentScript = fs.readFileSync(path.join(__dirname, '../../print-agent/mafaza-print-agent.mjs'), 'utf8');
-  const configJson = JSON.stringify({ server: serverUrl, key: agentKey, intervalMs: 2000 }, null, 2);
+  const scope = sanitizeEventScope(eventScope);
+  const configObj = {
+    server: serverUrl,
+    key: agentKey,
+    intervalMs: 2000,
+    ...(scope ? { eventId: scope.eventId, eventName: scope.eventName || '' } : {})
+  };
+  const configJson = JSON.stringify(configObj, null, 2);
 
   const startCommand = `#!/bin/bash
 cd "$(dirname "$0")"
@@ -1107,13 +1132,13 @@ export function buildCanonBridgeWindowsZip() {
  * Paket All-in-One Windows: menyatukan Kiosk/Mingle/Admin Launcher, Mafaza Print Agent,
  * Canon USB Bridge, Shortcut Desktop, dan Auto-Start Background permanen saat Windows restart.
  */
-export function buildWindowsAllInOneZip(serverUrl = 'http://localhost:3000', lanUrl = 'http://localhost:3000', agentKey = '') {
+export function buildWindowsAllInOneZip(serverUrl = 'http://localhost:3000', lanUrl = 'http://localhost:3000', agentKey = '', eventScope = null) {
   const cleanServer = serverUrl.replace(/\/+$/, '');
-  const kioskFiles = getWindowsAppFiles(cleanServer, lanUrl).map((f) => ({
+  const kioskFiles = getWindowsAppFiles(cleanServer, lanUrl, eventScope).map((f) => ({
     ...f,
     name: `kiosk/${f.name}`
   }));
-  const agentFiles = getWindowsPrintAgentFiles(cleanServer, agentKey).map((f) => ({
+  const agentFiles = getWindowsPrintAgentFiles(cleanServer, agentKey, eventScope).map((f) => ({
     ...f,
     name: `print-agent/${f.name}`
   }));

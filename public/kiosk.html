@@ -460,10 +460,13 @@
 
     <!-- Persistent Global Controls (Selalu Tampil di Pojok Kanan Atas Semua Layar Kiosk) -->
     <div id="kioskGlobalControls" style="position: absolute; top: 80px; right: 28px; z-index: 1000; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+      <button id="btnKioskDeviceEventLock" type="button" onclick="kiosk.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #D4A754; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.06);">
+        🎪 Event
+      </button>
       <button id="btnKioskEventPhotos" type="button" onclick="kiosk.openEventPhotosModal()" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #7B482E; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.06);">
         🖼️ Hasil Foto
       </button>
-      <button id="btnKioskOfflineGallery" type="button" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery()" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.06);">
+      <button id="btnKioskOfflineGallery" type="button" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(kiosk.eventId, kiosk.eventData && kiosk.eventData.name)" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.06);">
         📂 Galeri Lokal
       </button>
       <button id="btnKioskFullscreen" type="button" onclick="kiosk.toggleFullScreen()" style="background: var(--cream-card); padding: 8px 16px; border-radius: var(--radius-pill); border: 2px solid var(--coral); font-size: 13px; font-weight: 800; color: var(--coral); cursor: pointer; box-shadow: 0 4px 12px rgba(230,120,107,0.18); transition: transform 0.15s ease;">
@@ -503,7 +506,7 @@
       </div>
 
       <!-- Offline Mode Status Badge (Kanan Atas di bawah Global Controls) -->
-      <div id="kioskOfflineBadge" style="display: none; position: absolute; top: 128px; right: 28px; z-index: 50; align-items: center; gap: 8px; background: rgba(230, 120, 107, 0.16); border: 2px solid var(--coral); color: var(--coral); padding: 8px 18px; border-radius: var(--radius-pill); font-size: 13px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,0.08); cursor: pointer;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery()" title="Klik untuk melihat foto lokal & mengirim antrean offline">
+      <div id="kioskOfflineBadge" style="display: none; position: absolute; top: 128px; right: 28px; z-index: 50; align-items: center; gap: 8px; background: rgba(230, 120, 107, 0.16); border: 2px solid var(--coral); color: var(--coral); padding: 8px 18px; border-radius: var(--radius-pill); font-size: 13px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,0.08); cursor: pointer;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(kiosk.eventId, kiosk.eventData && kiosk.eventData.name)" title="Klik untuk melihat foto lokal & mengirim antrean offline">
         <span>⚡</span> <span id="kioskOfflineBadgeText">Mode Offline</span>
       </div>
 
@@ -1309,7 +1312,7 @@
     <div class="card-retro" style="width: 390px; max-width: 92vw; text-align: center; padding: 32px;">
       <div style="font-size: 40px; margin-bottom: 6px;">🔒</div>
       <h3 style="font-size: 22px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 6px;">Buka Dasbor Admin</h3>
-      <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">Masukkan Password Admin (atau PIN Operator)</p>
+      <p style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px;">Masukkan Kode Rahasia Event, Kode Master, atau PIN Operator</p>
       
       <input type="password" id="operatorPinInput" maxlength="16" placeholder="••••••" onkeydown="if(event.key==='Enter') verifyOperatorPin()" style="background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 14px; font-size: 28px; letter-spacing: 8px; text-align: center; color: var(--caramel-brown); width: 240px; padding: 10px; margin-bottom: 24px;">
       
@@ -1535,10 +1538,10 @@
   </div>
 
   <script src="/js/notify.js?v=warm-retro-v3.5"></script>
-  <script src="/js/offline-store.js?v=1.7"></script>
-  <script src="/js/event-gallery-viewer.js?v=1.0"></script>
-  <script src="/js/print-client.js?v=1.8"></script>
+  <script src="/js/offline-store.js?v=1.8"></script>
+  <script src="/js/event-gallery-viewer.js?v=1.1"></script>
+  <script src="/js/print-client.js?v=1.9"></script>
   <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/kiosk.js?v=warm-retro-v9.33"></script>
+  <script src="/js/kiosk.js?v=warm-retro-v9.34"></script>
 </body>
 </html>

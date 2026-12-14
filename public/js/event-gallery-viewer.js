@@ -38,6 +38,7 @@
 
   const viewer = {
     eventId: null,
+    eventName: null,
     filterKey: 'all',
     allItems: [],
     filteredItems: [],
@@ -52,7 +53,7 @@
           <div style="background:#FFFDF9;border:2px solid #EAD8C7;border-radius:24px;width:min(96vw,960px);max-height:92dvh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.45);color:#381E11;font-family:inherit;" data-modal-card="1">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px 20px;border-bottom:1.5px solid #EAD8C7;background:#FFF7EB;flex-wrap:wrap;">
               <div>
-                <h3 style="margin:0;font-size:18px;font-weight:800;color:#7B482E;">🖼️ Galeri Foto Berframe</h3>
+                <h3 id="pbEventPhotosTitle" style="margin:0;font-size:18px;font-weight:800;color:#7B482E;">🖼️ Galeri Foto Berframe</h3>
                 <div id="pbEventPhotosSubtitle" style="font-size:12px;color:#6E584B;font-weight:600;margin-top:2px;">Memuat hasil foto berframe...</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -162,8 +163,15 @@
 
     open(opts = {}) {
       this.eventId = opts.eventId || this.eventId || null;
+      this.eventName = opts.eventName || null;
       this.onToast = typeof opts.onToast === 'function' ? opts.onToast : this.onToast;
       this.ensureDom();
+      const titleEl = document.getElementById('pbEventPhotosTitle');
+      if (titleEl) {
+        titleEl.textContent = this.eventName
+          ? `🖼️ Galeri Foto — ${this.eventName}`
+          : '🖼️ Galeri Foto Berframe';
+      }
       this.filterKey = this.filterKey || 'all';
       this.updateFilterButtons();
       document.getElementById(MODAL_ID).style.display = 'flex';
@@ -220,6 +228,7 @@
           pending.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
           for (const s of pending) {
             if (!s || !s.finalImage) continue;
+            if (this.eventId && s.eventId && s.eventId !== this.eventId) continue;
             if (s.id) seenSessionIds.add(s.id);
             const reqCopies = parseInt(s.requestedPrintCopies, 10) || 0;
             items.push({
@@ -433,4 +442,286 @@
   };
 
   window.MafazaEventGalleryViewer = viewer;
+
+  // =========================================================================
+  // Shared Device Event Lock Modal & Storage Controller (/kiosk & /mingle)
+  // Memungkinkan tablet/laptop (termasuk APK Android) dikunci ke Event tertentu
+  // menggunakan Kode Rahasia Event atau Kode Master tanpa memengaruhi venue lain.
+  // =========================================================================
+  if (!window.MafazaDeviceEventLock) {
+    const LOCK_MODAL_ID = 'pbDeviceEventLockModal';
+    const KEY_LOCKED_ID = 'pb_device_locked_event_id';
+    const KEY_LOCKED_NAME = 'pb_device_locked_event_name';
+
+    const deviceLock = {
+      _onApplied: null,
+      _masterEvents: [],
+
+      getLockedEventId() {
+        try { return String(localStorage.getItem(KEY_LOCKED_ID) || '').trim(); } catch (e) { return ''; }
+      },
+
+      getLockedEventName() {
+        try { return String(localStorage.getItem(KEY_LOCKED_NAME) || '').trim(); } catch (e) { return ''; }
+      },
+
+      isLocked() {
+        return Boolean(this.getLockedEventId());
+      },
+
+      setLockedEvent(eventId, eventName = '') {
+        try {
+          if (eventId) {
+            localStorage.setItem(KEY_LOCKED_ID, String(eventId).trim());
+            localStorage.setItem('pb_active_event_id', String(eventId).trim());
+            if (eventName) localStorage.setItem(KEY_LOCKED_NAME, String(eventName).trim());
+          }
+        } catch (e) {}
+      },
+
+      clearLockedEvent() {
+        try {
+          localStorage.removeItem(KEY_LOCKED_ID);
+          localStorage.removeItem(KEY_LOCKED_NAME);
+        } catch (e) {}
+      },
+
+      cleanUrlEventParam() {
+        try {
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('eventId') || url.searchParams.has('lockEvent')) {
+            url.searchParams.delete('eventId');
+            url.searchParams.delete('lockEvent');
+            window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+          }
+        } catch (e) {}
+      },
+
+      ensureDom() {
+        if (document.getElementById(LOCK_MODAL_ID)) return;
+        const wrap = document.createElement('div');
+        wrap.innerHTML = `
+          <div id="${LOCK_MODAL_ID}" style="display:none;position:fixed;inset:0;z-index:10075;background:rgba(24,14,9,0.82);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:16px;">
+            <div style="background:#FFFDF9;border:2.5px solid #EAD8C7;border-radius:24px;width:min(94vw,470px);max-height:92dvh;overflow-y:auto;padding:22px 24px;box-shadow:0 24px 60px rgba(0,0,0,0.45);color:#381E11;font-family:inherit;" data-modal-card="1">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;">
+                <div>
+                  <h3 style="margin:0;font-size:18px;font-weight:800;color:#7B482E;">🎪 Kunci Event Perangkat Ini</h3>
+                  <div style="font-size:12px;color:#6E584B;font-weight:600;margin-top:2px;">Aman untuk 2+ event bersamaan (Kiosk, Mingle &amp; APK)</div>
+                </div>
+                <button type="button" id="pbDevLockCloseBtn" style="width:34px;height:34px;border-radius:50%;border:none;background:rgba(123,72,46,0.12);color:#7B482E;font-size:16px;font-weight:800;cursor:pointer;">✕</button>
+              </div>
+
+              <div id="pbDevLockStatusBox" style="padding:12px 14px;border-radius:14px;background:#FFF7EB;border:1.5px solid #EAD8C7;font-size:12.5px;line-height:1.45;margin-bottom:16px;"></div>
+
+              <form id="pbDevLockForm" style="display:flex;flex-direction:column;gap:10px;">
+                <label style="font-size:12.5px;font-weight:800;color:#7B482E;">🔑 Masukkan Kode Rahasia Event (atau Kode Master)</label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input type="password" id="pbDevLockCodeInput" autocomplete="off" placeholder="Contoh: 354313" style="flex:1;padding:11px 14px;border-radius:12px;border:2px solid #EAD8C7;background:#fff;font-size:16px;font-weight:800;letter-spacing:2px;color:#381E11;outline:none;">
+                  <button type="button" id="pbDevLockToggleVisBtn" title="Tampilkan / Sembunyikan Kode" style="padding:10px 12px;border-radius:12px;border:2px solid #EAD8C7;background:#FFF7EB;cursor:pointer;font-size:14px;">👁️</button>
+                </div>
+                <div id="pbDevLockErrMsg" style="display:none;padding:9px 12px;border-radius:10px;background:#FFF0EC;border:1px solid #F2C7C0;color:#B3402F;font-size:12px;font-weight:700;"></div>
+                <button type="submit" id="pbDevLockSubmitBtn" class="btn btn-coral" style="padding:11px 16px;font-size:13.5px;font-weight:800;border-radius:999px;cursor:pointer;">🔒 Verifikasi &amp; Kunci ke Event</button>
+              </form>
+
+              <div id="pbDevLockMasterBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1.5px dashed #EAD8C7;">
+                <div style="font-size:12.5px;font-weight:800;color:#1F5B56;margin-bottom:8px;">👑 Kode Master Terverifikasi — Pilih Event untuk Perangkat Ini:</div>
+                <select id="pbDevLockMasterSelect" style="width:100%;padding:10px 12px;border-radius:12px;border:2px solid #5F8F8A;background:#fff;font-size:13.5px;font-weight:700;color:#381E11;margin-bottom:10px;"></select>
+                <button type="button" id="pbDevLockMasterApplyBtn" class="btn btn-teal" style="width:100%;padding:11px;font-size:13px;font-weight:800;border-radius:999px;cursor:pointer;">✅ Kunci Perangkat ke Event Terpilih</button>
+              </div>
+
+              <div id="pbDevLockUnlockWrap" style="display:none;margin-top:14px;padding-top:12px;border-top:1.5px solid #EAD8C7;text-align:center;">
+                <button type="button" id="pbDevLockUnlockBtn" class="btn btn-secondary" style="width:100%;padding:10px 14px;font-size:12.5px;font-weight:800;border-radius:999px;cursor:pointer;color:#7B482E;">🔓 Lepas Kunci (Ikuti Event Utama Global)</button>
+              </div>
+            </div>
+          </div>
+        `;
+        while (wrap.firstElementChild) {
+          document.body.appendChild(wrap.firstElementChild);
+        }
+
+        const modal = document.getElementById(LOCK_MODAL_ID);
+        modal.addEventListener('click', (ev) => {
+          if (ev.target === modal) this.close();
+        });
+        document.getElementById('pbDevLockCloseBtn').onclick = () => this.close();
+
+        const visBtn = document.getElementById('pbDevLockToggleVisBtn');
+        const codeInput = document.getElementById('pbDevLockCodeInput');
+        visBtn.onclick = () => {
+          const isPwd = codeInput.type === 'password';
+          codeInput.type = isPwd ? 'text' : 'password';
+          visBtn.textContent = isPwd ? '🙈' : '👁️';
+          codeInput.focus();
+        };
+
+        document.getElementById('pbDevLockForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          await this._submitCode();
+        };
+
+        document.getElementById('pbDevLockMasterApplyBtn').onclick = async () => {
+          const sel = document.getElementById('pbDevLockMasterSelect');
+          const pickedId = sel ? sel.value : '';
+          const pickedEv = (this._masterEvents || []).find(e => e.id === pickedId);
+          if (!pickedEv) return;
+          this.setLockedEvent(pickedEv.id, pickedEv.name);
+          this.cleanUrlEventParam();
+          this.close();
+          if (typeof this._onApplied === 'function') {
+            await this._onApplied({ locked: true, event: pickedEv });
+          }
+        };
+
+        document.getElementById('pbDevLockUnlockBtn').onclick = async () => {
+          this.clearLockedEvent();
+          this.cleanUrlEventParam();
+          this.close();
+          if (typeof this._onApplied === 'function') {
+            await this._onApplied({ locked: false, event: null });
+          }
+        };
+      },
+
+      async _submitCode() {
+        const input = document.getElementById('pbDevLockCodeInput');
+        const errBox = document.getElementById('pbDevLockErrMsg');
+        const submitBtn = document.getElementById('pbDevLockSubmitBtn');
+        const masterBox = document.getElementById('pbDevLockMasterBox');
+        const code = String(input?.value || '').trim();
+        if (!code) {
+          if (errBox) {
+            errBox.textContent = 'Masukkan kode rahasia event terlebih dahulu.';
+            errBox.style.display = 'block';
+          }
+          if (input) input.focus();
+          return;
+        }
+        if (errBox) errBox.style.display = 'none';
+        if (masterBox) masterBox.style.display = 'none';
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = '⏳ Memeriksa kode...';
+        }
+        try {
+          const res = await fetch('/api/kiosk/resolve-event-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || 'Kode rahasia tidak cocok dengan event mana pun.');
+          }
+
+          if (data.mode === 'event' && data.event && data.event.id) {
+            this.setLockedEvent(data.event.id, data.event.name || '');
+            this.cleanUrlEventParam();
+            this.close();
+            if (typeof this._onApplied === 'function') {
+              await this._onApplied({ locked: true, event: data.event });
+            }
+            return;
+          }
+
+          if (data.mode === 'master' && Array.isArray(data.events)) {
+            this._masterEvents = data.events;
+            const sel = document.getElementById('pbDevLockMasterSelect');
+            if (sel) {
+              sel.innerHTML = data.events.map(ev =>
+                `<option value="${escHtml(ev.id)}">${escHtml(ev.name)}${ev.date ? ` (${escHtml(ev.date)})` : ''}</option>`
+              ).join('');
+              const curLocked = this.getLockedEventId();
+              if (curLocked && data.events.some(e => e.id === curLocked)) {
+                sel.value = curLocked;
+              }
+            }
+            if (masterBox) masterBox.style.display = 'block';
+            return;
+          }
+
+          throw new Error('Respons server tidak dikenali.');
+        } catch (err) {
+          if (errBox) {
+            errBox.textContent = `⚠️ ${err.message || 'Gagal memeriksa kode'}`;
+            errBox.style.display = 'block';
+          }
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = '🔒 Verifikasi & Kunci ke Event';
+          }
+        }
+      },
+
+      open({ currentEventId = '', currentEventName = '', onApplied = null } = {}) {
+        this.ensureDom();
+        this._onApplied = onApplied;
+        this._masterEvents = [];
+
+        const lockedId = this.getLockedEventId();
+        const lockedName = this.getLockedEventName() || (lockedId && lockedId === currentEventId ? currentEventName : '');
+        const statusBox = document.getElementById('pbDevLockStatusBox');
+        const unlockWrap = document.getElementById('pbDevLockUnlockWrap');
+        const errBox = document.getElementById('pbDevLockErrMsg');
+        const masterBox = document.getElementById('pbDevLockMasterBox');
+        const input = document.getElementById('pbDevLockCodeInput');
+
+        if (statusBox) {
+          if (lockedId) {
+            statusBox.style.background = '#EDF7F5';
+            statusBox.style.borderColor = '#5F8F8A';
+            statusBox.innerHTML = `
+              <div style="font-weight:800;color:#1F5B56;margin-bottom:4px;">🔒 Perangkat Terkunci ke Event: ${escHtml(lockedName || lockedId)}</div>
+              <div style="color:#456863;">Foto, template, galeri, dan cetak dari perangkat ini 100% masuk ke event tersebut — tetap terkunci meski reload atau pindah Kiosk ↔ Mingle di APK.</div>
+            `;
+          } else {
+            statusBox.style.background = '#FFF7EB';
+            statusBox.style.borderColor = '#EAD8C7';
+            statusBox.innerHTML = `
+              <div style="font-weight:800;color:#7B482E;margin-bottom:4px;">🌐 Mengikuti Event Utama Global${currentEventName ? `: ${escHtml(currentEventName)}` : ''}</div>
+              <div style="color:#6E584B;">Mode default normal. Masukkan <strong>Kode Rahasia Event</strong> di bawah untuk mengunci perangkat ini ke event khusus (contoh: Event 2 di hari yang sama).</div>
+            `;
+          }
+        }
+
+        if (unlockWrap) unlockWrap.style.display = lockedId ? 'block' : 'none';
+        if (errBox) errBox.style.display = 'none';
+        if (masterBox) masterBox.style.display = 'none';
+        if (input) {
+          input.value = '';
+          input.type = 'password';
+        }
+        const visBtn = document.getElementById('pbDevLockToggleVisBtn');
+        if (visBtn) visBtn.textContent = '👁️';
+
+        document.getElementById(LOCK_MODAL_ID).style.display = 'flex';
+        setTimeout(() => { if (input) input.focus(); }, 60);
+      },
+
+      close() {
+        const modal = document.getElementById(LOCK_MODAL_ID);
+        if (modal) modal.style.display = 'none';
+      },
+
+      syncButtonStyle(btn, eventName = '') {
+        if (!btn) return;
+        const locked = this.isLocked();
+        if (locked) {
+          btn.textContent = '🔒 Event';
+          btn.title = `Terkunci ke Event: ${eventName || this.getLockedEventName() || this.getLockedEventId()} (Ketuk untuk ubah / lepas)`;
+          btn.style.borderColor = '#1F5B56';
+          btn.style.background = '#EDF7F5';
+          btn.style.color = '#1F5B56';
+        } else {
+          btn.textContent = '🎪 Event';
+          btn.title = 'Pilih / Kunci Event khusus perangkat ini';
+          btn.style.borderColor = '#D4A754';
+          btn.style.background = 'var(--cream-card, #FFFDF9)';
+          btn.style.color = '#7B482E';
+        }
+      }
+    };
+
+    window.MafazaDeviceEventLock = deviceLock;
+  }
 })();
