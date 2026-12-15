@@ -16,6 +16,333 @@
     }[c]));
   }
 
+  // Reusable Pinch-to-Zoom (iPad/Android/Touchscreen), Pan, Double-Tap & Wheel Zoom Controller
+  function attachImageZoomController(stageEl, imgEl, opts = {}) {
+    if (!stageEl || !imgEl) return null;
+    if (stageEl.__pbZoomController) return stageEl.__pbZoomController;
+
+    const minScale = Math.max(1, Number(opts.minScale) || 1);
+    const maxScale = Math.max(2, Number(opts.maxScale) || 6);
+    const quickScale = Math.min(maxScale, Math.max(1.8, Number(opts.quickScale) || 2.5));
+    const onChange = typeof opts.onChange === 'function' ? opts.onChange : null;
+
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+
+    // Touch pinch/pan state
+    let pinchActive = false;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let pinchLastMidX = 0;
+    let pinchLastMidY = 0;
+    let touchPanActive = false;
+    let touchPanStartX = 0;
+    let touchPanStartY = 0;
+    let touchPanOriginX = 0;
+    let touchPanOriginY = 0;
+    let touchMoved = false;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+
+    // Mouse pan state
+    let mouseDragActive = false;
+    let mouseDragStartX = 0;
+    let mouseDragStartY = 0;
+    let mouseDragOriginX = 0;
+    let mouseDragOriginY = 0;
+
+    stageEl.style.touchAction = 'none';
+    stageEl.style.userSelect = 'none';
+    stageEl.style.webkitUserSelect = 'none';
+    imgEl.style.transformOrigin = 'center center';
+    imgEl.style.willChange = 'transform';
+    imgEl.style.userSelect = 'none';
+    imgEl.style.webkitUserDrag = 'none';
+    imgEl.style.pointerEvents = 'none';
+    imgEl.draggable = false;
+
+    const getStageRect = () => {
+      if (typeof stageEl.getBoundingClientRect === 'function') {
+        return stageEl.getBoundingClientRect();
+      }
+      return { left: 0, top: 0, width: stageEl.clientWidth || 800, height: stageEl.clientHeight || 600 };
+    };
+
+    const clampTransform = () => {
+      scale = Math.max(minScale, Math.min(maxScale, scale));
+      if (scale <= 1.005) {
+        scale = 1;
+        tx = 0;
+        ty = 0;
+        return;
+      }
+      const rect = getStageRect();
+      const stageW = stageEl.clientWidth || rect.width || 0;
+      const stageH = stageEl.clientHeight || rect.height || 0;
+      const baseW = imgEl.offsetWidth || stageW;
+      const baseH = imgEl.offsetHeight || stageH;
+      const maxTx = Math.max(0, (baseW * scale - stageW) / 2);
+      const maxTy = Math.max(0, (baseH * scale - stageH) / 2);
+      tx = Math.max(-maxTx, Math.min(maxTx, tx));
+      ty = Math.max(-maxTy, Math.min(maxTy, ty));
+    };
+
+    const applyTransform = (animate = false) => {
+      clampTransform();
+      imgEl.style.transition = animate ? 'transform 0.18s ease-out' : 'none';
+      imgEl.style.transform = scale > 1
+        ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
+        : 'translate3d(0px, 0px, 0) scale(1)';
+      stageEl.style.cursor = scale > 1 ? (mouseDragActive ? 'grabbing' : 'grab') : 'zoom-in';
+      if (onChange) {
+        try { onChange({ scale, tx, ty, isZoomed: scale > 1.01 }); } catch (e) {}
+      }
+    };
+
+    const zoomAtClientPoint = (targetScale, clientX, clientY, deltaMidX = 0, deltaMidY = 0, animate = false) => {
+      const nextScale = Math.max(minScale, Math.min(maxScale, targetScale));
+      if (nextScale <= 1.005) {
+        scale = 1;
+        tx = 0;
+        ty = 0;
+        applyTransform(animate);
+        return;
+      }
+      const rect = getStageRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const ox = (typeof clientX === 'number' ? clientX : cx) - cx;
+      const oy = (typeof clientY === 'number' ? clientY : cy) - cy;
+      const prevScale = scale || 1;
+      const imgX = (ox - tx) / prevScale;
+      const imgY = (oy - ty) / prevScale;
+      scale = nextScale;
+      tx = ox + deltaMidX - imgX * scale;
+      ty = oy + deltaMidY - imgY * scale;
+      applyTransform(animate);
+    };
+
+    const getTouchDistance = (t0, t1) => Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    const getTouchMidpoint = (t0, t1) => ({
+      x: (t0.clientX + t1.clientX) / 2,
+      y: (t0.clientY + t1.clientY) / 2
+    });
+
+    const isControlElement = (target) => Boolean(target && typeof target.closest === 'function' && target.closest('button, a, input, select, [data-zoom-ui="1"]'));
+
+    const onTouchStart = (e) => {
+      if (isControlElement(e.target)) return;
+      const touches = e.touches;
+      if (!touches || touches.length === 0) return;
+      if (touches.length >= 2) {
+        e.preventDefault();
+        pinchActive = true;
+        touchPanActive = false;
+        touchMoved = true;
+        pinchStartDist = Math.max(1, getTouchDistance(touches[0], touches[1]));
+        pinchStartScale = scale;
+        const mid = getTouchMidpoint(touches[0], touches[1]);
+        pinchLastMidX = mid.x;
+        pinchLastMidY = mid.y;
+      } else if (touches.length === 1) {
+        if (scale > 1) e.preventDefault();
+        pinchActive = false;
+        touchPanActive = true;
+        touchMoved = false;
+        touchPanStartX = touches[0].clientX;
+        touchPanStartY = touches[0].clientY;
+        touchPanOriginX = tx;
+        touchPanOriginY = ty;
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (isControlElement(e.target)) return;
+      const touches = e.touches;
+      if (!touches || touches.length === 0) return;
+      if (touches.length >= 2) {
+        e.preventDefault();
+        const dist = Math.max(1, getTouchDistance(touches[0], touches[1]));
+        const mid = getTouchMidpoint(touches[0], touches[1]);
+        if (!pinchActive) {
+          pinchActive = true;
+          touchPanActive = false;
+          pinchStartDist = dist;
+          pinchStartScale = scale;
+          pinchLastMidX = mid.x;
+          pinchLastMidY = mid.y;
+          return;
+        }
+        const dmx = mid.x - pinchLastMidX;
+        const dmy = mid.y - pinchLastMidY;
+        const nextScale = pinchStartScale * (dist / Math.max(1, pinchStartDist));
+        zoomAtClientPoint(nextScale, pinchLastMidX, pinchLastMidY, dmx, dmy, false);
+        pinchLastMidX = mid.x;
+        pinchLastMidY = mid.y;
+        touchMoved = true;
+      } else if (touches.length === 1 && touchPanActive) {
+        const dx = touches[0].clientX - touchPanStartX;
+        const dy = touches[0].clientY - touchPanStartY;
+        if (Math.hypot(dx, dy) > 6) touchMoved = true;
+        if (scale > 1) {
+          e.preventDefault();
+          tx = touchPanOriginX + dx;
+          ty = touchPanOriginY + dy;
+          applyTransform(false);
+        }
+      }
+    };
+
+    const onTouchEnd = (e) => {
+      if (isControlElement(e.target)) return;
+      const touches = e.touches || [];
+      if (touches.length >= 2) {
+        pinchActive = true;
+        pinchStartDist = Math.max(1, getTouchDistance(touches[0], touches[1]));
+        pinchStartScale = scale;
+        const mid = getTouchMidpoint(touches[0], touches[1]);
+        pinchLastMidX = mid.x;
+        pinchLastMidY = mid.y;
+        return;
+      }
+      if (touches.length === 1) {
+        // Transisi mulus dari 2 jari ke 1 jari tanpa loncat
+        pinchActive = false;
+        touchPanActive = true;
+        touchPanStartX = touches[0].clientX;
+        touchPanStartY = touches[0].clientY;
+        touchPanOriginX = tx;
+        touchPanOriginY = ty;
+        return;
+      }
+
+      // Semua jari terangkat — deteksi ketuk 2x (double-tap) untuk cepat cek fokus
+      const wasSingleTap = !pinchActive && !touchMoved && e.changedTouches && e.changedTouches.length === 1;
+      pinchActive = false;
+      touchPanActive = false;
+      if (wasSingleTap) {
+        const t = e.changedTouches[0];
+        const now = Date.now();
+        if (now - lastTapTime <= 320 && Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) <= 32) {
+          e.preventDefault();
+          lastTapTime = 0;
+          if (scale > 1.05) {
+            zoomAtClientPoint(1, t.clientX, t.clientY, 0, 0, true);
+          } else {
+            zoomAtClientPoint(quickScale, t.clientX, t.clientY, 0, 0, true);
+          }
+        } else {
+          lastTapTime = now;
+          lastTapX = t.clientX;
+          lastTapY = t.clientY;
+        }
+      }
+      if (scale <= 1.02) applyTransform(true);
+    };
+
+    const onWheel = (e) => {
+      if (isControlElement(e.target)) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.18 : (1 / 1.18);
+      zoomAtClientPoint(scale * factor, e.clientX, e.clientY, 0, 0, false);
+    };
+
+    const onMouseDown = (e) => {
+      if (e.button !== 0 || isControlElement(e.target) || scale <= 1) return;
+      e.preventDefault();
+      mouseDragActive = true;
+      mouseDragStartX = e.clientX;
+      mouseDragStartY = e.clientY;
+      mouseDragOriginX = tx;
+      mouseDragOriginY = ty;
+      applyTransform(false);
+    };
+
+    const onMouseMove = (e) => {
+      if (!mouseDragActive) return;
+      tx = mouseDragOriginX + (e.clientX - mouseDragStartX);
+      ty = mouseDragOriginY + (e.clientY - mouseDragStartY);
+      applyTransform(false);
+    };
+
+    const onMouseUp = () => {
+      if (!mouseDragActive) return;
+      mouseDragActive = false;
+      applyTransform(false);
+    };
+
+    const onDblClick = (e) => {
+      if (isControlElement(e.target)) return;
+      e.preventDefault();
+      if (scale > 1.05) {
+        zoomAtClientPoint(1, e.clientX, e.clientY, 0, 0, true);
+      } else {
+        zoomAtClientPoint(quickScale, e.clientX, e.clientY, 0, 0, true);
+      }
+    };
+
+    const preventSafariGesture = (e) => {
+      if (!isControlElement(e.target)) e.preventDefault();
+    };
+
+    if (typeof stageEl.addEventListener === 'function') {
+      stageEl.addEventListener('touchstart', onTouchStart, { passive: false });
+      stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
+      stageEl.addEventListener('touchend', onTouchEnd, { passive: false });
+      stageEl.addEventListener('touchcancel', onTouchEnd, { passive: false });
+      stageEl.addEventListener('wheel', onWheel, { passive: false });
+      stageEl.addEventListener('mousedown', onMouseDown);
+      stageEl.addEventListener('dblclick', onDblClick);
+      stageEl.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+      stageEl.addEventListener('gesturechange', preventSafariGesture, { passive: false });
+      stageEl.addEventListener('gestureend', preventSafariGesture, { passive: false });
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', onMouseUp);
+    }
+
+    const controller = {
+      reset(animate = false) {
+        scale = 1;
+        tx = 0;
+        ty = 0;
+        pinchActive = false;
+        touchPanActive = false;
+        mouseDragActive = false;
+        applyTransform(animate);
+      },
+      setZoom(nextScale, animate = true) {
+        const rect = getStageRect();
+        zoomAtClientPoint(nextScale, rect.left + rect.width / 2, rect.top + rect.height / 2, 0, 0, animate);
+      },
+      stepZoom(factor = 1.35, animate = true) {
+        this.setZoom(scale * factor, animate);
+      },
+      toggleQuickFocus(animate = true) {
+        if (scale < quickScale - 0.15) {
+          this.setZoom(quickScale, animate);
+        } else if (scale < 3.8) {
+          this.setZoom(Math.min(maxScale, 4.0), animate);
+        } else {
+          this.reset(animate);
+        }
+      },
+      zoomAtClientPoint,
+      getState() {
+        return { scale, tx, ty, isZoomed: scale > 1.01 };
+      }
+    };
+
+    stageEl.__pbZoomController = controller;
+    applyTransform(false);
+    return controller;
+  }
+
+  window.MafazaImageZoomController = { attach: attachImageZoomController };
+
   function formatPaperLabel(code) {
     const raw = String(code || '').trim().toUpperCase();
     if (!raw) return '4R';
@@ -81,8 +408,13 @@
                   <button type="button" id="pbEventPhotoZoomCloseBtn" class="btn btn-secondary" style="padding:6px 14px;font-size:12.5px;font-weight:800;">✕ Tutup</button>
                 </div>
               </div>
-              <div style="background:#1B1614;border-radius:14px;padding:10px;display:flex;align-items:center;justify-content:center;flex:1;min-height:240px;max-height:74dvh;overflow:hidden;">
-                <img id="pbEventPhotoZoomImg" src="" alt="Preview Foto Berframe" style="max-width:100%;max-height:70dvh;object-fit:contain;border-radius:8px;">
+              <div id="pbEventPhotoZoomStage" style="background:#1B1614;border-radius:14px;padding:10px;display:flex;align-items:center;justify-content:center;flex:1;min-height:240px;max-height:74dvh;overflow:hidden;position:relative;touch-action:none;user-select:none;">
+                <img id="pbEventPhotoZoomImg" src="" alt="Preview Foto Berframe" style="max-width:100%;max-height:70dvh;object-fit:contain;border-radius:8px;user-select:none;pointer-events:none;">
+                <div data-zoom-ui="1" style="position:absolute;bottom:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;background:rgba(24,14,9,0.78);backdrop-filter:blur(6px);padding:5px 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);z-index:5;">
+                  <button type="button" id="pbEventPhotoZoomOutBtn" style="width:28px;height:28px;border-radius:50%;border:none;background:rgba(255,255,255,0.16);color:#fff;font-size:15px;font-weight:900;cursor:pointer;">−</button>
+                  <button type="button" id="pbEventPhotoZoomResetBtn" style="padding:4px 9px;border-radius:999px;border:none;background:rgba(255,255,255,0.14);color:#FFF7EB;font-size:11.5px;font-weight:800;cursor:pointer;min-width:52px;">100%</button>
+                  <button type="button" id="pbEventPhotoZoomInBtn" style="width:28px;height:28px;border-radius:50%;border:none;background:rgba(255,255,255,0.16);color:#fff;font-size:15px;font-weight:900;cursor:pointer;">+</button>
+                </div>
               </div>
             </div>
           </div>
@@ -135,6 +467,23 @@
       document.getElementById('pbEventQrCloseTopBtn').onclick = () => this.closeQr();
       document.getElementById('pbEventQrCloseBtn').onclick = () => this.closeQr();
 
+      const zoomStage = document.getElementById('pbEventPhotoZoomStage');
+      const zoomImg = document.getElementById('pbEventPhotoZoomImg');
+      const zoomResetBtn = document.getElementById('pbEventPhotoZoomResetBtn');
+      this._zoomCtrl = attachImageZoomController(zoomStage, zoomImg, {
+        minScale: 1,
+        maxScale: 6,
+        quickScale: 2.5,
+        onChange: ({ scale }) => {
+          if (zoomResetBtn) zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+        }
+      });
+      const zOut = document.getElementById('pbEventPhotoZoomOutBtn');
+      const zIn = document.getElementById('pbEventPhotoZoomInBtn');
+      if (zOut) zOut.onclick = (e) => { e.stopPropagation(); this._zoomCtrl && this._zoomCtrl.stepZoom(1 / 1.35, true); };
+      if (zIn) zIn.onclick = (e) => { e.stopPropagation(); this._zoomCtrl && this._zoomCtrl.stepZoom(1.35, true); };
+      if (zoomResetBtn) zoomResetBtn.onclick = (e) => { e.stopPropagation(); this._zoomCtrl && this._zoomCtrl.reset(true); };
+
       document.querySelectorAll(`#${MODAL_ID} .pb-evphoto-filter`).forEach((btn) => {
         btn.onclick = () => this.setFilter(btn.dataset.filter);
       });
@@ -186,6 +535,7 @@
     },
 
     closeZoom() {
+      if (this._zoomCtrl) this._zoomCtrl.reset(false);
       const zoom = document.getElementById(ZOOM_ID);
       if (zoom) zoom.style.display = 'none';
     },
@@ -357,6 +707,7 @@
       const meta = document.getElementById('pbEventPhotoZoomMeta');
       const qrBtn = document.getElementById('pbEventPhotoZoomQrBtn');
       if (img) img.src = item.src;
+      if (this._zoomCtrl) this._zoomCtrl.reset(false);
       if (title) title.textContent = `🖼️ ${item.templateName || 'Foto Berframe'} (${index + 1}/${list.length})`;
       if (meta) {
         const timeStr = new Date(item.createdAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });

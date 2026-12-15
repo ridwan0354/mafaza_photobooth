@@ -1206,6 +1206,89 @@ class MingleBoothEngine {
     }
   }
 
+  ensureCapturedPhotoZoomController() {
+    if (this._capturedPhotoZoomCtrl) return this._capturedPhotoZoomCtrl;
+    const stage = document.getElementById('minglePhotoZoomStage');
+    const img = document.getElementById('minglePhotoZoomImg');
+    if (stage && img && window.MafazaImageZoomController && typeof window.MafazaImageZoomController.attach === 'function') {
+      this._capturedPhotoZoomCtrl = window.MafazaImageZoomController.attach(stage, img, {
+        minScale: 1,
+        maxScale: 6,
+        quickScale: 2.5,
+        onChange: (state) => this.updateCapturedPhotoZoomUi(state)
+      });
+    }
+    if (!this._capturedPhotoZoomKeysBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this._capturedPhotoZoomKeysBound = true;
+      window.addEventListener('keydown', (e) => {
+        const modal = document.getElementById('minglePhotoZoomModal');
+        if (!modal || modal.style.display !== 'flex') return;
+        if (e.key === 'Escape') {
+          this.closeCapturedPhotoPreview();
+        } else if (e.key === 'ArrowLeft') {
+          this.stepCapturedPhotoPreview(-1);
+        } else if (e.key === 'ArrowRight') {
+          this.stepCapturedPhotoPreview(1);
+        } else if (e.key === '+' || e.key === '=') {
+          this.adjustCapturedPhotoZoom(1.35);
+        } else if (e.key === '-' || e.key === '_') {
+          this.adjustCapturedPhotoZoom(1 / 1.35);
+        } else if (e.key === '0') {
+          this.resetCapturedPhotoZoom();
+        }
+      });
+    }
+    return this._capturedPhotoZoomCtrl || null;
+  }
+
+  updateCapturedPhotoZoomUi(state = { scale: 1, isZoomed: false }) {
+    const scale = Number(state?.scale) || 1;
+    const isZoomed = Boolean(state?.isZoomed || scale > 1.01);
+    const levelBtn = document.getElementById('minglePhotoZoomLevelBtn');
+    const focusBtn = document.getElementById('minglePhotoZoomFocusBtn');
+    const hintEl = document.getElementById('minglePhotoZoomHint');
+    if (levelBtn) {
+      levelBtn.textContent = `${Math.round(scale * 100)}%`;
+      levelBtn.style.background = isZoomed ? 'rgba(212, 167, 84, 0.35)' : 'rgba(255,255,255,0.14)';
+    }
+    if (focusBtn) {
+      if (scale >= 3.8) {
+        focusBtn.textContent = '↺ Reset 1×';
+        focusBtn.style.background = '#5F8F8A';
+        focusBtn.style.borderColor = 'rgba(255,255,255,0.35)';
+      } else if (scale >= 2.2) {
+        focusBtn.textContent = '🔎 Zoom 4×';
+        focusBtn.style.background = '#D4A754';
+        focusBtn.style.borderColor = 'rgba(255,255,255,0.35)';
+      } else {
+        focusBtn.textContent = '🎯 Cek Fokus';
+        focusBtn.style.background = '#E6786B';
+        focusBtn.style.borderColor = 'rgba(230,120,107,0.7)';
+      }
+    }
+    if (hintEl) {
+      hintEl.textContent = isZoomed
+        ? '✋ Geser foto untuk cek fokus mata/wajah • Cubit / ketuk 2× untuk reset'
+        : '🤏 Cubit 2 jari atau ketuk 2× untuk zoom cek fokus';
+    }
+  }
+
+  adjustCapturedPhotoZoom(factor) {
+    const ctrl = this.ensureCapturedPhotoZoomController();
+    if (ctrl) ctrl.stepZoom(factor, true);
+  }
+
+  resetCapturedPhotoZoom() {
+    const ctrl = this.ensureCapturedPhotoZoomController();
+    if (ctrl) ctrl.reset(true);
+    else this.updateCapturedPhotoZoomUi({ scale: 1, isZoomed: false });
+  }
+
+  toggleCapturedPhotoFocusZoom() {
+    const ctrl = this.ensureCapturedPhotoZoomController();
+    if (ctrl) ctrl.toggleQuickFocus(true);
+  }
+
   openCapturedPhotoPreview(idx) {
     const photos = this.capturedPhotos || [];
     if (photos.length === 0) return;
@@ -1216,6 +1299,9 @@ class MingleBoothEngine {
     const title = document.getElementById('minglePhotoZoomTitle');
     const prevBtn = document.getElementById('minglePhotoZoomPrevBtn');
     const nextBtn = document.getElementById('minglePhotoZoomNextBtn');
+    const zoomCtrl = this.ensureCapturedPhotoZoomController();
+    if (zoomCtrl) zoomCtrl.reset(false);
+    else this.updateCapturedPhotoZoomUi({ scale: 1, isZoomed: false });
     if (img) {
       const applyPreviewFilter = (this.currentScreen === 'screenMingleResult' && this.filesOnlyMode && this.activeFilter !== 'normal');
       const css = applyPreviewFilter ? this.getFilterCss(this.activeFilter) : 'none';
@@ -1253,6 +1339,7 @@ class MingleBoothEngine {
 
   closeCapturedPhotoPreview(event) {
     if (event && event.target && event.target !== document.getElementById('minglePhotoZoomModal')) return;
+    if (this._capturedPhotoZoomCtrl) this._capturedPhotoZoomCtrl.reset(false);
     const modal = document.getElementById('minglePhotoZoomModal');
     if (modal) modal.style.display = 'none';
   }
@@ -1273,6 +1360,15 @@ class MingleBoothEngine {
     this.stopLiveViewLoop();
     this.stopWebcam();
     this.showScreen('screenMingleSelect');
+  }
+
+  openWelcomeScreen() {
+    this._physicalReadyArmed = false;
+    this.setUsbMingleListen(false);
+    this.stopLiveViewLoop();
+    this.stopWebcam();
+    this.resetSessionCaptureState();
+    this.showScreen('screenMingleWelcome');
   }
 
   appendBridgeCacheBuster(url) {

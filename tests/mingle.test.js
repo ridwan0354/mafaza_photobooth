@@ -3726,3 +3726,102 @@ test('Admin /api/photos/recent supports per-event pagination (page/limit) so old
     db.prepare('DELETE FROM events WHERE id IN (?, ?)').run(evA, evB);
   }
 });
+
+test('Mingle photo preview modal supports 2-finger pinch-to-zoom, pan clamping, double-tap focus check, and quick focus buttons', () => {
+  const mingleHtml = fs.readFileSync(path.join(process.cwd(), 'public/mingle.html'), 'utf8');
+  const galleryViewerSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/event-gallery-viewer.js'), 'utf8');
+  const mingleSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/mingle.js'), 'utf8');
+
+  assert.match(mingleHtml, /id="minglePhotoZoomStage"[^>]*touch-action:\s*none/);
+  assert.match(mingleHtml, /id="minglePhotoZoomOutBtn"/);
+  assert.match(mingleHtml, /id="minglePhotoZoomLevelBtn"/);
+  assert.match(mingleHtml, /id="minglePhotoZoomInBtn"/);
+  assert.match(mingleHtml, /id="minglePhotoZoomFocusBtn"/);
+  assert.match(mingleHtml, /id="btnMingleReadyBackWelcome"[^>]*onclick="mingle\.openWelcomeScreen\(\)"/);
+  assert.match(mingleSrc, /openWelcomeScreen\(\)/);
+  assert.match(mingleSrc, /ensureCapturedPhotoZoomController\(/);
+  assert.match(mingleSrc, /toggleCapturedPhotoFocusZoom\(/);
+  assert.match(galleryViewerSrc, /window\.MafazaImageZoomController/);
+  assert.match(galleryViewerSrc, /id="pbEventPhotoZoomStage"/);
+
+  // Execute event-gallery-viewer.js in a mock browser context and exercise touch pinch + pan + double-tap + quick focus
+  const winListeners = new Map();
+  const mockWindow = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    }
+  };
+  const fn = new Function('window', 'document', 'navigator', galleryViewerSrc);
+  fn(mockWindow, { getElementById: () => null }, { onLine: true });
+
+  assert.ok(mockWindow.MafazaImageZoomController && typeof mockWindow.MafazaImageZoomController.attach === 'function');
+
+  const stageListeners = new Map();
+  const stageEl = {
+    style: {},
+    clientWidth: 800,
+    clientHeight: 600,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    addEventListener(type, handler) {
+      stageListeners.set(type, handler);
+    }
+  };
+  const imgEl = {
+    style: {},
+    offsetWidth: 800,
+    offsetHeight: 600,
+    draggable: true
+  };
+
+  let lastState = null;
+  const ctrl = mockWindow.MafazaImageZoomController.attach(stageEl, imgEl, {
+    minScale: 1,
+    maxScale: 6,
+    quickScale: 2.5,
+    onChange: (st) => { lastState = st; }
+  });
+
+  assert.equal(ctrl.getState().scale, 1);
+  assert.equal(stageEl.style.touchAction, 'none');
+  assert.equal(imgEl.style.pointerEvents, 'none');
+
+  // 1. Simulate 2-finger pinch-to-zoom from 100px apart to 250px apart -> 2.5x scale
+  let prevented = 0;
+  const mkTouchEvent = (touches, changedTouches = touches) => ({
+    touches,
+    changedTouches,
+    target: stageEl,
+    preventDefault() { prevented++; }
+  });
+  stageListeners.get('touchstart')(mkTouchEvent([{ clientX: 350, clientY: 300 }, { clientX: 450, clientY: 300 }]));
+  stageListeners.get('touchmove')(mkTouchEvent([{ clientX: 275, clientY: 300 }, { clientX: 525, clientY: 300 }]));
+  assert.ok(Math.abs(ctrl.getState().scale - 2.5) < 0.01, `Expected ~2.5x pinch scale, got ${ctrl.getState().scale}`);
+  assert.ok(prevented >= 2, 'Pinch events must call preventDefault so iPad Safari does not zoom the page');
+  assert.equal(lastState.isZoomed, true);
+
+  // 2. Lift 1 finger -> seamless 1-finger pan, clamped to image bounds
+  stageListeners.get('touchend')(mkTouchEvent([{ clientX: 525, clientY: 300 }], [{ clientX: 275, clientY: 300 }]));
+  stageListeners.get('touchmove')(mkTouchEvent([{ clientX: 1525, clientY: 1300 }]));
+  const panned = ctrl.getState();
+  // At 2.5x on 800x600: maxTx = (800*2.5 - 800)/2 = 600, maxTy = (600*2.5 - 600)/2 = 450
+  assert.equal(panned.tx, 600);
+  assert.equal(panned.ty, 450);
+
+  // 3. Reset & quick focus toggle cycle (1x -> 2.5x -> 4x -> 1x)
+  ctrl.reset(false);
+  assert.equal(ctrl.getState().scale, 1);
+  assert.equal(ctrl.getState().tx, 0);
+  ctrl.toggleQuickFocus(false);
+  assert.equal(ctrl.getState().scale, 2.5);
+  ctrl.toggleQuickFocus(false);
+  assert.equal(ctrl.getState().scale, 4.0);
+  ctrl.toggleQuickFocus(false);
+  assert.equal(ctrl.getState().scale, 1);
+
+  // 4. Double-click toggles 1x <-> 2.5x
+  stageListeners.get('dblclick')({ clientX: 500, clientY: 200, target: stageEl, preventDefault() {} });
+  assert.equal(ctrl.getState().scale, 2.5);
+  stageListeners.get('dblclick')({ clientX: 500, clientY: 200, target: stageEl, preventDefault() {} });
+  assert.equal(ctrl.getState().scale, 1);
+});
