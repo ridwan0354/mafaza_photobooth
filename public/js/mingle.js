@@ -50,6 +50,8 @@ class MingleBoothEngine {
 
     this.guestPass = null;
     this.sessionId = null;
+    this._isFinishingSession = false;
+    this._isConfirmingFinishOrder = false;
     this._sessionPrintDispatched = false;
     this._finishPrintOrderResolved = false;
     this._sessionRequestedPrintOrder = null;
@@ -1060,6 +1062,8 @@ class MingleBoothEngine {
     if (window.MafazaPhotoFilters) window.MafazaPhotoFilters.clearCache();
     this.guestPass = null;
     this.sessionId = null;
+    this._isFinishingSession = false;
+    this._isConfirmingFinishOrder = false;
     this._sessionPrintDispatched = false;
     this._finishPrintOrderResolved = false;
     this._sessionRequestedPrintOrder = null;
@@ -1937,11 +1941,13 @@ class MingleBoothEngine {
   }
 
   async finishCaptureSession() {
+    if (this._isFinishingSession) return;
     if (this.capturedPhotos.length === 0) {
       this.showToast('Belum ada foto yang diambil.', '⚠️', 2000);
       return;
     }
 
+    this._isFinishingSession = true;
     this._physicalReadyArmed = false;
     this.setProcessingOverlay(true, this.filesOnlyMode ? 'Menyiapkan galeri file HD & QR...' : 'Memasang bingkai & membuat QR...');
     try {
@@ -2025,6 +2031,8 @@ class MingleBoothEngine {
     } catch (e) {
       console.error('finishCaptureSession error:', e);
       this.setProcessingOverlay(false);
+    } finally {
+      this._isFinishingSession = false;
     }
   }
 
@@ -2813,8 +2821,16 @@ class MingleBoothEngine {
   }
 
   issuePassCreateAndSync() {
+    const curToken = this._activeSessionToken || 0;
+    if (this._activeSyncPromise && this._activeSyncToken === curToken) {
+      return this._activeSyncPromise;
+    }
+    this._activeSyncToken = curToken;
     const p = this._runIssuePassCreateAndSync().finally(() => {
-      if (this._activeSyncPromise === p) this._activeSyncPromise = null;
+      if (this._activeSyncPromise === p) {
+        this._activeSyncPromise = null;
+        this._activeSyncToken = null;
+      }
     });
     this._activeSyncPromise = p;
     return p;
@@ -3640,24 +3656,30 @@ class MingleBoothEngine {
   }
 
   async confirmFinishWithPrintOrder() {
-    const copies = this.finishOrderCopies || 1;
-    const paperLabel = this.finishOrderPaper || '4R';
-    const paperSize = this.resolveFinishOrderPaperCode();
-    const snap = this._buildFinishSnapshot();
-    const waitSync = this._activeSyncPromise || null;
-    const finalBlob = await this._captureCurrentFinalBlob();
+    if (this._isConfirmingFinishOrder) return;
+    this._isConfirmingFinishOrder = true;
+    try {
+      const copies = this.finishOrderCopies || 1;
+      const paperLabel = this.finishOrderPaper || '4R';
+      const paperSize = this.resolveFinishOrderPaperCode();
+      const snap = this._buildFinishSnapshot();
+      const waitSync = this._activeSyncPromise || null;
+      const finalBlob = await this._captureCurrentFinalBlob();
 
-    this._sessionRequestedPrintOrder = { paperSize, paperLabel, copies };
-    this._finishPrintOrderResolved = true;
-    this.closeFinishPrintOrderModal();
-    this.proceedNextGuest();
-    this.showToast(`📝 Catatan cetak (${paperLabel} · ${copies}×) tersimpan untuk tenda/Admin!`, '📝', 2600);
+      this._sessionRequestedPrintOrder = { paperSize, paperLabel, copies };
+      this._finishPrintOrderResolved = true;
+      this.closeFinishPrintOrderModal();
+      this.proceedNextGuest();
+      this.showToast(`📝 Catatan cetak (${paperLabel} · ${copies}×) tersimpan untuk tenda/Admin!`, '📝', 2600);
 
-    this.persistFinishPrintOrder(snap, waitSync, {
-      requestedPrintPaper: paperSize,
-      requestedPrintCopies: copies,
-      finalBlob
-    }).catch(() => {});
+      this.persistFinishPrintOrder(snap, waitSync, {
+        requestedPrintPaper: paperSize,
+        requestedPrintCopies: copies,
+        finalBlob
+      }).catch(() => {});
+    } finally {
+      this._isConfirmingFinishOrder = false;
+    }
   }
 
   async confirmFinishDigitalOnly() {

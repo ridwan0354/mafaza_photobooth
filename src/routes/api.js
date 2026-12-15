@@ -1371,8 +1371,12 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
   { name: 'boomerang', maxCount: 1 }
 ]), (req, res) => {
   try {
-    const sessionId = req.params.id;
+    let sessionId = req.params.id;
     let session = db.prepare('SELECT * FROM photo_sessions WHERE id = ?').get(sessionId);
+    if (!session && req.body && req.body.localSessionId) {
+      session = db.prepare('SELECT * FROM photo_sessions WHERE local_session_id = ?').get(String(req.body.localSessionId));
+      if (session) sessionId = session.id;
+    }
     if (!session) {
       // Rekonsiliasi otomatis jika sesi ini dibuat saat mode offline (tanpa koneksi internet)
       const tenantId = req.body.tenantId || 'tenant_studiokeren_01';
@@ -2235,6 +2239,15 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
     };
 
     if (printMode === 'local') {
+      const localPrintJob = printService.createPrintJob(
+        tenantId,
+        session.event_id,
+        session.device_id || null,
+        sessionId,
+        customAssetId,
+        copies,
+        { ...extraPrintOpts, completedLocally: true }
+      );
       const sheetUrl = `/api/photos/${encodeURIComponent(customAssetId)}/sheet?paperSize=${encodeURIComponent(normalizedPaperSize)}${resolvedTpl ? `&templateId=${encodeURIComponent(resolvedTpl.id)}` : ''}`;
       const is5r = /^5x7$/i.test(normalizedPaperSize);
       return res.json({
@@ -2249,7 +2262,8 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
         paperHeightIn: is5r ? 7 : 6,
         copies,
         guestToken,
-        templateId: resolvedTpl ? resolvedTpl.id : null
+        templateId: resolvedTpl ? resolvedTpl.id : null,
+        printJob: localPrintJob
       });
     }
 
@@ -2299,6 +2313,20 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
         AND ma.file_path NOT LIKE '%.mp4'
         AND ma.file_path NOT LIKE '%.webm'
         AND (ps.id IS NULL OR (ps.id NOT LIKE 'sess_print_test_%' AND ps.id NOT LIKE 'sess_test_print_%' AND ps.id NOT LIKE 'sess_test_0%'))
+        AND (
+          ma.photo_session_id IS NULL
+          OR ma.rowid = (
+            SELECT ma2.rowid
+            FROM media_assets ma2
+            WHERE ma2.photo_session_id = ma.photo_session_id
+              AND ma2.tenant_id = ma.tenant_id
+              AND (ma2.type = 'final_photo' OR ma2.variant = 'print_hires')
+              AND ma2.file_path NOT LIKE '%.mp4'
+              AND ma2.file_path NOT LIKE '%.webm'
+            ORDER BY ma2.created_at DESC, ma2.rowid DESC
+            LIMIT 1
+          )
+        )
     `;
     const params = [tenantId];
     let eventFilterSql = '';
@@ -2317,10 +2345,10 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
              gp.issued_via as qr_flow_type,
              (SELECT COUNT(*) FROM photo_sessions ps2 WHERE ps2.guest_pass_id = gp.id) as gp_session_count,
              e.id as event_id, e.name as event_name, e.timezone as event_timezone,
-             (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_job_id,
-             (SELECT pj.state FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_state,
-             (SELECT pj.spooler_job_id FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as spooler_job_id,
-             (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_copies
+             (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_job_id,
+             (SELECT pj.state FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_state,
+             (SELECT pj.spooler_job_id FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as spooler_job_id,
+             (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_copies
     `;
 
     if (!isPaginated) {
@@ -2335,7 +2363,10 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
 
     const stats = db.prepare(`
       SELECT COUNT(*) as total,
-             SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM print_jobs pj WHERE pj.media_asset_id = ma.id)
+             SUM(CASE WHEN NOT EXISTS (
+                        SELECT 1 FROM print_jobs pj
+                        WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id)
+                      )
                        AND COALESCE(ps.requested_print_copies, 0) > 0
                       THEN 1 ELSE 0 END) as pending_order_count
       ${baseFromWhere}
@@ -2393,8 +2424,8 @@ apiRouter.get('/kiosk/gallery/recent', (req, res) => {
              (SELECT t.paper_size FROM templates t WHERE t.id = ps.template_id LIMIT 1) as template_paper_size,
              gp.token_plain as guest_token,
              e.id as event_id, e.name as event_name, e.timezone as event_timezone,
-             (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_job_id,
-             (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id ORDER BY pj.created_at DESC LIMIT 1) as print_copies
+             (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_job_id,
+             (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_copies
       FROM media_assets ma
       LEFT JOIN photo_sessions ps ON ma.photo_session_id = ps.id
       LEFT JOIN guest_passes gp ON ps.guest_pass_id = gp.id
@@ -2404,6 +2435,20 @@ apiRouter.get('/kiosk/gallery/recent', (req, res) => {
         AND ma.file_path NOT LIKE '%.mp4'
         AND ma.file_path NOT LIKE '%.webm'
         AND (ps.id IS NULL OR (ps.id NOT LIKE 'sess_print_test_%' AND ps.id NOT LIKE 'sess_test_print_%' AND ps.id NOT LIKE 'sess_test_0%'))
+        AND (
+          ma.photo_session_id IS NULL
+          OR ma.rowid = (
+            SELECT ma2.rowid
+            FROM media_assets ma2
+            WHERE ma2.photo_session_id = ma.photo_session_id
+              AND ma2.tenant_id = ma.tenant_id
+              AND (ma2.type = 'final_photo' OR ma2.variant = 'print_hires')
+              AND ma2.file_path NOT LIKE '%.mp4'
+              AND ma2.file_path NOT LIKE '%.webm'
+            ORDER BY ma2.created_at DESC, ma2.rowid DESC
+            LIMIT 1
+          )
+        )
     `;
     const params = [tenantId];
     if (eventId) {

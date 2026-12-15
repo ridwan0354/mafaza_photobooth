@@ -3825,3 +3825,105 @@ test('Mingle photo preview modal supports 2-finger pinch-to-zoom, pan clamping, 
   stageListeners.get('dblclick')({ clientX: 500, clientY: 200, target: stageEl, preventDefault() {} });
   assert.equal(ctrl.getState().scale, 1);
 });
+
+test('Admin & Kiosk gallery deduplicate reframed sessions, record local Galeri Khusus print, and reconcile localSessionId', async () => {
+  const express = (await import('express')).default;
+  const { apiRouter } = await import('../src/routes/api.js');
+  const { createToken } = await import('../src/services/auth.js');
+
+  const tenantId = 'tenant_studiokeren_01';
+  const suffix = String(Date.now()).slice(-6);
+  const evId = `ev_dedup_${suffix}`;
+  const sessId = `sess_dedup_${suffix}`;
+  const localAliasId = `sess_local_dedup_${suffix}`;
+  const origAssetId = `asset_dedup_orig_${suffix}`;
+  const createdFiles = [];
+
+  const app = express();
+  app.use((req, res, next) => { req.cookies = {}; next(); });
+  app.use(express.json());
+  app.use('/api', apiRouter);
+  const srv = app.listen(0);
+  const port = srv.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const adminToken = createToken({ id: 'u_dedup', userId: 'u_dedup', tenantId, role: 'super_admin', name: 'Tester' });
+  const headers = { Authorization: `Bearer ${adminToken}` };
+
+  try {
+    db.prepare(`INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone, config_json) VALUES (?, ?, ?, '2026-12-01T00:00:00Z', '2026-12-30T00:00:00Z', 'active', 'Asia/Makassar', '{}')`)
+      .run(evId, tenantId, `Dedup Event ${suffix}`);
+    db.prepare(`INSERT INTO photo_sessions (id, tenant_id, event_id, mode, status, local_session_id, requested_print_paper, requested_print_copies) VALUES (?, ?, ?, 'single', 'completed', ?, '4x6', 1)`)
+      .run(sessId, tenantId, evId, localAliasId);
+    db.prepare(`INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, created_at) VALUES (?, ?, ?, ?, 'final_photo', 'print_hires', '/uploads/dedup_orig.jpg', '2026-12-14 12:34:00')`)
+      .run(origAssetId, tenantId, evId, sessId);
+
+    // 1. Before reframe: 1 card, 1 pending print order
+    const r1 = await (await fetch(`${baseUrl}/api/photos/recent?eventId=${encodeURIComponent(evId)}&page=1&limit=20`, { headers })).json();
+    assert.equal(r1.photos.length, 1);
+    assert.equal(r1.pagination.total, 1);
+    assert.equal(r1.pagination.pendingOrderCount, 1);
+
+    // 2. Call Galeri Khusus custom-print in local mode twice -> must NOT duplicate gallery cards & must mark printed
+    const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    let lastCustomAssetId = null;
+    for (let i = 0; i < 2; i++) {
+      const fd = new FormData();
+      fd.append('finalImage', new Blob([png1x1], { type: 'image/png' }), `reframe_${i}.png`);
+      fd.append('paperSize', '4R');
+      fd.append('copies', '1');
+      fd.append('printMode', 'local');
+      const cpRes = await fetch(`${baseUrl}/api/photos/sessions/${encodeURIComponent(sessId)}/custom-print`, {
+        method: 'POST',
+        headers,
+        body: fd
+      });
+      const cpData = await cpRes.json();
+      assert.equal(cpRes.status, 200);
+      assert.equal(cpData.mode, 'local');
+      assert.ok(cpData.printJob && cpData.printJob.state === 'completed');
+      lastCustomAssetId = cpData.assetId;
+      if (cpData.finalImageUrl) createdFiles.push(path.basename(cpData.finalImageUrl));
+    }
+
+    // Admin /api/photos/recent must still return ONLY 1 card (latest asset), marked printed, pendingOrderCount = 0
+    const r2 = await (await fetch(`${baseUrl}/api/photos/recent?eventId=${encodeURIComponent(evId)}&page=1&limit=20`, { headers })).json();
+    assert.equal(r2.photos.length, 1, 'Reframed session must never appear as duplicate cards in Admin Foto');
+    assert.equal(r2.pagination.total, 1);
+    assert.equal(r2.photos[0].asset_id, lastCustomAssetId);
+    assert.ok(r2.photos[0].print_job_id, 'Local Galeri Khusus print must mark session as printed');
+    assert.equal(r2.pagination.pendingOrderCount, 0);
+
+    // Kiosk/Mingle /api/kiosk/gallery/recent must also return ONLY 1 card
+    const kRes = await (await fetch(`${baseUrl}/api/kiosk/gallery/recent?eventId=${encodeURIComponent(evId)}`)).json();
+    assert.equal(kRes.length, 1, 'Kiosk/Mingle gallery must also deduplicate per session');
+    assert.ok(kRes[0].print_job_id);
+
+    // 3. Reconciling /complete with matching localSessionId must reuse existing session without duplicating
+    const recFd = new FormData();
+    recFd.append('tenantId', tenantId);
+    recFd.append('eventId', evId);
+    recFd.append('localSessionId', localAliasId);
+    recFd.append('printRequested', 'false');
+    const recRes = await fetch(`${baseUrl}/api/kiosk/sessions/sess_alias_retry_${suffix}/complete`, {
+      method: 'POST',
+      body: recFd
+    });
+    assert.equal(recRes.status, 200);
+    const sessCount = db.prepare('SELECT COUNT(*) as c FROM photo_sessions WHERE event_id = ?').get(evId).c;
+    assert.equal(sessCount, 1, 'Retried offline sync with same localSessionId must not create a duplicate session');
+  } finally {
+    srv.closeAllConnections?.();
+    srv.close();
+    const sessRow = db.prepare('SELECT guest_pass_id FROM photo_sessions WHERE id = ?').get(sessId);
+    db.prepare('DELETE FROM print_jobs WHERE event_id = ?').run(evId);
+    db.prepare('DELETE FROM media_assets WHERE event_id = ?').run(evId);
+    db.prepare('DELETE FROM photo_sessions WHERE event_id = ?').run(evId);
+    if (sessRow && sessRow.guest_pass_id) {
+      db.prepare('DELETE FROM guest_passes WHERE id = ?').run(sessRow.guest_pass_id);
+    }
+    db.prepare('DELETE FROM events WHERE id = ?').run(evId);
+    for (const f of createdFiles) {
+      try { fs.unlinkSync(path.join(process.cwd(), 'public/uploads', f)); } catch (e) {}
+    }
+  }
+});
