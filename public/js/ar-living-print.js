@@ -31,6 +31,9 @@
       #mafazaArOverlay {
         position: fixed;
         inset: 0;
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
         z-index: 10050;
         background: #0d0907;
         color: #fff;
@@ -45,13 +48,22 @@
       #mafazaArStage {
         position: absolute;
         inset: 0;
+        z-index: 1;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #0d0907;
+        background: transparent !important;
       }
-      #mafazaArStage video,
+      /* MindARThree default memasang video z-index: -2 yang tertutup background overlay di iOS WebKit */
+      #mafazaArStage video {
+        z-index: 1 !important;
+        opacity: 1 !important;
+        visibility: visible !important;
+        display: block !important;
+        pointer-events: none;
+      }
       #mafazaArStage canvas {
+        z-index: 2 !important;
         pointer-events: none;
       }
       .ar-hud-top {
@@ -479,11 +491,16 @@
     });
   }
 
-  async function createResizedTargetImage(imgSource, maxSide = 480) {
+  async function createResizedTargetImage(imgSource, maxSide = 240) {
     const img = await loadImageElement(imgSource);
     const w = img.naturalWidth || img.width || 600;
     const h = img.naturalHeight || img.height || 900;
-    const scale = Math.min(1, maxSide / Math.max(w, h));
+    let scale = Math.min(1, maxSide / Math.max(w, h));
+    // Pastikan sisi terpendek minimal 128px (untuk strip 2x6 sempit) agar pyramid tracking MindAR tetap akurat
+    const minSideTarget = 128;
+    if (Math.min(w, h) * scale < minSideTarget && Math.min(w, h) >= minSideTarget) {
+      scale = Math.min(1, minSideTarget / Math.min(w, h));
+    }
     const outW = Math.max(120, Math.round(w * scale));
     const outH = Math.max(120, Math.round(h * scale));
 
@@ -495,7 +512,7 @@
     ctx.fillRect(0, 0, outW, outH);
     ctx.drawImage(img, 0, 0, outW, outH);
 
-    const resizedImg = await loadImageElement(c.toDataURL('image/jpeg', 0.92));
+    const resizedImg = await loadImageElement(c.toDataURL('image/jpeg', 0.90));
     return { image: resizedImg, width: outW, height: outH, origWidth: w, origHeight: h };
   }
 
@@ -523,7 +540,7 @@
     const mod = await loadCompilerModule();
     const Compiler = mod.Compiler || (window.MINDAR && window.MINDAR.IMAGE && window.MINDAR.IMAGE.Compiler);
     if (!Compiler) throw new Error('Engine compiler AR tidak tersedia.');
-    const { image, origWidth, origHeight } = await createResizedTargetImage(imgSource, 360);
+    const { image, origWidth, origHeight } = await createResizedTargetImage(imgSource, 240);
     const compiler = new Compiler();
     await compiler.compileImageTargets([image], (progress) => {
       if (typeof onProgress === 'function') {
@@ -997,6 +1014,9 @@
       return;
     }
 
+    // Mulai unduh modul Three.js + MindAR Three secara paralel sejak awal agar hemat waktu 2-3 detik
+    const runtimeModsPromise = loadArRuntimeModules();
+
     // Load still photo + pose images + frame overlay in parallel while resolving .mind target
     setLoadingProgress(15, 'Memuat foto cetak & bingkai...');
     let stillImg;
@@ -1035,11 +1055,11 @@
     }
 
     if (!resolvedTargetSrc) {
-      setLoadingProgress(25, 'Mengenali pola foto cetak Anda (hanya sekali, ~2 detik)...');
+      setLoadingProgress(25, 'Menyiapkan pola foto cetak (hanya sekali ~3–5 detik, setelah ini langsung instan ⚡)...');
       try {
         const compiled = await compileTargetFromImageSource(stillImg, (p) => {
           if (!destroyed) {
-            setLoadingProgress(25 + p * 0.50, 'Mengenali pola foto cetak Anda...');
+            setLoadingProgress(25 + p * 0.55, 'Menyiapkan pola foto cetak (hanya sekali saja, selanjutnya instan ⚡)...');
           }
         });
         if (destroyed) return;
@@ -1062,12 +1082,12 @@
     }
 
     if (destroyed) return;
-    setLoadingProgress(80, 'Menyalakan kamera AR...');
+    setLoadingProgress(85, 'Menyalakan kamera AR...');
 
     const [loadedPoseImgs, keyedFrameCanvas, runtimeMods] = await Promise.all([
       poseImgsPromise,
       keyedFramePromise,
-      loadArRuntimeModules()
+      runtimeModsPromise
     ]);
     if (destroyed) return;
 
@@ -1288,6 +1308,50 @@
         try { mindarThree.stop(); } catch (e) {}
         return;
       }
+
+      // WAJIB untuk iOS Safari / Chrome iOS:
+      // MindARThree memasang video.style.zIndex = "-2" sehingga tertutup background gelap overlay!
+      // Angkat video ke z-index: 1 dan WebGL canvas ke z-index: 2, serta pastikan video.play() aktif.
+      if (mindarThree.video) {
+        mindarThree.video.style.zIndex = '1';
+        mindarThree.video.style.opacity = '1';
+        mindarThree.video.style.visibility = 'visible';
+        mindarThree.video.muted = true;
+        mindarThree.video.playsInline = true;
+        mindarThree.video.setAttribute('playsinline', '');
+        mindarThree.video.setAttribute('webkit-playsinline', '');
+        mindarThree.video.setAttribute('autoplay', '');
+        mindarThree.video.play().catch(() => {});
+      }
+      if (renderer && renderer.domElement) {
+        renderer.domElement.style.zIndex = '2';
+        renderer.domElement.style.background = 'transparent';
+      }
+      if (mindarThree.cssRenderer && mindarThree.cssRenderer.domElement) {
+        mindarThree.cssRenderer.domElement.style.zIndex = '3';
+      }
+      // Pastikan ukuran video & proyeksi 3D pas setelah dialog izin kamera iOS tertutup
+      requestAnimationFrame(() => {
+        if (!destroyed && mindarThree && typeof mindarThree.resize === 'function') {
+          try { mindarThree.resize(); } catch (e) {}
+        }
+      });
+      setTimeout(() => {
+        if (!destroyed && mindarThree) {
+          try { if (typeof mindarThree.resize === 'function') mindarThree.resize(); } catch (e) {}
+          try { if (mindarThree.video && mindarThree.video.paused) mindarThree.video.play().catch(() => {}); } catch (e) {}
+        }
+      }, 350);
+
+      // Jika iOS sempat men-jeda video setelah dialog izin kamera, ketukan layar langsung menyalakannya kembali
+      const ensureCamPlaying = () => {
+        if (destroyed || !mindarThree || !mindarThree.video) return;
+        if (mindarThree.video.paused) {
+          mindarThree.video.play().catch(() => {});
+        }
+      };
+      overlay.addEventListener('touchstart', ensureCamPlaying, { passive: true });
+      overlay.addEventListener('click', ensureCamPlaying);
 
       // Show active AR camera HUD!
       loadingSheet.style.display = 'none';

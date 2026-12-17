@@ -40,6 +40,9 @@
       #gfeModalOverlay {
         position: fixed;
         inset: 0;
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
         z-index: 10040;
         background: rgba(24, 13, 8, 0.88);
         backdrop-filter: blur(10px);
@@ -50,11 +53,12 @@
         padding: 12px;
         font-family: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
         color: #381E11;
+        overscroll-behavior: contain;
       }
       .gfe-shell {
         width: 100%;
         max-width: 980px;
-        max-height: 94vh;
+        max-height: 92dvh;
         background: #FFFBF5;
         border-radius: 26px;
         border: 2px solid #EAD8C7;
@@ -154,12 +158,12 @@
         align-items: center;
         justify-content: center;
         max-width: 100%;
-        max-height: 54vh;
-        touch-action: none;
+        max-height: 54dvh;
+        touch-action: pan-y;
       }
       #gfePreviewCanvas {
         max-width: 100%;
-        max-height: 52vh;
+        max-height: 52dvh;
         width: auto;
         height: auto;
         border-radius: 14px;
@@ -490,22 +494,56 @@
         padding: 10px 14px;
       }
 
+      .gfe-adjust-toggle-btn {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: #FDF7F0;
+        border: 1.5px solid #EAD8C7;
+        border-radius: 14px;
+        padding: 10px 13px;
+        font-size: 12px;
+        font-weight: 800;
+        color: #7B482E;
+        cursor: pointer;
+        margin-bottom: 8px;
+      }
+
       @media (max-width: 780px) {
         #gfeModalOverlay {
           padding: 0;
-          align-items: flex-end;
+          align-items: stretch;
         }
         .gfe-shell {
-          max-height: 96vh;
-          height: 96vh;
-          border-radius: 24px 24px 0 0;
-          border-bottom: none;
+          height: 100%;
+          max-height: 100%;
+          border-radius: 0;
+          border: none;
         }
+        .gfe-header {
+          padding: max(10px, env(safe-area-inset-top)) 14px 10px 14px;
+        }
+        .gfe-header-title h3 {
+          font-size: 15.5px;
+        }
+        .gfe-header-title small {
+          font-size: 10.5px;
+        }
+        /* Satu area scroll mulus di mobile (anti macet & header/footer selalu terlihat di iPhone) */
         .gfe-body {
-          grid-template-columns: 1fr;
-          grid-template-rows: auto 1fr;
+          display: flex;
+          flex-direction: column;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+          overflow-x: hidden;
+          -webkit-overflow-scrolling: touch;
+          overscroll-behavior: contain;
         }
         .gfe-preview-pane {
+          flex: 0 0 auto;
           border-right: none;
           border-bottom: 1.5px solid #EAD8C7;
           padding: 10px 12px;
@@ -513,7 +551,21 @@
         }
         .gfe-canvas-wrap,
         #gfePreviewCanvas {
-          max-height: 31vh;
+          max-height: 29dvh;
+        }
+        .gfe-controls-pane {
+          flex: 0 0 auto;
+          overflow: visible;
+        }
+        .gfe-tabs {
+          position: sticky;
+          top: 0;
+          z-index: 6;
+          padding: 8px 12px;
+        }
+        .gfe-tab-panel {
+          overflow: visible;
+          padding: 12px 12px 20px 12px;
         }
         .gfe-frame-grid {
           grid-template-columns: repeat(3, 1fr);
@@ -521,9 +573,17 @@
         }
         .gfe-footer {
           padding: 10px 12px max(12px, env(safe-area-inset-bottom)) 12px;
+          gap: 7px;
+        }
+        .gfe-action-btn {
+          min-height: 40px;
+          padding: 8px 12px;
+          font-size: 12.5px;
         }
         .gfe-action-btn.outline {
           width: 100%;
+          min-height: 36px;
+          padding: 7px 12px;
         }
       }
     `;
@@ -790,6 +850,7 @@
     let activeTab = 'frames'; // 'frames' | 'photos' | 'filters'
     let activeSlotIdx = 0;
     let activeFilterId = 'normal';
+    let adjustDrawerOpen = window.innerWidth > 780;
     let preparedFrame = null;
     let slotAssignments = []; // array of index in photoPool
     let slotTransforms = [];  // array of { zoom, panX, panY, mirror }
@@ -1070,13 +1131,15 @@
           </button>
         </div>
 
-        <div class="gfe-adjust-box">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-            <span style="font-size: 12px; font-weight: 800; color: #7B482E;">✂️ Atur Posisi &amp; Zoom ${slots.length > 1 ? `(Slot #${activeSlotIdx + 1})` : ''}</span>
-            <div style="display: flex; gap: 6px;">
-              <button type="button" class="gfe-mini-btn" id="gfeBtnMirrorSlot">${tr.mirror ? '🪞 Balik: ON' : '🪞 Balik'}</button>
-              <button type="button" class="gfe-mini-btn" id="gfeBtnResetSlot">↺ Reset</button>
-            </div>
+        <button type="button" class="gfe-adjust-toggle-btn" id="gfeBtnToggleAdjust">
+          <span>✂️ Atur Zoom, Posisi &amp; Balik Foto ${slots.length > 1 ? `(Slot #${activeSlotIdx + 1})` : ''}</span>
+          <span>${adjustDrawerOpen ? 'Tutup ▲' : 'Buka ▼'}</span>
+        </button>
+
+        <div class="gfe-adjust-box" id="gfeAdjustBox" style="display: ${adjustDrawerOpen ? 'flex' : 'none'};">
+          <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px;">
+            <button type="button" class="gfe-mini-btn" id="gfeBtnMirrorSlot">${tr.mirror ? '🪞 Balik: ON' : '🪞 Balik'}</button>
+            <button type="button" class="gfe-mini-btn" id="gfeBtnResetSlot">↺ Reset</button>
           </div>
 
           <div class="gfe-slider-row">
@@ -1096,6 +1159,14 @@
           </div>
         </div>
       `;
+
+      const toggleAdjBtn = panelPhotos.querySelector('#gfeBtnToggleAdjust');
+      if (toggleAdjBtn) {
+        toggleAdjBtn.onclick = () => {
+          adjustDrawerOpen = !adjustDrawerOpen;
+          renderPhotosPanel();
+        };
+      }
 
       panelPhotos.querySelectorAll('.gfe-slot-pill').forEach((btn) => {
         btn.onclick = () => {
@@ -1312,11 +1383,25 @@
 
     previewCanvas.addEventListener('touchstart', (e) => {
       if (e.touches && e.touches.length === 1) {
-        onPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+        const pt = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+        const hit = findSlotAtPoint(pt.x, pt.y);
+        if (hit !== -1) {
+          activeSlotIdx = hit;
+          if (activeTab !== 'photos') setActiveTab('photos');
+          else {
+            renderPhotosPanel();
+            renderCompositeOnCanvas(previewCanvas, true);
+          }
+          // Hanya aktifkan drag-pan di sentuhan HP jika panel Atur Zoom & Posisi sedang dibuka agar scroll halaman tetap lancar!
+          if (adjustDrawerOpen) {
+            const tr = slotTransforms[activeSlotIdx] || { zoom: 1, panX: 0, panY: 0, mirror: false };
+            dragState = { startX: e.touches[0].clientX, startY: e.touches[0].clientY, origPanX: tr.panX || 0, origPanY: tr.panY || 0 };
+          }
+        }
       }
     }, { passive: true });
     previewCanvas.addEventListener('touchmove', (e) => {
-      if (dragState && e.touches && e.touches.length === 1) {
+      if (dragState && adjustDrawerOpen && e.touches && e.touches.length === 1) {
         e.preventDefault();
         onPointerMove(e.touches[0].clientX, e.touches[0].clientY);
       }

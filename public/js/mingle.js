@@ -3069,6 +3069,9 @@ class MingleBoothEngine {
         if (data && data.guestPass && data.guestPass.token && !this.guestPass && this.sessionId === snapSessionId) {
           this.guestPass = data.guestPass;
         }
+        if (finalBlob) {
+          this.precompileAndCacheArTarget(snapSessionId, finalBlob);
+        }
         if (this.sessionId === snapSessionId && statusEl) {
           const pj = data && data.printJob;
           if (printRequested) {
@@ -3134,6 +3137,10 @@ class MingleBoothEngine {
         }
       }
 
+      if (finalBlob) {
+        this.precompileAndCacheArTarget(snapSessionId, finalBlob);
+      }
+
       if (this.sessionId === snapSessionId && statusEl) {
         statusEl.innerText = printRequested
           ? `✅ ${totalPhotos} foto tersimpan & antrean cetak terkirim ke server!`
@@ -3169,6 +3176,40 @@ class MingleBoothEngine {
       }
       return { offlineSaved: true };
     }
+  }
+
+  /**
+   * Background pre-compile target AR (.mind) di perangkat Mingle setelah foto jadi tersinkron.
+   * Non-blocking: membuat scan AR Print Bergerak di HP tamu langsung instan tanpa menunggu compile.
+   */
+  precompileAndCacheArTarget(sessionId, finalBlob) {
+    try {
+      if (!sessionId || !finalBlob || !navigator.onLine || this.isLocalDirectMode()) return;
+      if (!window.MafazaArLivingPrint || typeof window.MafazaArLivingPrint.compileTargetFromImageSource !== 'function') return;
+      if (this._arPrecompilingSessionId === sessionId) return;
+      this._arPrecompilingSessionId = sessionId;
+      const blobUrl = URL.createObjectURL(finalBlob);
+      setTimeout(async () => {
+        try {
+          const compiled = await window.MafazaArLivingPrint.compileTargetFromImageSource(blobUrl);
+          if (compiled && compiled.blob && compiled.blob.size >= 64) {
+            const fd = new FormData();
+            fd.append('arTarget', compiled.blob, `target_${sessionId}.mind`);
+            await fetch(`/api/gallery/s/${encodeURIComponent(sessionId)}/ar-target?force=1`, {
+              method: 'POST',
+              body: fd
+            });
+          }
+        } catch (err) {
+          // Silent fallback: browser tamu otomatis compile on-demand jika belum ter-cache
+        } finally {
+          try { URL.revokeObjectURL(blobUrl); } catch (e) {}
+          if (this._arPrecompilingSessionId === sessionId) {
+            this._arPrecompilingSessionId = null;
+          }
+        }
+      }, 600);
+    } catch (e) {}
   }
 
   isDefaultTemplate5R() {
