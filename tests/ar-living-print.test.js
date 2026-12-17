@@ -256,14 +256,14 @@ test('AR cross-event QR auto-detector parses Mafaza print QRs accurately and bui
   vm.runInNewContext(arJs, sandbox);
   const { parseMafazaGalleryTokenFromQr, buildArOptionsFromGalleryPayload, buildHdCameraConstraints } = sandbox.window.MafazaArLivingPrint;
 
-  // HD Camera constraint cascade on iPhone: prefers 1920x1080 ideal -> 1280x720 ideal -> MindAR fallback
+  // HD Camera constraint cascade targets MindAR's 720p sweet spot (minSide<=720 keeps cropSize=256 fast!)
   const hdList = buildHdCameraConstraints({ audio: false, video: { facingMode: 'environment' } });
   assert.equal(hdList.length, 3);
-  assert.equal(hdList[0].video.width.ideal, 1920);
-  assert.equal(hdList[0].video.height.ideal, 1080);
-  assert.equal(hdList[1].video.width.ideal, 1280);
-  assert.equal(hdList[1].video.height.ideal, 720);
-  assert.equal(hdList[0].video.width.min, undefined, 'Must use ideal (not min) to prevent OverconstrainedError on portrait phones');
+  assert.equal(hdList[0].video.width.ideal, 1280);
+  assert.equal(hdList[0].video.width.max, 1280);
+  assert.equal(hdList[0].video.height.ideal, 720);
+  assert.equal(hdList[0].video.height.max, 1280);
+  assert.equal(hdList[0].video.width.min, undefined, 'Must not use min to prevent OverconstrainedError on portrait phones');
 
   assert.equal(typeof parseMafazaGalleryTokenFromQr, 'function');
   assert.equal(typeof buildArOptionsFromGalleryPayload, 'function');

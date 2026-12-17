@@ -493,16 +493,14 @@
   }
 
   /**
-   * Pilih constraint kamera HD terbaik untuk MindAR (mengatasi default 640×480 buram di iOS Safari/Chrome).
-   * Menggunakan nilai `ideal` (tanpa `min`/`exact`) agar tidak pernah memicu OverconstrainedError.
+   * Pilih constraint kamera HD 720p (1280×720) — sweet spot matematis MindAR!
+   * Kenapa 720p (bukan 1080p dan bukan default 480p):
+   *  - Default MindAR (640×480 4:3) di-crop jadi ~295px di layar iPhone -> buram & QR tidak terbaca.
+   *  - 1080p (1080×1920) membuat cropSize MindAR melonjak 256 -> 512 (4x lebih berat di GPU) -> loading 92% lama & sulit deteksi!
+   *  - 720p (720×1280 16:9) tetap menjaga cropSize MindAR = 256 (loading instan & deteksi cepat),
+   *    sekaligus 4x lebih tajam dibanding 480p sehingga kamera jernih & QR cetak mudah terbaca!
    */
   function buildHdCameraConstraints(origConstraints) {
-    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
-    const isAppleMobile = /iPhone|iPad|iPod/i.test(ua);
-    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
-    const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 4;
-    const preferFullHd = isAppleMobile || dpr >= 2.5 || cores >= 6;
-
     const baseVideo = (origConstraints && typeof origConstraints.video === 'object' && origConstraints.video)
       ? { ...origConstraints.video }
       : {};
@@ -510,29 +508,26 @@
       baseVideo.facingMode = { ideal: 'environment' };
     }
 
-    const list = [];
-    if (preferFullHd) {
-      list.push({
+    return [
+      {
         audio: false,
         video: {
           ...baseVideo,
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 1280 },
           frameRate: { ideal: 30 }
         }
-      });
-    }
-    list.push({
-      audio: false,
-      video: {
-        ...baseVideo,
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 }
-      }
-    });
-    list.push(origConstraints || { audio: false, video: { facingMode: 'environment' } });
-    return list;
+      },
+      {
+        audio: false,
+        video: {
+          ...baseVideo,
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      },
+      origConstraints || { audio: false, video: { facingMode: 'environment' } }
+    ];
   }
 
   /**
@@ -568,7 +563,7 @@
       }
       if (!stream) throw (lastErr || new Error('Gagal membuka kamera HD'));
 
-      // Aktifkan autofocus, auto-exposure, dan auto-white-balance kontinu jika didukung perangkat
+      // Aktifkan autofocus kontinu secara non-blocking agar tidak memperlambat startup kamera
       try {
         const track = stream.getVideoTracks && stream.getVideoTracks()[0];
         if (track && typeof track.applyConstraints === 'function') {
@@ -578,7 +573,7 @@
           if (caps && Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) adv.exposureMode = 'continuous';
           if (caps && Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) adv.whiteBalanceMode = 'continuous';
           if (Object.keys(adv).length > 0) {
-            await track.applyConstraints({ advanced: [adv] }).catch(() => {});
+            track.applyConstraints({ advanced: [adv] }).catch(() => {});
           }
         }
       } catch (e) {}
@@ -1137,6 +1132,7 @@
     let isTargetDetected = false;
     let targetFadeOpacity = 0;
     let glareTipTimer = null;
+    let qrScanStartTimer = null;
     let qrScanInterval = null;
     let qrScanBusy = false;
     let isSwitchingQr = false;
@@ -1254,6 +1250,10 @@
     function cleanup() {
       destroyed = true;
       stopGlareTimer();
+      if (qrScanStartTimer) {
+        clearTimeout(qrScanStartTimer);
+        qrScanStartTimer = null;
+      }
       if (qrScanInterval) {
         clearInterval(qrScanInterval);
         qrScanInterval = null;
@@ -1430,8 +1430,8 @@
 
     const { THREE, MindARThree } = runtimeMods;
 
-    // Prepare dynamic motion canvas (HD 1024px projected onto 3D AR plane over the physical print!)
-    const maxTexDim = 1024;
+    // Prepare dynamic motion canvas (768px optimal untuk 60fps WebGL upload tajam di HP)
+    const maxTexDim = 768;
     const natW = stillImg.naturalWidth || 1000;
     const natH = stillImg.naturalHeight || 1500;
     const texScale = Math.min(1, maxTexDim / Math.max(natW, natH));
@@ -1568,7 +1568,7 @@
         filterMinCF: 0.01,
         filterBeta: 1000,
         missTolerance: 10,
-        warmupTolerance: 4
+        warmupTolerance: 2
       });
 
       const { renderer, scene, camera } = mindarThree;
@@ -1837,108 +1837,113 @@
             return '';
           }
 
-          qrScanInterval = setInterval(async () => {
-            if (destroyed || qrScanBusy || isRecording || isSwitchingQr) return;
-            if (guideSheet && guideSheet.style.display === 'flex') return;
-            if (previewSheet && previewSheet.style.display === 'flex') return;
+          // Tunda 1.2 detik setelah kamera menyala agar MindAR mendapat 100% CPU/GPU untuk langsung mengunci Foto A!
+          qrScanStartTimer = setTimeout(() => {
+            if (destroyed) return;
+            qrScanInterval = setInterval(async () => {
+              if (destroyed || qrScanBusy || isRecording || isSwitchingQr) return;
+              if (guideSheet && guideSheet.style.display === 'flex') return;
+              if (previewSheet && previewSheet.style.display === 'flex') return;
 
-            // Saat foto cetak sedang hidup, tetap cek QR ringan tiap ~900ms (ZBar ~1ms!)
-            // agar jika 2 foto berbagi frame acara yang sama, Foto B tetap otomatis pindah lewat QR-nya!
-            const nowMs = Date.now();
-            const isLockedCheck = isTargetDetected;
-            if (isLockedCheck && (nowMs - lastLockedScanAt) < 900) return;
-            if (isLockedCheck) lastLockedScanAt = nowMs;
+              // Saat foto cetak sedang hidup, tetap cek QR ringan tiap ~1000ms (ZBar ~1ms!)
+              // agar jika 2 foto berbagi frame acara yang sama, Foto B tetap otomatis pindah lewat QR-nya!
+              const nowMs = Date.now();
+              const isLockedCheck = isTargetDetected;
+              if (isLockedCheck && (nowMs - lastLockedScanAt) < 1000) return;
+              if (isLockedCheck) lastLockedScanAt = nowMs;
 
-            const camVid = mindarThree && mindarThree.video;
-            if (!camVid || camVid.readyState < 2 || !camVid.videoWidth || !camVid.videoHeight) return;
+              const camVid = mindarThree && mindarThree.video;
+              if (!camVid || camVid.readyState < 2 || !camVid.videoWidth || !camVid.videoHeight) return;
 
-            qrScanBusy = true;
-            try {
-              let detectedRaw = '';
-              const pass = qrPassIdx;
-              qrPassIdx = (qrPassIdx + 1) % 5;
+              qrScanBusy = true;
+              try {
+                let detectedRaw = '';
+                const pass = qrPassIdx;
+                qrPassIdx = (qrPassIdx + 1) % 5;
 
-              // 1. Native BarcodeDetector (Android Chrome / Desktop) pada full HD video
-              if (engine.barcodeDetector && (pass === 0 || pass === 2)) {
-                try {
-                  const codes = await engine.barcodeDetector.detect(camVid);
-                  if (Array.isArray(codes) && codes.length > 0) {
-                    for (const c of codes) {
-                      if (c && c.rawValue && parseMafazaGalleryTokenFromQr(c.rawValue)) {
-                        detectedRaw = c.rawValue;
-                        break;
+                // 1. Native BarcodeDetector (Android Chrome / Desktop) pada full HD video
+                if (engine.barcodeDetector && (pass === 0 || pass === 2)) {
+                  try {
+                    const codes = await engine.barcodeDetector.detect(camVid);
+                    if (Array.isArray(codes) && codes.length > 0) {
+                      for (const c of codes) {
+                        if (c && c.rawValue && parseMafazaGalleryTokenFromQr(c.rawValue)) {
+                          detectedRaw = c.rawValue;
+                          break;
+                        }
                       }
                     }
+                  } catch (e) {}
+                }
+
+                // 2. Native-resolution 1:1 crop tiles dengan ZBar WASM (~1ms) + jsQR bergantian (zero lag pada MindAR!)
+                if (!detectedRaw && (engine.zbar || engine.jsQR) && qrCtx) {
+                  const vw = camVid.videoWidth;
+                  const vh = camVid.videoHeight;
+                  let sx = 0, sy = 0, sw = vw, sh = vh;
+                  let maxDim = 560;
+
+                  if (pass === 0) {
+                    // Zona tengah 1:1 native tanpa pengecilan (instan saat sudut QR didekatkan ke tengah lensa)
+                    const cropSize = Math.min(vw, vh, 520);
+                    sw = cropSize;
+                    sh = cropSize;
+                    sx = Math.max(0, Math.round((vw - sw) / 2));
+                    sy = Math.max(0, Math.round((vh - sh) / 2));
+                    maxDim = 520;
+                  } else if (pass === 1) {
+                    // Zona kanan-bawah 1:1 native (posisi standar QR cetak Mafaza pada foto 4R/2x6!)
+                    sx = Math.round(vw * 0.40);
+                    sy = Math.round(vh * 0.40);
+                    sw = Math.max(64, vw - sx);
+                    sh = Math.max(64, Math.round(vh * 0.56));
+                    maxDim = 560;
+                  } else if (pass === 2) {
+                    // Full frame 720p (menangkap QR besar/dekat di posisi mana saja)
+                    sx = 0; sy = 0; sw = vw; sh = vh;
+                    maxDim = 720;
+                  } else if (pass === 3) {
+                    // Zona kanan-tengah 1:1 native (saat foto cetak dipegang agak tinggi / miring)
+                    sx = Math.round(vw * 0.40);
+                    sy = Math.round(vh * 0.18);
+                    sw = Math.max(64, vw - sx);
+                    sh = Math.max(64, Math.round(vh * 0.54));
+                    maxDim = 560;
+                  } else {
+                    // Zona kiri-bawah 1:1 native (untuk frame dengan QR di kiri atau foto terbalik)
+                    sx = 0;
+                    sy = Math.round(vh * 0.40);
+                    sw = Math.max(64, Math.round(vw * 0.60));
+                    sh = Math.max(64, Math.round(vh * 0.56));
+                    maxDim = 560;
                   }
-                } catch (e) {}
-              }
 
-              // 2. Native-resolution 1:1 crop tiles dengan ZBar WASM + jsQR (sangat tajam untuk QR kecil di sudut kertas 4R!)
-              if (!detectedRaw && (engine.zbar || engine.jsQR) && qrCtx) {
-                const vw = camVid.videoWidth;
-                const vh = camVid.videoHeight;
-                let sx = 0, sy = 0, sw = vw, sh = vh;
-                let maxDim = 640;
+                  const scale = Math.min(1, maxDim / Math.max(sw, sh));
+                  const cw = Math.max(120, Math.round(sw * scale));
+                  const ch = Math.max(120, Math.round(sh * scale));
 
-                if (pass === 0) {
-                  // Zona tengah 1:1 native tanpa pengecilan (instan saat sudut QR didekatkan ke tengah lensa)
-                  const cropSize = Math.min(vw, vh, 560);
-                  sw = cropSize;
-                  sh = cropSize;
-                  sx = Math.max(0, Math.round((vw - sw) / 2));
-                  sy = Math.max(0, Math.round((vh - sh) / 2));
-                  maxDim = 560;
-                } else if (pass === 1) {
-                  // Zona kanan-bawah 1:1 native (posisi standar QR cetak Mafaza pada foto 4R/2x6!)
-                  sx = Math.round(vw * 0.40);
-                  sy = Math.round(vh * 0.40);
-                  sw = Math.max(64, vw - sx);
-                  sh = Math.max(64, Math.round(vh * 0.56));
-                  maxDim = 640;
-                } else if (pass === 2) {
-                  // Full frame HD (menangkap QR besar/dekat di posisi mana saja)
-                  sx = 0; sy = 0; sw = vw; sh = vh;
-                  maxDim = 1080;
-                } else if (pass === 3) {
-                  // Zona kanan-tengah 1:1 native (saat foto cetak dipegang agak tinggi / miring)
-                  sx = Math.round(vw * 0.40);
-                  sy = Math.round(vh * 0.18);
-                  sw = Math.max(64, vw - sx);
-                  sh = Math.max(64, Math.round(vh * 0.54));
-                  maxDim = 640;
-                } else {
-                  // Zona kiri-bawah 1:1 native (untuk frame dengan QR di kiri atau foto terbalik)
-                  sx = 0;
-                  sy = Math.round(vh * 0.40);
-                  sw = Math.max(64, Math.round(vw * 0.60));
-                  sh = Math.max(64, Math.round(vh * 0.56));
-                  maxDim = 640;
+                  if (qrCanvas.width !== cw) qrCanvas.width = cw;
+                  if (qrCanvas.height !== ch) qrCanvas.height = ch;
+                  qrCtx.drawImage(camVid, sx, sy, sw, sh, 0, 0, cw, ch);
+
+                  const imgData = qrCtx.getImageData(0, 0, cw, ch);
+                  const runJsQrBackup = !isLockedCheck && (!engine.zbar || (pass === 0 || pass === 1));
+                  detectedRaw = await decodeTileImageData(imgData, runJsQrBackup);
                 }
 
-                const scale = Math.min(1, maxDim / Math.max(sw, sh));
-                const cw = Math.max(120, Math.round(sw * scale));
-                const ch = Math.max(120, Math.round(sh * scale));
-
-                if (qrCanvas.width !== cw) qrCanvas.width = cw;
-                if (qrCanvas.height !== ch) qrCanvas.height = ch;
-                qrCtx.drawImage(camVid, sx, sy, sw, sh, 0, 0, cw, ch);
-
-                const imgData = qrCtx.getImageData(0, 0, cw, ch);
-                detectedRaw = await decodeTileImageData(imgData, !isLockedCheck);
-              }
-
-              if (detectedRaw) {
-                const parsed = parseMafazaGalleryTokenFromQr(detectedRaw);
-                if (parsed && parsed.token) {
-                  await handleDetectedQrToken(parsed.token);
+                if (detectedRaw) {
+                  const parsed = parseMafazaGalleryTokenFromQr(detectedRaw);
+                  if (parsed && parsed.token) {
+                    await handleDetectedQrToken(parsed.token);
+                  }
                 }
+              } catch (e) {
+                // Abaikan error scan satu frame, lanjut tick berikutnya
+              } finally {
+                qrScanBusy = false;
               }
-            } catch (e) {
-              // Abaikan error scan satu frame, lanjut tick berikutnya
-            } finally {
-              qrScanBusy = false;
-            }
-          }, 240);
+            }, 450);
+          }, 1200);
         });
       }
 
