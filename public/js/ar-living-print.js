@@ -451,15 +451,23 @@
     });
   }
 
-  async function createResizedTargetImage(imgSource, maxSide = 280) {
+  async function createResizedTargetImage(imgSource, maxSide = null) {
     const img = await loadImageElement(imgSource);
     const w = img.naturalWidth || img.width || 600;
     const h = img.naturalHeight || img.height || 900;
-    let scale = Math.min(1, maxSide / Math.max(w, h));
-    // Pastikan sisi terpendek minimal 128px (untuk strip 2x6 sempit) agar pyramid tracking MindAR tetap akurat
-    const minSideTarget = 128;
-    if (Math.min(w, h) * scale < minSideTarget && Math.min(w, h) >= minSideTarget) {
-      scale = Math.min(1, minSideTarget / Math.min(w, h));
+    const maxDim = Math.max(w, h);
+    const minDim = Math.min(w, h);
+    const aspect = maxDim / Math.max(1, minDim);
+    // Target optimal multi-ukuran (4R, 5R, 4x4, Strip 2x6):
+    // - 4R/5R: 420x280 / 420x300 sehingga minSide >= 256px (A4 tracking MindAR tajam tanpa upscale blur,
+    //   dan piramida P4 mampu mendeteksi kertas besar 5R dari jarak dekat-normal!)
+    // - 4x4 Square: 340x340 | Strip 2x6: 160x480
+    let targetMax = aspect < 1.15 ? 340 : (aspect > 1.7 ? 480 : 420);
+    if (typeof maxSide === 'number' && maxSide > 0) targetMax = maxSide;
+    let scale = Math.min(1, targetMax / maxDim);
+    const minFloor = aspect > 1.7 ? 160 : 256;
+    if (minDim * scale < minFloor && minDim >= minFloor) {
+      scale = Math.min(1, Math.min(512 / maxDim, minFloor / minDim));
     }
     const outW = Math.max(120, Math.round(w * scale));
     const outH = Math.max(120, Math.round(h * scale));
@@ -470,9 +478,11 @@
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, outW, outH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, outW, outH);
 
-    const resizedImg = await loadImageElement(c.toDataURL('image/jpeg', 0.90));
+    const resizedImg = await loadImageElement(c.toDataURL('image/jpeg', 0.92));
     return { image: resizedImg, width: outW, height: outH, origWidth: w, origHeight: h };
   }
 
@@ -815,7 +825,7 @@
     const mod = await loadCompilerModule();
     const Compiler = mod.Compiler || (window.MINDAR && window.MINDAR.IMAGE && window.MINDAR.IMAGE.Compiler);
     if (!Compiler) throw new Error('Engine compiler AR tidak tersedia.');
-    const { image, origWidth, origHeight } = await createResizedTargetImage(imgSource, 280);
+    const { image, origWidth, origHeight } = await createResizedTargetImage(imgSource);
     const compiler = new Compiler();
     await compiler.compileImageTargets([image], (progress) => {
       if (typeof onProgress === 'function') {
@@ -1567,7 +1577,7 @@
         uiError: 'no',
         filterMinCF: 0.01,
         filterBeta: 1000,
-        missTolerance: 10,
+        missTolerance: 12,
         warmupTolerance: 2
       });
 
@@ -2031,10 +2041,11 @@
 
               // Tolak lompatan 1-frame error tracking ekstrem (>45% skala dalam 1 frame)
               if (scaleDelta < 0.45) {
-                // Deadzone halus saat tangan diam (anti-getar), cepat mengikuti saat kertas digerakkan
-                const posAlpha = posNorm < 0.005 ? 0.08 : Math.min(0.55, 0.14 + posNorm * 14);
-                const rotAlpha = rotAngle < 0.018 ? 0.08 : Math.min(0.55, 0.14 + rotAngle * 4.5);
-                const scaleAlpha = scaleDelta < 0.012 ? 0.07 : Math.min(0.45, 0.12 + scaleDelta * 3.5);
+                // Deadzone ultra-halus hanya untuk getaran mikro tangan diam,
+                // responsif tinggi (hingga 0.85) saat kertas 4R/5R digoyangkan agar tepi tetap rapi & menempel!
+                const posAlpha = posNorm < 0.0025 ? 0.14 : Math.min(0.85, 0.28 + posNorm * 28);
+                const rotAlpha = rotAngle < 0.008 ? 0.14 : Math.min(0.85, 0.28 + rotAngle * 9.0);
+                const scaleAlpha = scaleDelta < 0.006 ? 0.14 : Math.min(0.78, 0.24 + scaleDelta * 8.0);
 
                 smoothPos.lerp(rawPos, posAlpha);
                 smoothQuat.slerp(rawQuat, rotAlpha);

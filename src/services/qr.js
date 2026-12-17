@@ -560,7 +560,7 @@ export function getGuestGalleryData(token) {
         }));
         const arTargetRow = db.prepare(`
           SELECT file_path FROM media_assets
-          WHERE photo_session_id = ? AND type = 'ar_target'
+          WHERE photo_session_id = ? AND type = 'ar_target' AND variant = 'mind_v2'
           ORDER BY created_at DESC LIMIT 1
         `).get(session.id);
 
@@ -597,7 +597,7 @@ export function getGuestGalleryData(token) {
   // Retrieve all photo sessions associated with this guest pass (multi-session!)
   const rawSessions = db.prepare(`
     SELECT ps.*,
-           (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
+           (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' AND variant = 'mind_v2' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
            (SELECT json_group_array(json_object('id', ma.id, 'type', ma.type, 'variant', ma.variant, 'filePath', ma.file_path, 'createdAt', ma.created_at))
             FROM (
               SELECT * FROM media_assets 
@@ -714,7 +714,7 @@ export function getEventGalleryData(eventId, options = {}) {
   // Ambil sesi foto secara bertahap (pagination)
   const rawSessions = db.prepare(`
     SELECT ps.*,
-           (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
+           (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' AND variant = 'mind_v2' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
            (SELECT json_group_array(json_object('id', ma.id, 'type', ma.type, 'variant', ma.variant, 'filePath', ma.file_path, 'createdAt', ma.created_at))
             FROM (
               SELECT * FROM media_assets 

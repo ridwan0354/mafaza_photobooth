@@ -123,6 +123,20 @@ test('Backend AR target (.mind) cache endpoint, gallery exposure, ZIP exclusion 
     const secondMindAbs = path.join(uploadDir, path.basename(forceJson.arTargetUrl));
     createdFiles.push(secondMindAbs);
     assert.equal(fs.existsSync(secondMindAbs), true);
+
+    // 9. Legacy mind_v1 rows are treated as stale and auto-upgrade to mind_v2
+    db.prepare("UPDATE media_assets SET variant = 'mind_v1' WHERE photo_session_id = ? AND type = 'ar_target'").run(sessionId);
+    const getLegacy = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`);
+    assert.equal(getLegacy.status, 404, 'Legacy mind_v1 target should trigger one-time upgrade to mind_v2');
+    const upForm = new FormData();
+    upForm.append('arTarget', new Blob([Buffer.alloc(700, 0x51)], { type: 'application/octet-stream' }), `upgrade_${sessionId}.mind`);
+    const upRes = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`, { method: 'POST', body: upForm });
+    assert.equal(upRes.status, 200);
+    const upJson = await upRes.json();
+    assert.equal(upJson.cached, false, 'POST should upgrade legacy mind_v1 into mind_v2 without requiring ?force=1');
+    createdFiles.push(path.join(uploadDir, path.basename(upJson.arTargetUrl)));
+    const getUpgraded = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`);
+    assert.equal(getUpgraded.status, 200);
   } finally {
     await new Promise((r) => server.close(r));
     db.prepare('DELETE FROM media_assets WHERE photo_session_id = ?').run(sessionId);

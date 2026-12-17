@@ -1681,12 +1681,12 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
             const oldAr = path.join(uploadDir, path.basename(existingAr.file_path));
             try { if (fs.existsSync(oldAr)) fs.unlinkSync(oldAr); } catch (e) {}
           }
-          db.prepare("UPDATE media_assets SET file_path = ?, size_bytes = ?, status = 'ready' WHERE id = ?").run(arUrl, arFile.size, existingAr.id);
+          db.prepare("UPDATE media_assets SET variant = 'mind_v2', file_path = ?, size_bytes = ?, status = 'ready' WHERE id = ?").run(arUrl, arFile.size, existingAr.id);
         } else {
           const arId = 'asset_ar_' + crypto.randomBytes(8).toString('hex');
           db.prepare(`
             INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
-            VALUES (?, ?, ?, ?, 'ar_target', 'mind_v1', ?, ?, 'ready')
+            VALUES (?, ?, ?, ?, 'ar_target', 'mind_v2', ?, ?, 'ready')
           `).run(arId, session.tenant_id, session.event_id, sessionId, arUrl, arFile.size);
         }
       } else {
@@ -1920,12 +1920,12 @@ apiRouter.get('/gallery/s/:sessionId/zip', (req, res) => {
   }
 });
 
-// Cache & ambil target AR (.mind) per sesi foto untuk WebAR Print Bergerak
+// Cache & ambil target AR (.mind) per sesi foto untuk WebAR Print Bergerak (mind_v2 = piramida tajam 420px untuk 4R & 5R)
 apiRouter.get('/gallery/s/:sessionId/ar-target', (req, res) => {
   try {
     const row = db.prepare(`
       SELECT file_path, size_bytes FROM media_assets
-      WHERE photo_session_id = ? AND type = 'ar_target'
+      WHERE photo_session_id = ? AND type = 'ar_target' AND variant = 'mind_v2'
       ORDER BY created_at DESC LIMIT 1
     `).get(req.params.sessionId);
     if (!row || !row.file_path) {
@@ -1968,9 +1968,9 @@ apiRouter.post('/gallery/s/:sessionId/ar-target', upload.single('arTarget'), (re
       return res.status(400).json({ error: 'Sesi ini belum memiliki foto untuk target AR' });
     }
 
-    const existingAr = db.prepare("SELECT id, file_path FROM media_assets WHERE photo_session_id = ? AND type = 'ar_target'").get(sessionId);
+    const existingAr = db.prepare("SELECT id, file_path, variant FROM media_assets WHERE photo_session_id = ? AND type = 'ar_target'").get(sessionId);
     const forceReplace = req.query.force === '1' || req.query.force === 'true';
-    if (existingAr && existingAr.file_path && !forceReplace) {
+    if (existingAr && existingAr.file_path && existingAr.variant === 'mind_v2' && !forceReplace) {
       const existingAbs = path.resolve(uploadDir, path.basename(existingAr.file_path));
       if (existingAbs.startsWith(uploadDir + path.sep) && fs.existsSync(existingAbs)) {
         cleanupTemp();
@@ -1986,13 +1986,13 @@ apiRouter.post('/gallery/s/:sessionId/ar-target', upload.single('arTarget'), (re
           try { fs.unlinkSync(oldAbs); } catch (e) {}
         }
       }
-      db.prepare("UPDATE media_assets SET file_path = ?, size_bytes = ?, status = 'ready' WHERE id = ?")
+      db.prepare("UPDATE media_assets SET variant = 'mind_v2', file_path = ?, size_bytes = ?, status = 'ready' WHERE id = ?")
         .run(arUrl, uploadedFile.size, existingAr.id);
     } else {
       const arId = 'asset_ar_' + crypto.randomBytes(8).toString('hex');
       db.prepare(`
         INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
-        VALUES (?, ?, ?, ?, 'ar_target', 'mind_v1', ?, ?, 'ready')
+        VALUES (?, ?, ?, ?, 'ar_target', 'mind_v2', ?, ?, 'ready')
       `).run(arId, session.tenant_id, session.event_id, sessionId, arUrl, uploadedFile.size);
     }
 

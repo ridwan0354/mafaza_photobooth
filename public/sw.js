@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.60';
+const CACHE_NAME = 'mafaza-offline-v4.61';
 
 const PRECACHE_ASSETS = [
   '/',
