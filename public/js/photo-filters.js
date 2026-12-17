@@ -177,6 +177,170 @@
     return `b${a.brightness}_h${a.highlights}_c${a.contrast}_s${a.saturation}_w${a.warmth}`;
   }
 
+  function normalizeSpotPoints(spots) {
+    if (!Array.isArray(spots) || spots.length === 0) return [];
+    return spots
+      .filter(s => s && typeof s === 'object')
+      .slice(0, 12)
+      .map(s => ({
+        x: Math.max(0, Math.min(1, Number.isFinite(Number(s.x)) ? Number(s.x) : 0.5)),
+        y: Math.max(0, Math.min(1, Number.isFinite(Number(s.y)) ? Number(s.y) : 0.5)),
+        radius: Math.max(0.04, Math.min(0.45, Number.isFinite(Number(s.radius)) ? Number(s.radius) : 0.13)),
+        brightness: clampNum(s.brightness, -60, 60, 0),
+        warmth: clampNum(s.warmth, -30, 35, 0),
+        saturation: clampNum(s.saturation, -60, 50, 0),
+        smartMask: s.smartMask !== false
+      }));
+  }
+
+  function hasActiveSpotPoints(spots) {
+    const list = normalizeSpotPoints(spots);
+    return list.some(s => s.brightness !== 0 || s.warmth !== 0 || s.saturation !== 0);
+  }
+
+  function formatSpotPointsCacheKey(spots) {
+    const list = normalizeSpotPoints(spots);
+    if (!list.length) return 'sp0';
+    return list.map(s =>
+      `${Math.round(s.x * 1000)},${Math.round(s.y * 1000)},${Math.round(s.radius * 1000)},${s.brightness},${s.warmth},${s.saturation},${s.smartMask ? 1 : 0}`
+    ).join('|');
+  }
+
+  // Snapseed U-Point style selective adjustment: hanya mengubah area lingkaran halus di sekitar titik yang diklik
+  // (mis. wajah yang kena flash), dengan perlindungan pintar terhadap rambut/hijab/mata/latar gelap.
+  function applySpotPoints(imageData, width, height, rawSpots) {
+    const spots = normalizeSpotPoints(rawSpots);
+    if (!spots.length || !imageData || !imageData.data || width <= 0 || height <= 0) return;
+
+    const data = imageData.data;
+    const minSide = Math.min(width, height);
+
+    for (let si = 0; si < spots.length; si++) {
+      const s = spots[si];
+      if (s.brightness === 0 && s.warmth === 0 && s.saturation === 0) continue;
+
+      const cx = s.x * width;
+      const cy = s.y * height;
+      const radPx = Math.max(6, s.radius * minSide);
+      const radSq = radPx * radPx;
+
+      // Sampel rata-rata kecerahan pusat titik (5x5 px) sebagai acuan smartMask (U-Point luminance reference)
+      let refLumSum = 0;
+      let refCount = 0;
+      const cxi = Math.max(0, Math.min(width - 1, Math.round(cx)));
+      const cyi = Math.max(0, Math.min(height - 1, Math.round(cy)));
+      for (let oy = -2; oy <= 2; oy++) {
+        const sy = Math.max(0, Math.min(height - 1, cyi + oy));
+        for (let ox = -2; ox <= 2; ox++) {
+          const sx = Math.max(0, Math.min(width - 1, cxi + ox));
+          const idx = (sy * width + sx) * 4;
+          refLumSum += 0.2126 * data[idx] + 0.7152 * data[idx + 1] + 0.0722 * data[idx + 2];
+          refCount++;
+        }
+      }
+      const refLum = refCount > 0 ? (refLumSum / refCount) : 180;
+
+      // Precompute LUT eksposur titik
+      const bNorm = s.brightness / 100;
+      let spotExpLut = null;
+      if (s.brightness !== 0) {
+        spotExpLut = new Float32Array(256);
+        if (bNorm < 0) {
+          const gamma = Math.pow(2, -bNorm * 1.45);
+          const ceiling = 255 * (1 + bNorm * 0.42);
+          for (let v = 0; v < 256; v++) {
+            spotExpLut[v] = Math.pow(v / 255, gamma) * ceiling;
+          }
+        } else {
+          const gamma = Math.pow(2, -bNorm * 1.65);
+          const lift = bNorm * 16;
+          for (let v = 0; v < 256; v++) {
+            const x = v / 255;
+            spotExpLut[v] = Math.min(255, Math.pow(x, gamma) * 255 + lift * (1 - x));
+          }
+        }
+      }
+
+      const satMul = Math.max(0, 1 + s.saturation / 100);
+      const hasSat = Math.abs(satMul - 1) > 0.005;
+      const warmth = s.warmth;
+      const smartMask = s.smartMask;
+      const isDarkening = s.brightness < 0;
+      const sigma = isDarkening ? 0.36 : 0.40;
+      const twoSigmaSq = 2 * sigma * sigma;
+
+      const xMin = Math.max(0, Math.floor(cx - radPx));
+      const xMax = Math.min(width - 1, Math.ceil(cx + radPx));
+      const yMin = Math.max(0, Math.floor(cy - radPx));
+      const yMax = Math.min(height - 1, Math.ceil(cy + radPx));
+
+      for (let py = yMin; py <= yMax; py++) {
+        const dy = py - cy;
+        const dySq = dy * dy;
+        const rowOffset = py * width * 4;
+        for (let px = xMin; px <= xMax; px++) {
+          const dx = px - cx;
+          const distSq = dx * dx + dySq;
+          if (distSq >= radSq) continue;
+
+          const d = Math.sqrt(distSq) / radPx;
+          // Cosine feather halus (1.0 di tengah -> 0.0 mulus di tepi, tanpa garis batas lingkaran)
+          const spatialW = 0.5 * (1 + Math.cos(Math.PI * d));
+          if (spatialW <= 0.001) continue;
+
+          const idx = rowOffset + px * 4;
+          const origR = data[idx];
+          const origG = data[idx + 1];
+          const origB = data[idx + 2];
+
+          let w = spatialW;
+          if (smartMask) {
+            const lum = 0.2126 * origR + 0.7152 * origG + 0.0722 * origB;
+            const diff = (lum - refLum) / 255;
+            let lumaW = Math.exp(-(diff * diff) / twoSigmaSq);
+            // Saat menggelapkan wajah flash, lindungi pupil mata, alis, rambut & latar gelap (< 75) agar tetap tajam
+            if (isDarkening && lum < 75) {
+              lumaW *= Math.max(0, (lum - 25) / 50);
+            }
+            w *= lumaW;
+            if (w <= 0.002) continue;
+          }
+
+          let gr = origR;
+          let gg = origG;
+          let gb = origB;
+
+          if (spotExpLut) {
+            gr = spotExpLut[origR];
+            gg = spotExpLut[origG];
+            gb = spotExpLut[origB];
+          }
+
+          if (hasSat) {
+            const gLum = 0.2126 * gr + 0.7152 * gg + 0.0722 * gb;
+            gr = gLum + (gr - gLum) * satMul;
+            gg = gLum + (gg - gLum) * satMul;
+            gb = gLum + (gb - gLum) * satMul;
+          }
+
+          if (warmth !== 0) {
+            gr += warmth * 0.95;
+            gg += warmth * 0.18;
+            gb -= warmth * 0.85;
+          }
+
+          const outR = origR + (gr - origR) * w;
+          const outG = origG + (gg - origG) * w;
+          const outB = origB + (gb - origB) * w;
+
+          data[idx] = outR < 0 ? 0 : (outR > 255 ? 255 : (outR + 0.5) | 0);
+          data[idx + 1] = outG < 0 ? 0 : (outG > 255 ? 255 : (outG + 0.5) | 0);
+          data[idx + 2] = outB < 0 ? 0 : (outB > 255 ? 255 : (outB + 0.5) | 0);
+        }
+      }
+    }
+  }
+
   function getLabel(key, short = false) {
     const p = getPreset(key);
     return short ? p.shortLabel : (p.key === 'normal' ? p.shortLabel : `${p.shortLabel.split(' ')[0]} ${p.label}`);
@@ -409,9 +573,11 @@
     const extraCss = String(options.extraCssFilter || '').trim();
     const manualAdj = normalizeAdjustments(options.adjust);
     const hasManualAdj = hasActiveAdjustments(manualAdj);
+    const spotPoints = normalizeSpotPoints(options.spotPoints);
+    const hasSpots = hasActiveSpotPoints(spotPoints);
     const maxDim = Number(options.maxDim) || 0;
 
-    if (key === 'normal' && (!extraCss || extraCss === 'none') && !hasManualAdj && maxDim === 0) {
+    if (key === 'normal' && (!extraCss || extraCss === 'none') && !hasManualAdj && !hasSpots && maxDim === 0) {
       return img;
     }
 
@@ -425,7 +591,8 @@
 
     const srcTag = options.cacheKey || (typeof img.src === 'string' ? img.src.slice(0, 120) : '') || `${srcW}x${srcH}`;
     const adjKey = formatAdjustCacheKey(manualAdj);
-    const fullCacheKey = `${srcTag}::${key}::${Math.round(t * 100)}::${extraCss}::${adjKey}::${outW}x${outH}`;
+    const spotKey = formatSpotPointsCacheKey(spotPoints);
+    const fullCacheKey = `${srcTag}::${key}::${Math.round(t * 100)}::${extraCss}::${adjKey}::${spotKey}::${outW}x${outH}`;
     if (!options.skipCache && _filteredCache.has(fullCacheKey)) {
       return _filteredCache.get(fullCacheKey);
     }
@@ -437,7 +604,7 @@
     if (!ctx) return img;
 
     const preset = getPreset(key);
-    const useNativeCtxFilter = !hasManualAdj && supportsCanvasFilter();
+    const useNativeCtxFilter = !hasManualAdj && !hasSpots && supportsCanvasFilter();
 
     if (useNativeCtxFilter) {
       const cssStr = getScaledCssFilter(key, t, extraCss);
@@ -448,10 +615,15 @@
     } else {
       ctx.drawImage(img, 0, 0, outW, outH);
       const extraAdj = parseExtraCssAdjust(extraCss);
-      if (key !== 'normal' || extraAdj || hasManualAdj) {
+      if (key !== 'normal' || extraAdj || hasManualAdj || hasSpots) {
         try {
           const imgData = ctx.getImageData(0, 0, outW, outH);
-          applyPixelGrading(imgData, preset, t, extraAdj, manualAdj);
+          if (key !== 'normal' || extraAdj || hasManualAdj) {
+            applyPixelGrading(imgData, preset, t, extraAdj, manualAdj);
+          }
+          if (hasSpots) {
+            applySpotPoints(imgData, outW, outH, spotPoints);
+          }
           ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
       }
@@ -606,6 +778,9 @@
     getPresets,
     normalizeAdjustments,
     hasActiveAdjustments,
+    normalizeSpotPoints,
+    hasActiveSpotPoints,
+    applySpotPoints,
     getLabel,
     getScaledCssFilter,
     supportsCanvasFilter,

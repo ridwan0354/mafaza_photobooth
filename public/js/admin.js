@@ -7904,6 +7904,9 @@ const sgState = {
   paperChoice: '4R',
   filterKey: 'normal',
   compareOriginal: false,
+  spotAddMode: null,
+  activeSpotId: null,
+  showSpotGuides: true,
   fullPreview: { mode: 'framed', poseIdx: 0, scale: 1, tx: 0, ty: 0, bound: false },
   imgCache: new Map(),
   frameCache: new Map(),
@@ -7946,6 +7949,24 @@ function hasSgAdjust(adj) {
     (Number(adj.saturation) || 0) !== 0 ||
     (Number(adj.warmth) || 0) !== 0
   );
+}
+
+function cloneSgSpotPoints(list) {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  return list.map(s => ({
+    id: s.id || (`sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+    x: Number.isFinite(Number(s.x)) ? Number(s.x) : 0.5,
+    y: Number.isFinite(Number(s.y)) ? Number(s.y) : 0.5,
+    radius: Number.isFinite(Number(s.radius)) ? Number(s.radius) : 0.13,
+    brightness: Number(s.brightness) || 0,
+    warmth: Number(s.warmth) || 0,
+    saturation: Number(s.saturation) || 0,
+    smartMask: s.smartMask !== false
+  }));
+}
+
+function hasSgSpotPoints(list) {
+  return Array.isArray(list) && list.some(s => s && ((Number(s.brightness) || 0) !== 0 || (Number(s.warmth) || 0) !== 0 || (Number(s.saturation) || 0) !== 0));
 }
 
 function getSpecialGalleryTemplatesPool() {
@@ -8007,6 +8028,7 @@ function openSpecialGalleryFromModal() {
 window.openSpecialGalleryFromModal = openSpecialGalleryFromModal;
 
 function closeSpecialGalleryModal() {
+  setSpecialGallerySpotAddMode(null);
   const modal = document.getElementById('specialGalleryModal');
   if (modal) modal.style.display = 'none';
 }
@@ -8104,6 +8126,8 @@ function selectSpecialGallerySession(sessionId) {
   if (isNewSession) {
     sgState.filterKey = 'normal';
     sgState.compareOriginal = false;
+    sgState.spotAddMode = null;
+    sgState.activeSpotId = null;
   }
   const session = getSelectedSpecialSession();
 
@@ -8191,7 +8215,8 @@ function resetSlotAssignmentsForTemplate(preserveExisting = false) {
       panX: prevItem ? (prevItem.panX || 0) : 0,
       panY: prevItem ? (prevItem.panY || 0) : 0,
       zoom: prevItem ? (prevItem.zoom || 1) : 1,
-      adjust: prevItem ? cloneSgAdjust(prevItem.adjust) : createDefaultSgAdjust()
+      adjust: prevItem ? cloneSgAdjust(prevItem.adjust) : createDefaultSgAdjust(),
+      spotPoints: prevItem ? cloneSgSpotPoints(prevItem.spotPoints) : []
     };
   });
 
@@ -8218,7 +8243,7 @@ function renderSpecialGallerySlotTabs() {
   wrap.innerHTML = Array.from({ length: count }).map((_, idx) => {
     const assign = sgState.slotAssignments[idx] || { poseIndex: 0 };
     const isActive = idx === sgState.activeSlotIdx;
-    const editedMark = hasSgAdjust(assign.adjust) ? ' ✨' : '';
+    const editedMark = (hasSgAdjust(assign.adjust) || hasSgSpotPoints(assign.spotPoints)) ? ' ✨' : '';
     return `
       <button type="button" class="sg-slot-pill ${isActive ? 'active' : ''}" onclick="selectSpecialGallerySlot(${idx})">
         Slot #${idx + 1} · Foto #${assign.poseIndex + 1}${editedMark}
@@ -8273,15 +8298,21 @@ function assignPoseToActiveSpecialSlot(poseIdx) {
   const session = getSelectedSpecialSession();
   if (!session || !session.poses || !session.poses[poseIdx]) return;
   if (!sgState.slotAssignments[sgState.activeSlotIdx]) {
-    sgState.slotAssignments[sgState.activeSlotIdx] = { poseIndex: 0, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust() };
+    sgState.slotAssignments[sgState.activeSlotIdx] = { poseIndex: 0, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust(), spotPoints: [] };
   }
+  const changedPose = sgState.slotAssignments[sgState.activeSlotIdx].poseIndex !== poseIdx;
   sgState.slotAssignments[sgState.activeSlotIdx].poseIndex = poseIdx;
   sgState.slotAssignments[sgState.activeSlotIdx].panX = 0;
   sgState.slotAssignments[sgState.activeSlotIdx].panY = 0;
   sgState.slotAssignments[sgState.activeSlotIdx].zoom = 1;
+  if (changedPose) {
+    sgState.slotAssignments[sgState.activeSlotIdx].spotPoints = [];
+    sgState.activeSpotId = null;
+  }
   renderSpecialGallerySlotTabs();
   renderSpecialGalleryPoses();
   updateSpecialGalleryZoomLabel();
+  syncSpecialGalleryEditControls();
   scheduleSpecialGalleryRender();
 }
 window.assignPoseToActiveSpecialSlot = assignPoseToActiveSpecialSlot;
@@ -8294,7 +8325,8 @@ function applyActivePoseToAllSlots() {
     panX: 0,
     panY: 0,
     zoom: 1,
-    adjust: cloneSgAdjust(cur.adjust)
+    adjust: cloneSgAdjust(cur.adjust),
+    spotPoints: cloneSgSpotPoints(cur.spotPoints)
   }));
   renderSpecialGallerySlotTabs();
   renderSpecialGalleryPoses();
@@ -8321,7 +8353,8 @@ function autoFillSpecialGallerySlots() {
       panX: 0,
       panY: 0,
       zoom: 1,
-      adjust: prev[idx] ? cloneSgAdjust(prev[idx].adjust) : createDefaultSgAdjust()
+      adjust: prev[idx] ? cloneSgAdjust(prev[idx].adjust) : createDefaultSgAdjust(),
+      spotPoints: prev[idx] ? cloneSgSpotPoints(prev[idx].spotPoints) : []
     };
   });
   renderSpecialGallerySlotTabs();
@@ -8456,13 +8489,211 @@ function syncSpecialGalleryEditControls() {
     slotBadge.textContent = `Slot #${sgState.activeSlotIdx + 1}`;
   }
   const compareBtn = document.getElementById('sgBtnCompareOriginal');
-  const anyEdited = hasSgAdjust(adj) || (sgState.filterKey && sgState.filterKey !== 'normal');
+  const spots = Array.isArray(assign.spotPoints) ? assign.spotPoints : [];
+  const anyEdited = hasSgAdjust(adj) || hasSgSpotPoints(spots) || (sgState.filterKey && sgState.filterKey !== 'normal');
   if (compareBtn) {
     compareBtn.style.display = anyEdited ? 'inline-flex' : 'none';
   }
   const applyAdjAllBtn = document.getElementById('sgBtnApplyAdjustAll');
   if (applyAdjAllBtn) {
     applyAdjAllBtn.style.display = (sgState.slotAssignments || []).length > 1 ? 'inline-flex' : 'none';
+  }
+  syncSpecialGallerySpotControls();
+}
+
+function getActiveSpecialSlotSpots() {
+  if (!sgState.slotAssignments[sgState.activeSlotIdx]) {
+    sgState.slotAssignments[sgState.activeSlotIdx] = { poseIndex: 0, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust(), spotPoints: [] };
+  }
+  const assign = sgState.slotAssignments[sgState.activeSlotIdx];
+  if (!Array.isArray(assign.spotPoints)) assign.spotPoints = [];
+  return assign.spotPoints;
+}
+
+function setSpecialGallerySpotAddMode(mode) {
+  sgState.spotAddMode = (mode === 'darken' || mode === 'brighten') ? mode : null;
+  const banner = document.getElementById('sgSpotModeBanner');
+  const bannerText = document.getElementById('sgSpotModeBannerText');
+  const btnDark = document.getElementById('sgBtnAddDarkenSpot');
+  const btnBright = document.getElementById('sgBtnAddBrightenSpot');
+  const canvas = document.getElementById('specialGalleryCanvas');
+
+  if (banner) banner.style.display = sgState.spotAddMode ? 'inline-flex' : 'none';
+  if (bannerText) {
+    bannerText.textContent = sgState.spotAddMode === 'darken'
+      ? '🌑 Klik langsung di wajah yang terlalu terang...'
+      : '☀️ Klik langsung di wajah/area yang terlalu gelap...';
+  }
+  if (btnDark) btnDark.classList.toggle('active', sgState.spotAddMode === 'darken');
+  if (btnBright) btnBright.classList.toggle('active', sgState.spotAddMode === 'brighten');
+  if (canvas) canvas.style.cursor = sgState.spotAddMode ? 'crosshair' : 'grab';
+}
+window.setSpecialGallerySpotAddMode = setSpecialGallerySpotAddMode;
+
+function toggleSpecialGallerySpotAddMode(mode) {
+  setSpecialGallerySpotAddMode(sgState.spotAddMode === mode ? null : mode);
+}
+window.toggleSpecialGallerySpotAddMode = toggleSpecialGallerySpotAddMode;
+
+function toggleSpecialGallerySpotGuides() {
+  sgState.showSpotGuides = !sgState.showSpotGuides;
+  syncSpecialGallerySpotControls();
+  scheduleSpecialGalleryRender();
+}
+window.toggleSpecialGallerySpotGuides = toggleSpecialGallerySpotGuides;
+
+function addSpecialGallerySpotAtNormalized(slotIdx, nx, ny, mode = 'darken') {
+  if (slotIdx !== sgState.activeSlotIdx) {
+    sgState.activeSlotIdx = slotIdx;
+    renderSpecialGallerySlotTabs();
+    renderSpecialGalleryPoses();
+    updateSpecialGalleryZoomLabel();
+  }
+  const spots = getActiveSpecialSlotSpots();
+  if (spots.length >= 12) {
+    window.pbToast && window.pbToast('Maksimal 12 titik cahaya per slot foto.', 'warn', 2400);
+    return null;
+  }
+  const isBrighten = mode === 'brighten';
+  const spot = {
+    id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    x: Math.max(0.01, Math.min(0.99, Number(nx) || 0.5)),
+    y: Math.max(0.01, Math.min(0.99, Number(ny) || 0.5)),
+    radius: isBrighten ? 0.14 : 0.13,
+    brightness: isBrighten ? 28 : -28,
+    warmth: isBrighten ? 4 : 10,
+    saturation: isBrighten ? 6 : 16,
+    smartMask: true
+  };
+  spots.push(spot);
+  sgState.activeSpotId = spot.id;
+  sgState.showSpotGuides = true;
+  sgState.compareOriginal = false;
+  syncSpecialGalleryEditControls();
+  renderSpecialGallerySlotTabs();
+  scheduleSpecialGalleryRender();
+  return spot;
+}
+
+function selectSpecialGallerySpot(spotId) {
+  sgState.activeSpotId = spotId || null;
+  syncSpecialGallerySpotControls();
+  scheduleSpecialGalleryRender();
+}
+window.selectSpecialGallerySpot = selectSpecialGallerySpot;
+
+function updateActiveSpecialGallerySpot(field, rawValue) {
+  const spots = getActiveSpecialSlotSpots();
+  const spot = spots.find(s => s.id === sgState.activeSpotId) || spots[spots.length - 1];
+  if (!spot) return;
+  sgState.activeSpotId = spot.id;
+  if (field === 'smartMask') {
+    spot.smartMask = Boolean(rawValue);
+  } else if (field === 'radius') {
+    const pct = Math.max(4, Math.min(40, Math.round(Number(rawValue) || 13)));
+    spot.radius = pct / 100;
+  } else if (field === 'brightness') {
+    spot.brightness = Math.max(-60, Math.min(60, Math.round(Number(rawValue) || 0)));
+  } else if (field === 'warmth') {
+    spot.warmth = Math.max(-30, Math.min(35, Math.round(Number(rawValue) || 0)));
+  } else if (field === 'saturation') {
+    spot.saturation = Math.max(-60, Math.min(50, Math.round(Number(rawValue) || 0)));
+  }
+  sgState.compareOriginal = false;
+  syncSpecialGalleryEditControls();
+  renderSpecialGallerySlotTabs();
+  scheduleSpecialGalleryRender();
+}
+window.updateActiveSpecialGallerySpot = updateActiveSpecialGallerySpot;
+
+function deleteActiveSpecialGallerySpot() {
+  const spots = getActiveSpecialSlotSpots();
+  const idx = spots.findIndex(s => s.id === sgState.activeSpotId);
+  if (idx !== -1) spots.splice(idx, 1);
+  sgState.activeSpotId = spots.length > 0 ? spots[spots.length - 1].id : null;
+  syncSpecialGalleryEditControls();
+  renderSpecialGallerySlotTabs();
+  scheduleSpecialGalleryRender();
+}
+window.deleteActiveSpecialGallerySpot = deleteActiveSpecialGallerySpot;
+
+function clearActiveSpecialGallerySpots() {
+  const assign = sgState.slotAssignments[sgState.activeSlotIdx];
+  if (assign) assign.spotPoints = [];
+  sgState.activeSpotId = null;
+  setSpecialGallerySpotAddMode(null);
+  syncSpecialGalleryEditControls();
+  renderSpecialGallerySlotTabs();
+  scheduleSpecialGalleryRender();
+}
+window.clearActiveSpecialGallerySpots = clearActiveSpecialGallerySpots;
+
+function syncSpecialGallerySpotControls() {
+  const assign = sgState.slotAssignments[sgState.activeSlotIdx] || {};
+  const spots = Array.isArray(assign.spotPoints) ? assign.spotPoints : [];
+  const listEl = document.getElementById('sgSpotPointsList');
+  const boxEl = document.getElementById('sgSpotActiveControls');
+  const guideBtn = document.getElementById('sgBtnToggleSpotGuides');
+
+  if (guideBtn) {
+    guideBtn.style.display = spots.length > 0 ? 'inline-flex' : 'none';
+    guideBtn.textContent = sgState.showSpotGuides ? '👁️ Tanda: ON' : '🙈 Tanda: OFF';
+  }
+
+  if (spots.length === 0) {
+    sgState.activeSpotId = null;
+    if (listEl) {
+      listEl.style.display = 'none';
+      listEl.innerHTML = '';
+    }
+    if (boxEl) boxEl.style.display = 'none';
+    return;
+  }
+
+  let activeIdx = spots.findIndex(s => s.id === sgState.activeSpotId);
+  if (activeIdx === -1) {
+    activeIdx = spots.length - 1;
+    sgState.activeSpotId = spots[activeIdx].id;
+  }
+  const activeSpot = spots[activeIdx];
+
+  if (listEl) {
+    listEl.style.display = 'flex';
+    const pills = spots.map((s, idx) => {
+      const isAct = idx === activeIdx;
+      const tag = s.brightness < 0 ? '🌑' : (s.brightness > 0 ? '☀️' : '🎯');
+      return `<button type="button" class="sg-slot-pill ${isAct ? 'active' : ''}" style="font-size: 11px; padding: 3px 9px;" onclick="selectSpecialGallerySpot('${escapeHtml(s.id)}')">${tag} Titik #${idx + 1} (${formatSgSliderVal(s.brightness)})</button>`;
+    });
+    if (spots.length > 1) {
+      pills.push(`<button type="button" class="sg-slot-pill" style="font-size: 10.5px; padding: 3px 8px; background: #FFF0EC; border-color: #E28B7E; color: #B3402F;" onclick="clearActiveSpecialGallerySpots()">🗑️ Hapus Semua</button>`);
+    }
+    listEl.innerHTML = pills.join('');
+  }
+
+  if (boxEl && activeSpot) {
+    boxEl.style.display = 'flex';
+    const lbl = document.getElementById('sgSpotSelectedLabel');
+    if (lbl) lbl.textContent = `🎯 Titik #${activeIdx + 1} (seret lingkaran di foto untuk geser posisi)`;
+    const brEl = document.getElementById('sgSpotBrightness');
+    const brVal = document.getElementById('sgSpotBrightnessVal');
+    const rdEl = document.getElementById('sgSpotRadius');
+    const rdVal = document.getElementById('sgSpotRadiusVal');
+    const wmEl = document.getElementById('sgSpotWarmth');
+    const wmVal = document.getElementById('sgSpotWarmthVal');
+    const stEl = document.getElementById('sgSpotSaturation');
+    const stVal = document.getElementById('sgSpotSaturationVal');
+    const smEl = document.getElementById('sgSpotSmartMask');
+
+    const radPct = Math.round((activeSpot.radius || 0.13) * 100);
+    if (brEl) brEl.value = String(activeSpot.brightness || 0);
+    if (brVal) brVal.textContent = formatSgSliderVal(activeSpot.brightness || 0);
+    if (rdEl) rdEl.value = String(radPct);
+    if (rdVal) rdVal.textContent = `${radPct}%`;
+    if (wmEl) wmEl.value = String(activeSpot.warmth || 0);
+    if (wmVal) wmVal.textContent = formatSgSliderVal(activeSpot.warmth || 0);
+    if (stEl) stEl.value = String(activeSpot.saturation || 0);
+    if (stVal) stVal.textContent = formatSgSliderVal(activeSpot.saturation || 0);
+    if (smEl) smEl.checked = activeSpot.smartMask !== false;
   }
 }
 
@@ -8504,7 +8735,10 @@ function resetSpecialGalleryAdjustments() {
   const assign = sgState.slotAssignments[sgState.activeSlotIdx];
   if (assign) {
     assign.adjust = createDefaultSgAdjust();
+    assign.spotPoints = [];
   }
+  sgState.activeSpotId = null;
+  setSpecialGallerySpotAddMode(null);
   sgState.filterKey = 'normal';
   sgState.compareOriginal = false;
   renderSpecialGalleryFilterBar();
@@ -8783,7 +9017,8 @@ async function renderSpecialGalleryCanvas(forExport = false) {
       panX: 0,
       panY: 0,
       zoom: 1,
-      adjust: createDefaultSgAdjust()
+      adjust: createDefaultSgAdjust(),
+      spotPoints: []
     });
     renderSpecialGallerySlotTabs();
     syncSpecialGalleryEditControls();
@@ -8797,13 +9032,17 @@ async function renderSpecialGalleryCanvas(forExport = false) {
 
   // Preload all needed pose images in parallel
   const loadedImgs = await Promise.all(poses.map(p => loadSgImage(p.filePath)));
+  const slotBoxes = [];
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
-    const assign = sgState.slotAssignments[i] || { poseIndex: i % poses.length, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust() };
+    const assign = sgState.slotAssignments[i] || { poseIndex: i % poses.length, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust(), spotPoints: [] };
     const pIdx = Math.max(0, Math.min(poses.length - 1, assign.poseIndex || 0));
     const pImg = loadedImgs[pIdx] || loadedImgs[0];
-    if (!pImg) continue;
+    if (!pImg) {
+      slotBoxes.push({ slot, dx: slot.x, dy: slot.y, dw: slot.width, dh: slot.height });
+      continue;
+    }
 
     const iw = pImg.naturalWidth || pImg.width || 1200;
     const ih = pImg.naturalHeight || pImg.height || 900;
@@ -8813,6 +9052,7 @@ async function renderSpecialGalleryCanvas(forExport = false) {
     const dh = ih * scale;
     const dx = slot.x + (slot.width - dw) / 2 + (assign.panX || 0);
     const dy = slot.y + (slot.height - dh) / 2 + (assign.panY || 0);
+    slotBoxes.push({ slot, dx, dy, dw, dh });
 
     ctx.save();
     ctx.beginPath();
@@ -8821,12 +9061,14 @@ async function renderSpecialGalleryCanvas(forExport = false) {
 
     const activeFilterKey = (!forExport && sgState.compareOriginal) ? 'normal' : (sgState.filterKey || 'normal');
     const slotAdjust = (!forExport && sgState.compareOriginal) ? null : (assign.adjust || null);
-    const needsGrading = (activeFilterKey !== 'normal') || hasSgAdjust(slotAdjust);
+    const slotSpots = (!forExport && sgState.compareOriginal) ? [] : (Array.isArray(assign.spotPoints) ? assign.spotPoints : []);
+    const needsGrading = (activeFilterKey !== 'normal') || hasSgAdjust(slotAdjust) || hasSgSpotPoints(slotSpots);
 
     if (needsGrading && window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.drawFilteredImage === 'function') {
       window.MafazaPhotoFilters.drawFilteredImage(ctx, pImg, dx, dy, dw, dh, activeFilterKey, {
         intensity: 1.0,
         adjust: slotAdjust,
+        spotPoints: slotSpots,
         maxDim: forExport ? 0 : 960,
         cacheKey: `${poses[pIdx].filePath}_s${i}`
       });
@@ -8839,7 +9081,7 @@ async function renderSpecialGalleryCanvas(forExport = false) {
   // Tempelkan frame di atas seluruh slot foto
   ctx.drawImage(frameCanvas, 0, 0, tplW, tplH);
 
-  // Sorot slot aktif hanya di mode pratinjau (JANGAN diikutkan saat ekspor/cetak)
+  // Sorot slot aktif & tanda titik cahaya selektif hanya di mode pratinjau (TIDAK pernah ikut saat cetak / lihat full)
   if (!forExport && slots.length > 1 && slots[sgState.activeSlotIdx]) {
     const s = slots[sgState.activeSlotIdx];
     ctx.save();
@@ -8850,7 +9092,55 @@ async function renderSpecialGalleryCanvas(forExport = false) {
     ctx.restore();
   }
 
-  sgState.lastRenderedMeta = { tplW, tplH, slots };
+  if (!forExport && !sgState.compareOriginal && sgState.showSpotGuides) {
+    const activeAssign = sgState.slotAssignments[sgState.activeSlotIdx];
+    const activeBox = slotBoxes[sgState.activeSlotIdx];
+    const spots = activeAssign && Array.isArray(activeAssign.spotPoints) ? activeAssign.spotPoints : [];
+    if (activeBox && spots.length > 0) {
+      const s = activeBox.slot;
+      const minPhotoSide = Math.min(activeBox.dw, activeBox.dh);
+      const badgeR = Math.max(14, Math.round(tplW * 0.015));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(s.x, s.y, s.width, s.height);
+      ctx.clip();
+      spots.forEach((sp, idx) => {
+        const isSel = sp.id === sgState.activeSpotId;
+        const px = activeBox.dx + sp.x * activeBox.dw;
+        const py = activeBox.dy + sp.y * activeBox.dh;
+        const rad = Math.max(18, (sp.radius || 0.13) * minPhotoSide);
+
+        // Lingkaran area pengaruh (halus)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.strokeStyle = isSel ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = isSel ? Math.max(2.5, tplW * 0.0022) : Math.max(1.5, tplW * 0.0014);
+        ctx.setLineDash(isSel ? [10, 7] : [6, 8]);
+        ctx.stroke();
+        ctx.restore();
+
+        // Pin nomor titik di tengah (#1, #2, ...)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, badgeR, 0, Math.PI * 2);
+        ctx.fillStyle = isSel ? '#E6786B' : 'rgba(30, 18, 12, 0.78)';
+        ctx.fill();
+        ctx.lineWidth = Math.max(2, tplW * 0.002);
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `900 ${Math.max(13, Math.round(badgeR * 1.05))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(idx + 1), px, py + 1);
+        ctx.restore();
+      });
+      ctx.restore();
+    }
+  }
+
+  sgState.lastRenderedMeta = { tplW, tplH, slots, slotBoxes };
   return canvas;
 }
 
@@ -8890,8 +9180,76 @@ function bindSpecialGalleryCanvasDrag() {
 
   let isDragging = false;
   let isPinching = false;
+  let draggingSpot = null;
   let dragState = { lastX: 0, lastY: 0, scaleX: 1, scaleY: 1 };
   let pinchState = { initialDist: 1, initialZoom: 1, initialPanX: 0, initialPanY: 0, midX: 0, midY: 0, scaleX: 1, scaleY: 1 };
+
+  const getSlotBoxAtPoint = (cx, cy) => {
+    const meta = sgState.lastRenderedMeta;
+    if (!meta || !Array.isArray(meta.slotBoxes)) return null;
+    const hitIdx = meta.slotBoxes.findIndex(b => cx >= b.slot.x && cx <= b.slot.x + b.slot.width && cy >= b.slot.y && cy <= b.slot.y + b.slot.height);
+    if (hitIdx === -1) return null;
+    return { slotIdx: hitIdx, box: meta.slotBoxes[hitIdx] };
+  };
+
+  const hitTestSpotAtCanvas = (cx, cy) => {
+    if (!sgState.showSpotGuides || sgState.compareOriginal) return null;
+    const meta = sgState.lastRenderedMeta;
+    if (!meta || !Array.isArray(meta.slotBoxes)) return null;
+    const box = meta.slotBoxes[sgState.activeSlotIdx];
+    const assign = sgState.slotAssignments[sgState.activeSlotIdx];
+    const spots = assign && Array.isArray(assign.spotPoints) ? assign.spotPoints : [];
+    if (!box || !spots.length) return null;
+    const hitRad = Math.max(30, Math.round((meta.tplW || 1200) * 0.028));
+    for (let i = spots.length - 1; i >= 0; i--) {
+      const sp = spots[i];
+      const px = box.dx + sp.x * box.dw;
+      const py = box.dy + sp.y * box.dh;
+      if (Math.hypot(cx - px, cy - py) <= hitRad) {
+        return { slotIdx: sgState.activeSlotIdx, spot: sp, box };
+      }
+    }
+    return null;
+  };
+
+  const moveDraggingSpotToCanvas = (cx, cy) => {
+    if (!draggingSpot) return;
+    const meta = sgState.lastRenderedMeta;
+    const box = meta && Array.isArray(meta.slotBoxes) ? meta.slotBoxes[draggingSpot.slotIdx] : null;
+    const assign = sgState.slotAssignments[draggingSpot.slotIdx];
+    const spots = assign && Array.isArray(assign.spotPoints) ? assign.spotPoints : [];
+    const sp = spots.find(item => item.id === draggingSpot.spotId);
+    if (!box || !sp || !box.dw || !box.dh) return;
+    sp.x = Math.max(0.01, Math.min(0.99, (cx - box.dx) / box.dw));
+    sp.y = Math.max(0.01, Math.min(0.99, (cy - box.dy) / box.dh));
+    scheduleSpecialGalleryRender();
+  };
+
+  const tryStartSpotInteraction = (cx, cy) => {
+    const hit = hitTestSpotAtCanvas(cx, cy);
+    if (hit) {
+      sgState.activeSpotId = hit.spot.id;
+      syncSpecialGallerySpotControls();
+      draggingSpot = { slotIdx: hit.slotIdx, spotId: hit.spot.id };
+      canvas.style.cursor = 'move';
+      scheduleSpecialGalleryRender();
+      return true;
+    }
+    if (sgState.spotAddMode) {
+      const hitBox = getSlotBoxAtPoint(cx, cy);
+      if (hitBox && hitBox.box.dw > 0 && hitBox.box.dh > 0) {
+        const nx = (cx - hitBox.box.dx) / hitBox.box.dw;
+        const ny = (cy - hitBox.box.dy) / hitBox.box.dh;
+        const created = addSpecialGallerySpotAtNormalized(hitBox.slotIdx, nx, ny, sgState.spotAddMode);
+        if (created) {
+          draggingSpot = { slotIdx: hitBox.slotIdx, spotId: created.id };
+          canvas.style.cursor = 'move';
+        }
+        return true;
+      }
+    }
+    return false;
+  };
 
   // 1. MOUSE DRAG (Desktop / Laptop Mouse)
   touchSurface.addEventListener('mousedown', (e) => {
@@ -8899,6 +9257,7 @@ function bindSpecialGalleryCanvasDrag() {
     if (e.target && e.target.closest && e.target.closest('button')) return;
     const coords = getCanvasCoords(e.clientX, e.clientY);
     activateSlotAtPoint(coords.x, coords.y);
+    if (tryStartSpotInteraction(coords.x, coords.y)) return;
     isDragging = true;
     isPinching = false;
     dragState = { lastX: e.clientX, lastY: e.clientY, scaleX: coords.scaleX, scaleY: coords.scaleY };
@@ -8906,6 +9265,11 @@ function bindSpecialGalleryCanvasDrag() {
   });
 
   window.addEventListener('mousemove', (e) => {
+    if (draggingSpot) {
+      const coords = getCanvasCoords(e.clientX, e.clientY);
+      moveDraggingSpotToCanvas(coords.x, coords.y);
+      return;
+    }
     if (!isDragging) return;
     const assign = sgState.slotAssignments[sgState.activeSlotIdx];
     if (!assign) return;
@@ -8917,9 +9281,13 @@ function bindSpecialGalleryCanvasDrag() {
   });
 
   window.addEventListener('mouseup', () => {
+    if (draggingSpot) {
+      draggingSpot = null;
+      canvas.style.cursor = sgState.spotAddMode ? 'crosshair' : 'grab';
+    }
     if (isDragging) {
       isDragging = false;
-      canvas.style.cursor = 'grab';
+      canvas.style.cursor = sgState.spotAddMode ? 'crosshair' : 'grab';
     }
   });
 
@@ -8940,7 +9308,7 @@ function bindSpecialGalleryCanvasDrag() {
   touchSurface.addEventListener('gesturestart', (e) => { e.preventDefault(); }, { passive: false });
   touchSurface.addEventListener('gesturechange', (e) => { e.preventDefault(); }, { passive: false });
 
-  // 3. MULTI-TOUCH GESTURES (HP, Tablet, Layar Sentuh: 1 Jari Geser + 2 Jari Pinch-to-Zoom)
+  // 3. MULTI-TOUCH GESTURES (HP, Tablet, Layar Sentuh: 1 Jari Geser + 2 Jari Pinch-to-Zoom + Sentuh Titik Cahaya)
   touchSurface.addEventListener('touchstart', (e) => {
     if (e.target && e.target.closest && e.target.closest('button')) return;
     if (!e.touches || e.touches.length === 0) return;
@@ -8952,10 +9320,12 @@ function bindSpecialGalleryCanvasDrag() {
     if (!assign) return;
 
     if (e.touches.length === 1) {
+      if (tryStartSpotInteraction(coords.x, coords.y)) return;
       isDragging = true;
       isPinching = false;
       dragState = { lastX: e.touches[0].clientX, lastY: e.touches[0].clientY, scaleX: coords.scaleX, scaleY: coords.scaleY };
     } else if (e.touches.length >= 2) {
+      draggingSpot = null;
       isDragging = false;
       isPinching = true;
       const dist = Math.hypot(
@@ -8978,6 +9348,12 @@ function bindSpecialGalleryCanvasDrag() {
   }, { passive: false });
 
   window.addEventListener('touchmove', (e) => {
+    if (draggingSpot && e.touches && e.touches.length === 1) {
+      e.preventDefault();
+      const coords = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+      moveDraggingSpotToCanvas(coords.x, coords.y);
+      return;
+    }
     if (!isDragging && !isPinching) return;
     if (!e.touches || e.touches.length === 0) return;
     e.preventDefault();
@@ -9010,6 +9386,9 @@ function bindSpecialGalleryCanvasDrag() {
   }, { passive: false });
 
   const stopTouch = (e) => {
+    if (draggingSpot && (!e || !e.touches || e.touches.length === 0)) {
+      draggingSpot = null;
+    }
     if (e && e.touches && e.touches.length === 1 && isPinching) {
       isPinching = false;
       isDragging = true;

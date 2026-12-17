@@ -4149,4 +4149,52 @@ test('Galeri Khusus photo editor (brightness, highlights, contrast, saturation, 
   assert.match(adminJs, /function setSpecialGalleryCompareOriginal\(/);
   assert.match(adminJs, /async function openSpecialGalleryFullPreview\(/);
   assert.match(adminJs, /function usePoseFromFullPreview\(/);
+
+  // 3. Verify Selective Spot Points (Titik Cahaya Selektif): localized darkening on face, dark hair protected by smartMask, background untouched
+  const w = 100, h = 100;
+  const px = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (x >= 44 && x <= 56 && y >= 44 && y <= 56) {
+        // Flash-lit bright face in center (245, 235, 228)
+        px[idx] = 245; px[idx + 1] = 235; px[idx + 2] = 228; px[idx + 3] = 255;
+      } else if (x >= 44 && x <= 56 && y >= 39 && y < 44) {
+        // Dark hair right above forehead inside spot radius (30, 26, 24)
+        px[idx] = 30; px[idx + 1] = 26; px[idx + 2] = 24; px[idx + 3] = 255;
+      } else {
+        // Bright background lights far away at (10, 10) -> (220, 140, 250)
+        px[idx] = 220; px[idx + 1] = 140; px[idx + 2] = 250; px[idx + 3] = 255;
+      }
+    }
+  }
+  const spotImg = { naturalWidth: w, naturalHeight: h, src: 'spot_face.jpg', _pixels: px };
+  const spotted = mf.renderStyledCanvas(spotImg, 'normal', {
+    spotPoints: [{ x: 0.50, y: 0.50, radius: 0.16, brightness: -30, warmth: 10, saturation: 16, smartMask: true }],
+    skipCache: true
+  });
+  const faceIdx = (50 * w + 50) * 4;
+  const hairIdx = (41 * w + 50) * 4;
+  const bgIdx = (10 * w + 10) * 4;
+
+  // Face center darkened cleanly with natural warm tone (R > B)
+  assert.ok(spotted._pixels[faceIdx] < 225 && spotted._pixels[faceIdx] > 165, `Expected rescued face R, got ${spotted._pixels[faceIdx]}`);
+  assert.ok(spotted._pixels[faceIdx] > spotted._pixels[faceIdx + 2] + 15, 'Warmth should keep face tone warm, not grey');
+  // Dark hair right next to forehead protected by smartMask (nearly untouched!)
+  assert.ok(Math.abs(spotted._pixels[hairIdx] - 30) <= 3, `Dark hair must be protected by smartMask, got R=${spotted._pixels[hairIdx]}`);
+  // Background outside spot circle 100% untouched
+  assert.equal(spotted._pixels[bgIdx], 220);
+  assert.equal(spotted._pixels[bgIdx + 1], 140);
+  assert.equal(spotted._pixels[bgIdx + 2], 250);
+
+  // Verify Selective Spot HTML & JS wiring
+  assert.match(adminHtml, /id="specialGallerySpotSection"/);
+  assert.match(adminHtml, /id="sgBtnAddDarkenSpot"/);
+  assert.match(adminHtml, /id="sgBtnAddBrightenSpot"/);
+  assert.match(adminHtml, /id="sgSpotBrightness"/);
+  assert.match(adminHtml, /id="sgSpotRadius"/);
+  assert.match(adminHtml, /id="sgSpotSmartMask"/);
+  assert.match(adminJs, /function toggleSpecialGallerySpotAddMode\(/);
+  assert.match(adminJs, /function addSpecialGallerySpotAtNormalized\(/);
+  assert.match(adminJs, /function updateActiveSpecialGallerySpot\(/);
 });
