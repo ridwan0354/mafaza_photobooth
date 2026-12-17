@@ -6123,7 +6123,7 @@ class KioskEngine {
       const w = sourceCanvas.width || 0;
       const h = sourceCanvas.height || 0;
       if (!w || !h) return;
-      const scale = Math.min(1, 240 / Math.max(w, h));
+      const scale = Math.min(1, 280 / Math.max(w, h));
       const snapCanvas = document.createElement('canvas');
       snapCanvas.width = Math.max(120, Math.round(w * scale));
       snapCanvas.height = Math.max(120, Math.round(h * scale));

@@ -60,10 +60,15 @@
         opacity: 1 !important;
         visibility: visible !important;
         display: block !important;
+        max-width: none !important;
+        max-height: none !important;
+        object-fit: cover !important;
         pointer-events: none;
       }
       #mafazaArStage canvas {
         z-index: 2 !important;
+        max-width: none !important;
+        max-height: none !important;
         pointer-events: none;
       }
       .ar-hud-top {
@@ -149,78 +154,38 @@
         50% { opacity: 0.4; transform: scale(0.75); }
       }
 
-      /* Scanner reticle guide while searching for physical print */
+      /* Non-blocking floating tip (kamera tetap 100% bersih full-screen, foto cetak bebas di posisi mana saja!) */
       .ar-scanner-guide {
         position: absolute;
-        inset: 0;
-        z-index: 10;
+        left: 0;
+        right: 0;
+        bottom: 158px;
+        z-index: 12;
         pointer-events: none;
         display: flex;
         flex-direction: column;
         align-items: center;
-        justify-content: center;
-        padding: 84px 24px 168px 24px;
-        transition: opacity 0.3s ease;
+        justify-content: flex-end;
+        padding: 0 20px;
+        transition: opacity 0.25s ease;
       }
       .ar-scanner-guide.hidden {
         opacity: 0;
       }
-      .ar-reticle-box {
-        position: relative;
-        width: min(68vw, 270px);
-        aspect-ratio: 2 / 3;
-        max-height: 46vh;
-        border-radius: 18px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .ar-reticle-corner {
-        position: absolute;
-        width: 34px;
-        height: 34px;
-        border: 3.5px solid #F9D98C;
-        filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.6));
-      }
-      .ar-reticle-corner.tl { top: 0; left: 0; border-right: none; border-bottom: none; border-radius: 14px 0 0 0; }
-      .ar-reticle-corner.tr { top: 0; right: 0; border-left: none; border-bottom: none; border-radius: 0 14px 0 0; }
-      .ar-reticle-corner.bl { bottom: 0; left: 0; border-right: none; border-top: none; border-radius: 0 0 0 14px; }
-      .ar-reticle-corner.br { bottom: 0; right: 0; border-left: none; border-top: none; border-radius: 0 0 14px 0; }
-      .ar-scan-line {
-        position: absolute;
-        left: 12px;
-        right: 12px;
-        height: 2.5px;
-        background: linear-gradient(90deg, transparent, #FFD670, #E6786B, #FFD670, transparent);
-        box-shadow: 0 0 14px rgba(255, 214, 112, 0.85);
-        animation: arScanSweep 2.4s ease-in-out infinite;
-      }
-      @keyframes arScanSweep {
-        0%, 100% { top: 10%; opacity: 0.7; }
-        50% { top: 88%; opacity: 1; }
-      }
-      .ar-target-ghost {
-        width: 78%;
-        height: 78%;
-        object-fit: contain;
-        border-radius: 10px;
-        opacity: 0.24;
-        filter: drop-shadow(0 4px 12px rgba(0,0,0,0.5));
-      }
       .ar-tip-banner {
-        margin-top: 16px;
-        background: rgba(20, 12, 8, 0.78);
+        background: rgba(20, 12, 8, 0.72);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        border: 1px solid rgba(255, 214, 112, 0.4);
+        border: 1px solid rgba(255, 214, 112, 0.42);
         color: #FFF7E6;
-        padding: 8px 16px;
+        padding: 8px 15px;
         border-radius: 14px;
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         text-align: center;
-        max-width: 310px;
-        line-height: 1.45;
+        max-width: 320px;
+        line-height: 1.4;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
       }
 
       /* Bottom Controls HUD */
@@ -275,23 +240,89 @@
         justify-self: start;
         display: flex;
         align-items: center;
-        gap: 8px;
-        background: rgba(20, 12, 8, 0.65);
-        border: 1.5px solid rgba(255, 255, 255, 0.26);
+        gap: 7px;
+        background: rgba(20, 12, 8, 0.76);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border: 1.5px solid rgba(255, 214, 112, 0.48);
         border-radius: 14px;
         padding: 4px 10px 4px 4px;
         color: #fff;
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 700;
-        max-width: 122px;
+        max-width: 132px;
+        cursor: pointer;
+        text-align: left;
+        line-height: 1.2;
+        transition: transform 0.15s, border-color 0.15s;
+      }
+      .ar-side-thumb:active {
+        transform: scale(0.95);
       }
       .ar-side-thumb img {
         width: 34px;
-        height: 44px;
+        height: 42px;
         object-fit: cover;
         border-radius: 9px;
         background: #fff;
         flex-shrink: 0;
+      }
+      /* Target Photo Switcher Sheet (Scan Foto Lain tanpa keluar dari kamera AR) */
+      .ar-switcher-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 9px;
+        max-height: 46dvh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        margin: 12px 0 16px 0;
+        padding: 2px;
+      }
+      .ar-switcher-item {
+        background: #FDF7F0;
+        border: 2px solid #EAD8C7;
+        border-radius: 14px;
+        padding: 6px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        text-align: center;
+      }
+      .ar-switcher-item.active {
+        border-color: #E6786B;
+        background: #FFF2EE;
+        box-shadow: 0 4px 14px rgba(230, 120, 107, 0.24);
+      }
+      .ar-switcher-item img {
+        width: 100%;
+        aspect-ratio: 3 / 4;
+        object-fit: cover;
+        border-radius: 9px;
+        background: #1C120C;
+      }
+      .ar-switcher-item span {
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #5C3A28;
+        line-height: 1.2;
+      }
+      .ar-switcher-upload {
+        border: 2px dashed #D4A754;
+        background: #FFF8EB;
+        border-radius: 14px;
+        padding: 8px 6px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        text-align: center;
+        color: #7B482E;
+        font-size: 10.5px;
+        font-weight: 800;
       }
       .ar-record-wrap {
         display: flex;
@@ -491,7 +522,7 @@
     });
   }
 
-  async function createResizedTargetImage(imgSource, maxSide = 240) {
+  async function createResizedTargetImage(imgSource, maxSide = 280) {
     const img = await loadImageElement(imgSource);
     const w = img.naturalWidth || img.width || 600;
     const h = img.naturalHeight || img.height || 900;
@@ -540,7 +571,7 @@
     const mod = await loadCompilerModule();
     const Compiler = mod.Compiler || (window.MINDAR && window.MINDAR.IMAGE && window.MINDAR.IMAGE.Compiler);
     if (!Compiler) throw new Error('Engine compiler AR tidak tersedia.');
-    const { image, origWidth, origHeight } = await createResizedTargetImage(imgSource, 240);
+    const { image, origWidth, origHeight } = await createResizedTargetImage(imgSource, 280);
     const compiler = new Compiler();
     await compiler.compileImageTargets([image], (progress) => {
       if (typeof onProgress === 'function') {
@@ -595,18 +626,63 @@
           const ctx = c.getContext('2d');
           ctx.drawImage(tImg, 0, 0, cW, cH);
 
+          const isGreenPx = (r, g, b, a) => a >= 50 && ((g >= 140 && r <= 120 && b <= 120) || (g >= 110 && (g - r) >= 28 && (g - b) >= 28));
           const shouldRunChroma = Boolean(template.chromaKey || /\.svg(\?|$)/i.test(template.imageUrl || ''));
-          if (shouldRunChroma) {
-            const imgData = ctx.getImageData(0, 0, cW, cH);
-            const d = imgData.data;
-            for (let i = 0; i < d.length; i += 4) {
-              const r = d[i], g = d[i + 1], b = d[i + 2], a = d[i + 3];
-              if (a >= 50 && ((g >= 140 && r <= 120 && b <= 120) || (g >= 110 && (g - r) >= 28 && (g - b) >= 28))) {
-                d[i + 3] = 0;
+          const imgData = ctx.getImageData(0, 0, cW, cH);
+          const d = imgData.data;
+
+          const normSlots = normalizeSlotsForCanvas(template, cW, cH);
+          for (const slot of normSlots) {
+            const sx0 = Math.max(0, Math.floor(slot.x));
+            const ex0 = Math.min(cW, Math.ceil(slot.x + slot.width));
+            const sy0 = Math.max(0, Math.floor(slot.y));
+            const ey0 = Math.min(cH, Math.ceil(slot.y + slot.height));
+
+            let sampled = 0, transCount = 0, greenCount = 0;
+            for (let y = sy0; y < ey0; y += 4) {
+              for (let x = sx0; x < ex0; x += 4) {
+                const idx = (y * cW + x) * 4;
+                sampled++;
+                if (d[idx + 3] < 50) transCount++;
+                else if (shouldRunChroma && isGreenPx(d[idx], d[idx + 1], d[idx + 2], d[idx + 3])) greenCount++;
               }
             }
-            ctx.putImageData(imgData, 0, 0);
+
+            if (shouldRunChroma) {
+              for (let y = sy0; y < ey0; y++) {
+                for (let x = sx0; x < ex0; x++) {
+                  const idx = (y * cW + x) * 4;
+                  if (isGreenPx(d[idx], d[idx + 1], d[idx + 2], d[idx + 3])) d[idx + 3] = 0;
+                }
+              }
+            }
+
+            // Jika frame berformat JPG/PNG solid tanpa transparansi di lubang slot, lubangi warna placeholder-nya
+            if (sampled > 0 && (transCount / sampled) < 0.05 && (!shouldRunChroma || (greenCount / sampled) < 0.05)) {
+              const cx = Math.min(cW - 1, Math.max(0, Math.floor(slot.x + slot.width / 2)));
+              const cy = Math.min(cH - 1, Math.max(0, Math.floor(slot.y + slot.height / 2)));
+              const cIdx = (cy * cW + cx) * 4;
+              const bgR = d[cIdx], bgG = d[cIdx + 1], bgB = d[cIdx + 2];
+              let matchCount = 0;
+              for (let y = sy0; y < ey0; y += 4) {
+                for (let x = sx0; x < ex0; x += 4) {
+                  const idx = (y * cW + x) * 4;
+                  if (Math.abs(d[idx] - bgR) + Math.abs(d[idx + 1] - bgG) + Math.abs(d[idx + 2] - bgB) <= 45) matchCount++;
+                }
+              }
+              if ((matchCount / sampled) >= 0.35) {
+                for (let y = sy0; y < ey0; y++) {
+                  for (let x = sx0; x < ex0; x++) {
+                    const idx = (y * cW + x) * 4;
+                    const diff = Math.abs(d[idx] - bgR) + Math.abs(d[idx + 1] - bgG) + Math.abs(d[idx + 2] - bgB);
+                    if (diff <= 45) d[idx + 3] = 0;
+                    else if (diff <= 68) d[idx + 3] = Math.round(d[idx + 3] * ((diff - 45) / 23));
+                  }
+                }
+              }
+            }
           }
+          ctx.putImageData(imgData, 0, 0);
           resolve(c);
         } catch (e) {
           resolve(null);
@@ -673,6 +749,8 @@
       boomerangSrc = null,
       template = null,
       eventName = 'Mafaza Photobooth',
+      alternateTargets = [], // Daftar foto lain di galeri (sesi lain / pose satuan) yang bisa langsung di-scan
+      activeTargetLabel = 'Foto Ini',
       onDownloadFile = null,
       onShareBlob = null,
       onToast = null,
@@ -708,16 +786,8 @@
       </div>
 
       <div class="ar-scanner-guide hidden" id="arScannerGuide">
-        <div class="ar-reticle-box" id="arReticleBox">
-          <span class="ar-reticle-corner tl"></span>
-          <span class="ar-reticle-corner tr"></span>
-          <span class="ar-reticle-corner bl"></span>
-          <span class="ar-reticle-corner br"></span>
-          <div class="ar-scan-line"></div>
-          <img class="ar-target-ghost" id="arTargetGhostImg" src="${stillSrc}" alt="Target Foto Cetak">
-        </div>
-        <div class="ar-tip-banner" id="arTipBanner">
-          Arahkan kamera ke <strong>hasil foto cetak</strong> Anda. Pastikan pencahayaan cukup terang.
+        <div class="ar-tip-banner" id="arTipBanner" style="display: none;">
+          💡 <strong>Tips:</strong> Miringkan sedikit kertas foto agar tidak memantulkan cahaya lampu. Bebas di posisi mana saja!
         </div>
       </div>
 
@@ -729,10 +799,10 @@
           </div>
         ` : ''}
         <div class="ar-controls-row">
-          <div class="ar-side-thumb" title="Foto cetak yang di-scan">
-            <img src="${stillSrc}" alt="Foto Cetak">
-            <span>Target<br>Print</span>
-          </div>
+          <button type="button" class="ar-side-thumb" id="arBtnSwitchTarget" title="Ganti ke foto cetak lain untuk di-scan">
+            <img src="${stillSrc}" alt="Target Foto">
+            <span>Ganti<br>Foto ▾</span>
+          </button>
           <div class="ar-record-wrap">
             <button type="button" class="ar-record-btn" id="arBtnRecord" aria-label="Rekam Video AR">
               <span class="ar-record-inner"></span>
@@ -740,6 +810,20 @@
             <span class="ar-record-label" id="arRecordLabel">Rekam Video</span>
           </div>
           <button type="button" class="ar-help-pill" id="arBtnGuideBottom">💡 Cara Pakai</button>
+        </div>
+      </div>
+
+      <!-- Target Photo Switcher Modal (Scan Foto Lain / Pose / Galeri HP) -->
+      <div class="ar-center-sheet" id="arSwitchSheet" style="display: none;">
+        <div class="ar-card" style="max-width: 420px;">
+          <div style="font-size: 32px; margin-bottom: 4px;">🔄</div>
+          <h3 style="font-size: 18px; font-weight: 800; color: #7B482E; margin-bottom: 4px;">Scan Foto Cetak Lain</h3>
+          <p style="font-size: 12px; color: #8C7569; line-height: 1.4;">
+            Pilih foto cetak lain dari galeri ini atau dari HP Anda untuk dihidupkan dengan kamera AR:
+          </p>
+          <div class="ar-switcher-grid" id="arSwitcherGrid"></div>
+          <button type="button" class="ar-sheet-btn secondary" id="arBtnCloseSwitch">Kembali ke Kamera</button>
+          <input type="file" id="arSwitchFileInput" accept="image/*" style="display: none;">
         </div>
       </div>
 
@@ -772,11 +856,11 @@
             </div>
             <div class="ar-step-row">
               <span class="ar-step-num">2</span>
-              <div><strong>Arahkan kamera HP ke foto cetak</strong> sampai foto di layar otomatis hidup &amp; bergerak!</div>
+              <div><strong>Arahkan kamera HP ke foto cetak</strong> dari jarak &amp; sudut mana saja (tidak perlu dipaskan ke kotak) — foto langsung hidup!</div>
             </div>
             <div class="ar-step-row">
               <span class="ar-step-num">3</span>
-              <div><strong>Tekan tombol merah (🔴)</strong> untuk merekam momen ajaibnya, lalu langsung share ke IG Story / TikTok / WA!</div>
+              <div><strong>Tekan tombol merah (🔴)</strong> untuk merekam &amp; share ke IG Story/TikTok, atau tekan <strong>Ganti Foto</strong> di kiri bawah untuk scan cetakan lain!</div>
             </div>
           </div>
           <button type="button" class="ar-sheet-btn primary" id="arBtnCloseGuide">👍 Mengerti, Mulai Scan!</button>
@@ -876,7 +960,6 @@
     const statusPill = overlay.querySelector('#arStatusPill');
     const statusText = overlay.querySelector('#arStatusText');
     const scannerGuide = overlay.querySelector('#arScannerGuide');
-    const reticleBox = overlay.querySelector('#arReticleBox');
     const tipBanner = overlay.querySelector('#arTipBanner');
     const hudBottom = overlay.querySelector('#arHudBottom');
     const loadingSheet = overlay.querySelector('#arLoadingSheet');
@@ -884,6 +967,9 @@
     const loadingBar = overlay.querySelector('#arLoadingBar');
     const loadingPct = overlay.querySelector('#arLoadingPct');
     const guideSheet = overlay.querySelector('#arGuideSheet');
+    const switchSheet = overlay.querySelector('#arSwitchSheet');
+    const switcherGrid = overlay.querySelector('#arSwitcherGrid');
+    const switchFileInput = overlay.querySelector('#arSwitchFileInput');
     const errorSheet = overlay.querySelector('#arErrorSheet');
     const errorTitle = overlay.querySelector('#arErrorTitle');
     const errorDesc = overlay.querySelector('#arErrorDesc');
@@ -917,18 +1003,24 @@
     function startGlareTimer() {
       stopGlareTimer();
       if (tipBanner) {
-        tipBanner.innerHTML = 'Arahkan kamera ke <strong>hasil foto cetak</strong> Anda. Pastikan pencahayaan cukup terang.';
+        tipBanner.style.display = 'none';
       }
       glareTipTimer = setTimeout(() => {
         if (!destroyed && !isTargetDetected && tipBanner) {
-          tipBanner.innerHTML = '💡 <strong>Tips:</strong> Miringkan sedikit kertas foto agar tidak memantulkan cahaya lampu, dan isi seluruh bingkai.';
+          tipBanner.innerHTML = '💡 <strong>Tips:</strong> Miringkan sedikit kertas foto agar tidak memantulkan cahaya lampu. Bebas di posisi mana saja!';
+          tipBanner.style.display = 'block';
         }
       }, 6500);
     }
 
+    let onWinResize = null;
     function cleanup() {
       destroyed = true;
       stopGlareTimer();
+      if (onWinResize) {
+        window.removeEventListener('resize', onWinResize);
+        window.removeEventListener('orientationchange', onWinResize);
+      }
       if (recordTimerInterval) {
         clearInterval(recordTimerInterval);
         recordTimerInterval = null;
@@ -984,6 +1076,116 @@
       openSessionAr(options);
     };
 
+    // Switch Target Photo Sheet ("Scan Foto Lain" dari galeri, pose satuan, atau galeri HP)
+    function renderSwitcherGrid() {
+      if (!switcherGrid) return;
+      const list = Array.isArray(alternateTargets) && alternateTargets.length > 0
+        ? alternateTargets
+        : [{ id: sessionId || 'current', label: activeTargetLabel || 'Foto Ini', stillSrc, arTargetUrl, poseImages, liveClips, mainLiveVideoSrc, boomerangSrc, template }];
+
+      const safeEsc = (str) => String(str || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      switcherGrid.innerHTML = list.map((item, idx) => {
+        const isCurrent = item.stillSrc === stillSrc;
+        return `
+          <button type="button" class="ar-switcher-item ${isCurrent ? 'active' : ''}" data-altidx="${idx}">
+            <img src="${safeEsc(item.stillSrc)}" alt="${safeEsc(item.label)}">
+            <span>${isCurrent ? '✓ ' : ''}${safeEsc(item.label || `Foto #${idx + 1}`)}</span>
+          </button>
+        `;
+      }).join('') + `
+        <button type="button" class="ar-switcher-upload" id="arBtnSwitchPickFile">
+          <span style="font-size: 22px;">➕</span>
+          <span>Foto Lain<br>dari HP</span>
+        </button>
+      `;
+
+      switcherGrid.querySelectorAll('.ar-switcher-item').forEach((btn) => {
+        btn.onclick = () => {
+          const idx = parseInt(btn.getAttribute('data-altidx'), 10);
+          const chosen = list[idx];
+          if (!chosen || chosen.stillSrc === stillSrc) {
+            if (switchSheet) switchSheet.style.display = 'none';
+            return;
+          }
+          openSessionAr({
+            ...options,
+            sessionId: chosen.sessionId !== undefined ? chosen.sessionId : '',
+            stillSrc: chosen.stillSrc,
+            arTargetUrl: chosen.arTargetUrl || null,
+            poseImages: chosen.poseImages || [chosen.stillSrc],
+            liveClips: chosen.liveClips || [],
+            mainLiveVideoSrc: chosen.mainLiveVideoSrc || null,
+            boomerangSrc: chosen.boomerangSrc || null,
+            template: chosen.template !== undefined ? chosen.template : null,
+            activeTargetLabel: chosen.label || 'Foto Pilihan',
+            alternateTargets: list
+          });
+        };
+      });
+
+      const pickFileBtn = switcherGrid.querySelector('#arBtnSwitchPickFile');
+      if (pickFileBtn && switchFileInput) {
+        pickFileBtn.onclick = () => {
+          switchFileInput.value = '';
+          switchFileInput.click();
+        };
+      }
+    }
+
+    const btnSwitchTarget = overlay.querySelector('#arBtnSwitchTarget');
+    if (btnSwitchTarget) {
+      btnSwitchTarget.onclick = () => {
+        if (isRecording) return;
+        renderSwitcherGrid();
+        if (switchSheet) switchSheet.style.display = 'flex';
+      };
+    }
+    const btnCloseSwitch = overlay.querySelector('#arBtnCloseSwitch');
+    if (btnCloseSwitch) {
+      btnCloseSwitch.onclick = () => {
+        if (switchSheet) switchSheet.style.display = 'none';
+      };
+    }
+    if (switchFileInput) {
+      switchFileInput.onchange = () => {
+        const file = switchFileInput.files && switchFileInput.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const dataUrl = ev && ev.target && ev.target.result;
+          if (!dataUrl) return;
+          openSessionAr({
+            ...options,
+            sessionId: '', // Foto lokal HP — jangan simpan ke cache server sesi
+            stillSrc: dataUrl,
+            arTargetUrl: null,
+            poseImages: [dataUrl],
+            liveClips: [],
+            mainLiveVideoSrc: null,
+            boomerangSrc: null,
+            template: null,
+            activeTargetLabel: 'Foto dari HP',
+            alternateTargets: [
+              ...(Array.isArray(alternateTargets) ? alternateTargets : []),
+              {
+                id: `local_${Date.now()}`,
+                sessionId: '',
+                label: 'Foto dari HP',
+                stillSrc: dataUrl,
+                arTargetUrl: null,
+                poseImages: [dataUrl],
+                liveClips: [],
+                mainLiveVideoSrc: null,
+                boomerangSrc: null,
+                template: null
+              }
+            ]
+          });
+        };
+        reader.readAsDataURL(file);
+      };
+    }
+
     // Mode switcher inside AR (Live Video vs Boomerang)
     overlay.querySelectorAll('.ar-mode-pill').forEach((btn) => {
       btn.onclick = () => {
@@ -1029,9 +1231,6 @@
     if (destroyed) return;
 
     const targetAspect = (stillImg.naturalHeight || 1500) / Math.max(1, stillImg.naturalWidth || 1000);
-    if (reticleBox) {
-      reticleBox.style.aspectRatio = `${stillImg.naturalWidth || 2} / ${stillImg.naturalHeight || 3}`;
-    }
 
     const poseImgsPromise = Promise.all(
       (Array.isArray(poseImages) && poseImages.length > 0 ? poseImages : [stillSrc]).map((src) =>
@@ -1108,6 +1307,12 @@
     mCtx.drawImage(stillImg, 0, 0, texW, texH);
 
     const activeSlots = normalizeSlotsForCanvas(template, texW, texH);
+    const hasExplicitTemplateSlots = Boolean(
+      template && Array.isArray(template.slots) && template.slots.length > 0 && keyedFrameCanvas
+    );
+    // Mode Harry Potter: jika punya frame + slot, bagian bingkai luar dibuat 100% transparan
+    // sehingga logo/teks/QR di kertas cetak asli tidak pernah dobel! Hanya area foto di dalam bingkai yang hidup.
+    const useSlotOnlyOverlay = hasExplicitTemplateSlots;
 
     // Ping-pong sequence for boomerang mode
     const bmSteps = [];
@@ -1119,33 +1324,45 @@
     }
 
     function drawMotionTextureFrame(nowMs) {
-      // Base layer: always draw crisp still photo so there is never an empty slot
-      mCtx.drawImage(stillImg, 0, 0, texW, texH);
+      if (useSlotOnlyOverlay) {
+        // Bagian bingkai luar 100% transparan — kertas cetak asli yang terlihat tajam tanpa efek dobel!
+        mCtx.clearRect(0, 0, texW, texH);
+      } else {
+        mCtx.drawImage(stillImg, 0, 0, texW, texH);
+      }
 
-      if (activeArMode === 'boomerang' && preRenderedBoomerangVideo && preRenderedBoomerangVideo.readyState >= 2 && preRenderedBoomerangVideo.videoWidth > 0) {
+      // Gunakan video boomerang pra-render hanya jika tidak punya foto pose satuan untuk slot-only render
+      const useRawBoomerangVideo = (
+        activeArMode === 'boomerang' &&
+        loadedPoseImgs.length < 2 &&
+        preRenderedBoomerangVideo &&
+        preRenderedBoomerangVideo.readyState >= 2 &&
+        preRenderedBoomerangVideo.videoWidth > 0
+      );
+      if (useRawBoomerangVideo && !useSlotOnlyOverlay) {
         mCtx.drawImage(preRenderedBoomerangVideo, 0, 0, texW, texH);
         return;
       }
 
-      if (activeArMode === 'live') {
-        for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
-          const slot = activeSlots[sIdx];
-          const bleed = 2;
-          const clipX = Math.max(0, slot.x - bleed);
-          const clipY = Math.max(0, slot.y - bleed);
-          const clipW = Math.min(texW - clipX, slot.width + bleed * 2);
-          const clipH = Math.min(texH - clipY, slot.height + bleed * 2);
+      for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
+        const slot = activeSlots[sIdx];
+        const bleed = useSlotOnlyOverlay ? 0 : 2;
+        const clipX = Math.max(0, slot.x - bleed);
+        const clipY = Math.max(0, slot.y - bleed);
+        const clipW = Math.min(texW - clipX, slot.width + bleed * 2);
+        const clipH = Math.min(texH - clipY, slot.height + bleed * 2);
 
+        mCtx.save();
+        mCtx.beginPath();
+        mCtx.rect(clipX, clipY, clipW, clipH);
+        mCtx.clip();
+
+        if (activeArMode === 'live') {
           const poseNum = (slot.pose_index && parseInt(slot.pose_index, 10) > 0)
             ? parseInt(slot.pose_index, 10)
             : (sIdx + 1);
           const v = slotVideoMap.get(poseNum) || slotVideoMap.get(sIdx + 1) || fallbackMainVideo;
           const ready = v && v.readyState >= 2 && v.videoWidth > 0;
-
-          mCtx.save();
-          mCtx.beginPath();
-          mCtx.rect(clipX, clipY, clipW, clipH);
-          mCtx.clip();
 
           if (ready) {
             const sc = Math.max(clipW / v.videoWidth, clipH / v.videoHeight);
@@ -1154,89 +1371,73 @@
             mCtx.drawImage(v, clipX + (clipW - dw) / 2, clipY + (clipH - dh) / 2, dw, dh);
           } else {
             const pImg = loadedPoseImgs[sIdx % loadedPoseImgs.length] || stillImg;
-            const pulse = 1.0 + 0.03 * Math.sin(nowMs * 0.004 + sIdx);
+            const pulse = 1.0 + 0.025 * Math.sin(nowMs * 0.004 + sIdx);
             const sc = Math.max(clipW / (pImg.naturalWidth || texW), clipH / (pImg.naturalHeight || texH)) * pulse;
             const dw = (pImg.naturalWidth || texW) * sc;
             const dh = (pImg.naturalHeight || texH) * sc;
             mCtx.drawImage(pImg, clipX + (clipW - dw) / 2, clipY + (clipH - dh) / 2, dw, dh);
           }
-          mCtx.restore();
-        }
-      } else if (activeArMode === 'boomerang') {
-        const stepIdx = Math.floor(nowMs / 240) % bmSteps.length;
-        const stepOffset = bmSteps[stepIdx];
-        for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
-          const slot = activeSlots[sIdx];
-          const basePoseIdx = (slot.pose_index && parseInt(slot.pose_index, 10) > 0)
-            ? ((parseInt(slot.pose_index, 10) - 1) % loadedPoseImgs.length)
-            : (sIdx % loadedPoseImgs.length);
-          const pImg = loadedPoseImgs[(basePoseIdx + stepOffset) % loadedPoseImgs.length] || stillImg;
-          if (!pImg || !pImg.naturalWidth) continue;
-
-          const bleed = 2;
-          const clipX = Math.max(0, slot.x - bleed);
-          const clipY = Math.max(0, slot.y - bleed);
-          const clipW = Math.min(texW - clipX, slot.width + bleed * 2);
-          const clipH = Math.min(texH - clipY, slot.height + bleed * 2);
-
-          mCtx.save();
-          mCtx.beginPath();
-          mCtx.rect(clipX, clipY, clipW, clipH);
-          mCtx.clip();
-          const sc = Math.max(clipW / pImg.naturalWidth, clipH / pImg.naturalHeight);
-          const dw = pImg.naturalWidth * sc;
-          const dh = pImg.naturalHeight * sc;
-          mCtx.drawImage(pImg, clipX + (clipW - dw) / 2, clipY + (clipH - dh) / 2, dw, dh);
-          mCtx.restore();
-        }
-      } else {
-        // Magic Living Motion fallback for single-photo sessions without live video
-        const t = nowMs * 0.0022;
-        const zoom = 1.035 + 0.035 * Math.sin(t);
-        const panX = Math.cos(t * 0.7) * 0.014;
-        const panY = Math.sin(t * 0.9) * 0.012;
-        for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
-          const slot = activeSlots[sIdx];
+        } else if (activeArMode === 'boomerang') {
+          if (useRawBoomerangVideo) {
+            mCtx.drawImage(preRenderedBoomerangVideo, 0, 0, texW, texH);
+          } else {
+            const stepIdx = Math.floor(nowMs / 280) % bmSteps.length;
+            const stepOffset = bmSteps[stepIdx];
+            const basePoseIdx = (slot.pose_index && parseInt(slot.pose_index, 10) > 0)
+              ? ((parseInt(slot.pose_index, 10) - 1) % loadedPoseImgs.length)
+              : (sIdx % loadedPoseImgs.length);
+            const pImg = loadedPoseImgs[(basePoseIdx + stepOffset) % loadedPoseImgs.length] || stillImg;
+            if (pImg && pImg.naturalWidth) {
+              const sc = Math.max(clipW / pImg.naturalWidth, clipH / pImg.naturalHeight);
+              const dw = pImg.naturalWidth * sc;
+              const dh = pImg.naturalHeight * sc;
+              mCtx.drawImage(pImg, clipX + (clipW - dw) / 2, clipY + (clipH - dh) / 2, dw, dh);
+            }
+          }
+        } else {
+          // Magic Living Motion fallback for single-photo sessions without live video
+          const t = nowMs * 0.0022;
+          const zoom = 1.035 + 0.03 * Math.sin(t);
+          const panX = Math.cos(t * 0.7) * 0.012;
+          const panY = Math.sin(t * 0.9) * 0.010;
           const pImg = loadedPoseImgs[sIdx % loadedPoseImgs.length] || stillImg;
-          if (!pImg || !pImg.naturalWidth) continue;
-          const bleed = 2;
-          const clipX = Math.max(0, slot.x - bleed);
-          const clipY = Math.max(0, slot.y - bleed);
-          const clipW = Math.min(texW - clipX, slot.width + bleed * 2);
-          const clipH = Math.min(texH - clipY, slot.height + bleed * 2);
+          if (pImg && pImg.naturalWidth) {
+            const sc = Math.max(clipW / pImg.naturalWidth, clipH / pImg.naturalHeight) * zoom;
+            const dw = pImg.naturalWidth * sc;
+            const dh = pImg.naturalHeight * sc;
+            const dx = clipX + (clipW - dw) / 2 + clipW * panX;
+            const dy = clipY + (clipH - dh) / 2 + clipH * panY;
+            mCtx.drawImage(pImg, dx, dy, dw, dh);
 
-          mCtx.save();
-          mCtx.beginPath();
-          mCtx.rect(clipX, clipY, clipW, clipH);
-          mCtx.clip();
-          const sc = Math.max(clipW / pImg.naturalWidth, clipH / pImg.naturalHeight) * zoom;
-          const dw = pImg.naturalWidth * sc;
-          const dh = pImg.naturalHeight * sc;
-          const dx = clipX + (clipW - dw) / 2 + clipW * panX;
-          const dy = clipY + (clipH - dh) / 2 + clipH * panY;
-          mCtx.drawImage(pImg, dx, dy, dw, dh);
-
-          // Subtle magical diagonal light shimmer
-          const shimmerPos = ((nowMs % 3200) / 3200) * 2.4 - 0.7;
-          const grad = mCtx.createLinearGradient(
-            clipX + clipW * (shimmerPos - 0.25), clipY,
-            clipX + clipW * (shimmerPos + 0.25), clipY + clipH
-          );
-          grad.addColorStop(0, 'rgba(255,255,255,0)');
-          grad.addColorStop(0.5, 'rgba(255,250,235,0.16)');
-          grad.addColorStop(1, 'rgba(255,255,255,0)');
-          mCtx.fillStyle = grad;
-          mCtx.fillRect(clipX, clipY, clipW, clipH);
-          mCtx.restore();
+            const shimmerPos = ((nowMs % 3200) / 3200) * 2.4 - 0.7;
+            const grad = mCtx.createLinearGradient(
+              clipX + clipW * (shimmerPos - 0.25), clipY,
+              clipX + clipW * (shimmerPos + 0.25), clipY + clipH
+            );
+            grad.addColorStop(0, 'rgba(255,255,255,0)');
+            grad.addColorStop(0.5, 'rgba(255,250,235,0.14)');
+            grad.addColorStop(1, 'rgba(255,255,255,0)');
+            mCtx.fillStyle = grad;
+            mCtx.fillRect(clipX, clipY, clipW, clipH);
+          }
         }
+
+        // Tempel bagian ornamen bingkai yang masuk ke sudut slot (misal karakter/stiker sudut)
+        // tetap terpotong rapi di dalam slot saja agar border luar tetap transparan 100%!
+        if (keyedFrameCanvas) {
+          mCtx.drawImage(keyedFrameCanvas, 0, 0, texW, texH);
+        }
+        mCtx.restore();
       }
 
-      if (keyedFrameCanvas) {
+      if (!useSlotOnlyOverlay && keyedFrameCanvas) {
         mCtx.drawImage(keyedFrameCanvas, 0, 0, texW, texH);
       }
     }
 
-    // Initialize MindARThree with smooth anti-jitter tuning for handheld prints
+    // Initialize MindARThree:
+    // Gunakan filterBeta tinggi (1000) agar filter internal MindAR tidak merusak ortonormalitas rotasi 3D,
+    // lalu lakukan smoothing ortonormal murni (Position LERP + Quaternion SLERP + Uniform Scale) di loop Three.js!
     try {
       mindarThree = new MindARThree({
         container: stageEl,
@@ -1244,10 +1445,10 @@
         uiLoading: 'no',
         uiScanning: 'no',
         uiError: 'no',
-        filterMinCF: 0.0005,
-        filterBeta: 0.005,
-        missTolerance: 8,
-        warmupTolerance: 2
+        filterMinCF: 0.01,
+        filterBeta: 1000,
+        missTolerance: 10,
+        warmupTolerance: 4
       });
 
       const { renderer, scene, camera } = mindarThree;
@@ -1260,19 +1461,31 @@
       canvasTexture.minFilter = THREE.LinearFilter;
       canvasTexture.magFilter = THREE.LinearFilter;
 
-      // Exact aspect ratio plane with 1.2% subtle bleed so edges stay crisp over paper
-      const planeGeo = new THREE.PlaneGeometry(1.012, 1.012 * targetAspect);
+      // Dimensi persis 1:1 sesuai rasio foto cetak fisik (tanpa overscan berlebih)
+      const planeGeo = new THREE.PlaneGeometry(1.0, targetAspect);
       const planeMat = new THREE.MeshBasicMaterial({
         map: canvasTexture,
         transparent: true,
-        opacity: 0
+        opacity: 0,
+        depthWrite: false
       });
+      // Letakkan planeMesh langsung di scene agar pose-nya dihaluskan secara ortonormal (anti-goyang & anti-menyusut!)
       const planeMesh = new THREE.Mesh(planeGeo, planeMat);
-      anchor.group.add(planeMesh);
+      planeMesh.visible = false;
+      scene.add(planeMesh);
+
+      const rawPos = new THREE.Vector3();
+      const rawQuat = new THREE.Quaternion();
+      const rawScale = new THREE.Vector3();
+      const smoothPos = new THREE.Vector3();
+      const smoothQuat = new THREE.Quaternion();
+      const smoothScale = new THREE.Vector3(1, 1, 1);
+      let hasSnappedPose = false;
 
       anchor.onTargetFound = () => {
         if (destroyed) return;
         isTargetDetected = true;
+        hasSnappedPose = false;
         stopGlareTimer();
         if (navigator.vibrate) {
           try { navigator.vibrate(25); } catch (e) {}
@@ -1290,8 +1503,10 @@
       anchor.onTargetLost = () => {
         if (destroyed) return;
         isTargetDetected = false;
+        hasSnappedPose = false;
         targetFadeOpacity = 0;
         planeMat.opacity = 0;
+        planeMesh.visible = false;
         if (!isRecording) {
           if (scannerGuide) scannerGuide.classList.remove('hidden');
           if (statusPill && statusText) {
@@ -1322,7 +1537,21 @@
         mindarThree.video.setAttribute('webkit-playsinline', '');
         mindarThree.video.setAttribute('autoplay', '');
         mindarThree.video.play().catch(() => {});
+        // iOS Chrome/Safari sering mengubah dimensi video kamera beberapa ratus ms pasca izin kamera:
+        // panggil resize() ulang agar layar kamera 100% penuh tanpa bar hitam atas-bawah!
+        mindarThree.video.addEventListener('resize', () => {
+          if (!destroyed && mindarThree && typeof mindarThree.resize === 'function') {
+            try { mindarThree.resize(); } catch (e) {}
+          }
+        });
       }
+      onWinResize = () => {
+        if (!destroyed && mindarThree && typeof mindarThree.resize === 'function') {
+          try { mindarThree.resize(); } catch (e) {}
+        }
+      };
+      window.addEventListener('resize', onWinResize);
+      window.addEventListener('orientationchange', onWinResize);
       if (renderer && renderer.domElement) {
         renderer.domElement.style.zIndex = '2';
         renderer.domElement.style.background = 'transparent';
@@ -1419,16 +1648,53 @@
         recordCtx.restore();
       }
 
-      // Main 60fps Three.js + CanvasTexture + Recorder loop
+      // Main 60fps Three.js + Orthonormal Pose Smoother + CanvasTexture + Recorder loop
       renderer.setAnimationLoop(() => {
         if (destroyed) return;
-        if (isTargetDetected) {
+        if (isTargetDetected && anchor.group.visible) {
+          anchor.group.matrix.decompose(rawPos, rawQuat, rawScale);
+          const avgScale = (rawScale.x + rawScale.y + rawScale.z) / 3;
+          const validPose = Number.isFinite(rawPos.x) && Number.isFinite(rawPos.y) && Number.isFinite(rawPos.z) &&
+                            Number.isFinite(avgScale) && avgScale > 0.01 && avgScale < 1e6;
+          if (validPose) {
+            rawScale.set(avgScale, avgScale, avgScale);
+            if (!hasSnappedPose) {
+              smoothPos.copy(rawPos);
+              smoothQuat.copy(rawQuat);
+              smoothScale.copy(rawScale);
+              hasSnappedPose = true;
+            } else {
+              const posDist = smoothPos.distanceTo(rawPos);
+              const posNorm = posDist / Math.max(1, Math.abs(smoothPos.z));
+              const rotAngle = smoothQuat.angleTo(rawQuat);
+              const scaleDelta = Math.abs(rawScale.x - smoothScale.x) / Math.max(0.01, smoothScale.x);
+
+              // Tolak lompatan 1-frame error tracking ekstrem (>45% skala dalam 1 frame)
+              if (scaleDelta < 0.45) {
+                // Deadzone halus saat tangan diam (anti-getar), cepat mengikuti saat kertas digerakkan
+                const posAlpha = posNorm < 0.005 ? 0.08 : Math.min(0.55, 0.14 + posNorm * 14);
+                const rotAlpha = rotAngle < 0.018 ? 0.08 : Math.min(0.55, 0.14 + rotAngle * 4.5);
+                const scaleAlpha = scaleDelta < 0.012 ? 0.07 : Math.min(0.45, 0.12 + scaleDelta * 3.5);
+
+                smoothPos.lerp(rawPos, posAlpha);
+                smoothQuat.slerp(rawQuat, rotAlpha);
+                smoothScale.lerp(rawScale, scaleAlpha);
+              }
+            }
+            planeMesh.position.copy(smoothPos);
+            planeMesh.quaternion.copy(smoothQuat);
+            planeMesh.scale.copy(smoothScale);
+            planeMesh.visible = true;
+          }
+
           if (targetFadeOpacity < 1) {
             targetFadeOpacity = Math.min(1, targetFadeOpacity + 0.14);
             planeMat.opacity = targetFadeOpacity;
           }
           drawMotionTextureFrame(performance.now());
           canvasTexture.needsUpdate = true;
+        } else {
+          planeMesh.visible = false;
         }
         renderer.render(scene, camera);
         if (isRecording) {

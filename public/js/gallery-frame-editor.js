@@ -1007,20 +1007,35 @@
         if (tr.mirror) {
           ctx.scale(-1, 1);
         }
-        if (filterCss && filterCss !== 'none' && 'filter' in ctx) {
-          ctx.filter = filterCss;
+
+        // Gunakan MafazaPhotoFilters (pixel-level fallback otomatis untuk iOS Safari / Chrome iOS
+        // karena WebKit mengabaikan ctx.filter!), dengan fallback pixel lokal jika belum termuat.
+        let drawableImg = pImg;
+        if (activeFilterId && activeFilterId !== 'normal') {
+          if (window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.renderStyledCanvas === 'function') {
+            const styled = window.MafazaPhotoFilters.renderStyledCanvas(pImg, activeFilterId, {
+              intensity: 1.0,
+              maxDim: showSelectionOverlay ? 1080 : 1800,
+              cacheKey: photoItem.src
+            });
+            if (styled) drawableImg = styled;
+          } else if (filterCss && filterCss !== 'none' && 'filter' in ctx) {
+            ctx.filter = filterCss;
+          }
         }
 
-        const baseScale = Math.max(clipW / pImg.naturalWidth, clipH / pImg.naturalHeight);
+        const srcW = drawableImg.naturalWidth || drawableImg.width || pImg.naturalWidth;
+        const srcH = drawableImg.naturalHeight || drawableImg.height || pImg.naturalHeight;
+        const baseScale = Math.max(clipW / srcW, clipH / srcH);
         const finalScale = baseScale * (tr.zoom || 1.0);
-        const drawW = pImg.naturalWidth * finalScale;
-        const drawH = pImg.naturalHeight * finalScale;
+        const drawW = srcW * finalScale;
+        const drawH = srcH * finalScale;
         const maxPanX = Math.max(0, (drawW - clipW) / 2) + clipW * 0.22;
         const maxPanY = Math.max(0, (drawH - clipH) / 2) + clipH * 0.22;
         const offsetX = (tr.mirror ? -1 : 1) * ((tr.panX || 0) / 100) * maxPanX;
         const offsetY = ((tr.panY || 0) / 100) * maxPanY;
 
-        ctx.drawImage(pImg, -drawW / 2 + offsetX, -drawH / 2 + offsetY, drawW, drawH);
+        ctx.drawImage(drawableImg, -drawW / 2 + offsetX, -drawH / 2 + offsetY, drawW, drawH);
         ctx.restore();
       }
 

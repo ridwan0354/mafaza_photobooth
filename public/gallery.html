@@ -1221,9 +1221,62 @@
       if (ctrl && typeof ctrl.stopAllMotion === 'function') {
         ctrl.stopAllMotion();
       }
+      // Kumpulkan semua foto cetak & pose satuan yang tersedia agar tamu bisa langsung scan foto lain dari dalam kamera AR
+      const alternateTargets = [];
+      const seenTargets = new Set();
+      const pushAlt = (entry) => {
+        if (!entry || !entry.stillSrc || seenTargets.has(entry.stillSrc)) return;
+        seenTargets.add(entry.stillSrc);
+        alternateTargets.push(entry);
+      };
+      // 1. Foto aktif yang baru diklik tamu
+      pushAlt({ ...cfg, label: cfg.sessionLabel || 'Foto Ini' });
+      // 2. Foto custom frame (jika tamu baru saja mengganti frame)
+      if (sessionCustomPreviewMap[sessionId] && sessionCustomPreviewMap[sessionId].dataUrl) {
+        const cust = sessionCustomPreviewMap[sessionId];
+        pushAlt({
+          sessionId: '',
+          label: 'Frame Custom',
+          stillSrc: cust.dataUrl,
+          arTargetUrl: null,
+          poseImages: (Array.isArray(cust.photoUrls) && cust.photoUrls.length > 0) ? cust.photoUrls : cfg.poseImages,
+          liveClips: cfg.liveClips,
+          mainLiveVideoSrc: cfg.mainLiveVideoSrc,
+          boomerangSrc: null,
+          template: cust.template || null
+        });
+      }
+      // 3. Foto cetak sesi lain di galeri QR yang sama
+      Object.values(sessionArDataMap).forEach((other) => {
+        if (other && other.sessionId !== sessionId) {
+          pushAlt({ ...other, label: other.sessionLabel || 'Foto Lain' });
+        }
+      });
+      // 4. Foto satuan (Pose #1, #2, ...) dari sesi ini jika dicetak terpisah / Polaroid
+      const edInfo = sessionEditorDataMap[sessionId];
+      if (edInfo && Array.isArray(edInfo.sessionPhotos) && edInfo.sessionPhotos.length > 0) {
+        edInfo.sessionPhotos.forEach((p, idx) => {
+          const poseNum = idx + 1;
+          const poseClip = (cfg.liveClips || []).find((c) => c.variant === `pose_${poseNum}`);
+          pushAlt({
+            sessionId: '',
+            label: p.label || `Pose #${poseNum}`,
+            stillSrc: p.src,
+            arTargetUrl: null,
+            poseImages: [p.src],
+            liveClips: poseClip ? [poseClip] : [],
+            mainLiveVideoSrc: poseClip ? poseClip.filePath : null,
+            boomerangSrc: null,
+            template: null
+          });
+        });
+      }
+
       window.MafazaArLivingPrint.openSessionAr({
         ...cfg,
         eventName: currentEventName || 'Mafaza Photobooth',
+        activeTargetLabel: cfg.sessionLabel || 'Foto Ini',
+        alternateTargets,
         onDownloadFile: (blob, filename, mime) => downloadMediaFile(blob, filename, mime),
         onToast: (msg) => showToast(msg),
         onTargetCached: (newUrl) => {
@@ -1495,6 +1548,7 @@
       const sessionTemplate = s.template || currentEventTemplate || null;
       sessionArDataMap[s.id] = {
         sessionId: s.id,
+        sessionLabel: isEventGalleryMode ? `Sesi #${sIndex}` : `Foto #${sIndex}`,
         stillSrc: finalSrc,
         arTargetUrl: s.arTargetUrl || null,
         poseImages,
@@ -3382,8 +3436,9 @@
       }, { passive: true });
     })();
   </script>
-  <script src="/js/ar-living-print.js?v=ar-v1.1"></script>
-  <script src="/js/gallery-frame-editor.js?v=gfe-v1.1"></script>
+  <script src="/js/photo-filters.js?v=1.0"></script>
+  <script src="/js/ar-living-print.js?v=ar-v1.3"></script>
+  <script src="/js/gallery-frame-editor.js?v=gfe-v1.2"></script>
   <script src="/js/notify.js?v=warm-retro-v3.2"></script>
 </body>
 </html>
