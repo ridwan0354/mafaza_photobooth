@@ -14,13 +14,20 @@
   const MINDAR_IMAGE_CDN = 'https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image.prod.js';
   const MINDAR_THREE_CDN = 'https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js';
   const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+  const JSQR_CDN = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/+esm';
 
   let cachedCompilerMod = null;
   let cachedThreeMod = null;
   let cachedMindArThreeMod = null;
+  let cachedJsQrFn = null;
+  let cachedBarcodeDetector = undefined; // undefined = belum dicek, null = tidak didukung
+  let cachedQrEnginePromise = null;
   let stylesInjected = false;
 
-  const sessionMemoryTargetCache = new Map(); // sessionId -> blobUrl or serverUrl
+  const sessionMemoryTargetCache = new Map(); // sessionId -> serverUrl
+  const sessionMemoryTargetBlobCache = new Map(); // sessionId -> compiled Blob (instan saat bolak-balik foto)
+  const qrTokenDataCache = new Map(); // qrToken -> gallery API JSON payload
+  const failedQrCooldownMap = new Map(); // qrToken -> timestamp ms
 
   function ensureStyles() {
     if (stylesInjected || typeof document === 'undefined') return;
@@ -130,6 +137,11 @@
         border-color: rgba(167, 243, 208, 0.85);
         box-shadow: 0 4px 20px rgba(16, 185, 129, 0.45);
       }
+      .ar-status-pill.switching {
+        background: rgba(180, 118, 28, 0.92);
+        border-color: rgba(253, 230, 138, 0.90);
+        box-shadow: 0 4px 20px rgba(212, 167, 84, 0.48);
+      }
       .ar-status-pill.recording {
         background: rgba(220, 38, 38, 0.92);
         border-color: rgba(254, 202, 202, 0.9);
@@ -145,6 +157,9 @@
       }
       .ar-status-pill.detected .ar-status-dot {
         background: #6EE7B7;
+      }
+      .ar-status-pill.switching .ar-status-dot {
+        background: #FEF3C7;
       }
       .ar-status-pill.recording .ar-status-dot {
         background: #fff;
@@ -235,94 +250,6 @@
         grid-template-columns: 1fr auto 1fr;
         align-items: center;
         gap: 12px;
-      }
-      .ar-side-thumb {
-        justify-self: start;
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        background: rgba(20, 12, 8, 0.76);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        border: 1.5px solid rgba(255, 214, 112, 0.48);
-        border-radius: 14px;
-        padding: 4px 10px 4px 4px;
-        color: #fff;
-        font-size: 10.5px;
-        font-weight: 700;
-        max-width: 132px;
-        cursor: pointer;
-        text-align: left;
-        line-height: 1.2;
-        transition: transform 0.15s, border-color 0.15s;
-      }
-      .ar-side-thumb:active {
-        transform: scale(0.95);
-      }
-      .ar-side-thumb img {
-        width: 34px;
-        height: 42px;
-        object-fit: cover;
-        border-radius: 9px;
-        background: #fff;
-        flex-shrink: 0;
-      }
-      /* Target Photo Switcher Sheet (Scan Foto Lain tanpa keluar dari kamera AR) */
-      .ar-switcher-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 9px;
-        max-height: 46dvh;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-        margin: 12px 0 16px 0;
-        padding: 2px;
-      }
-      .ar-switcher-item {
-        background: #FDF7F0;
-        border: 2px solid #EAD8C7;
-        border-radius: 14px;
-        padding: 6px;
-        cursor: pointer;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 5px;
-        text-align: center;
-      }
-      .ar-switcher-item.active {
-        border-color: #E6786B;
-        background: #FFF2EE;
-        box-shadow: 0 4px 14px rgba(230, 120, 107, 0.24);
-      }
-      .ar-switcher-item img {
-        width: 100%;
-        aspect-ratio: 3 / 4;
-        object-fit: cover;
-        border-radius: 9px;
-        background: #1C120C;
-      }
-      .ar-switcher-item span {
-        font-size: 10.5px;
-        font-weight: 700;
-        color: #5C3A28;
-        line-height: 1.2;
-      }
-      .ar-switcher-upload {
-        border: 2px dashed #D4A754;
-        background: #FFF8EB;
-        border-radius: 14px;
-        padding: 8px 6px;
-        cursor: pointer;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 4px;
-        text-align: center;
-        color: #7B482E;
-        font-size: 10.5px;
-        font-weight: 800;
       }
       .ar-record-wrap {
         display: flex;
@@ -564,6 +491,175 @@
   }
 
   /**
+   * Muat mesin pembaca QR ringan di latar belakang (non-blocking) untuk fitur
+   * Auto-Deteksi QR Lintas Event di dalam kamera AR:
+   *  - Pakai native BarcodeDetector di Chrome Android / Desktop bila mendukung 'qr_code'
+   *  - Pakai pure-JS jsQR (via jsDelivr ESM) sebagai fallback andal di iOS Safari & Chrome iOS
+   */
+  function loadQrScannerEngine() {
+    if (cachedQrEnginePromise) return cachedQrEnginePromise;
+    cachedQrEnginePromise = (async () => {
+      if (cachedBarcodeDetector === undefined) {
+        cachedBarcodeDetector = null;
+        try {
+          if (typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function') {
+            let supported = true;
+            if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+              const fmts = await window.BarcodeDetector.getSupportedFormats();
+              supported = Array.isArray(fmts) && fmts.includes('qr_code');
+            }
+            if (supported) {
+              cachedBarcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+            }
+          }
+        } catch (e) {
+          cachedBarcodeDetector = null;
+        }
+      }
+
+      if (!cachedBarcodeDetector && !cachedJsQrFn) {
+        try {
+          const mod = await import(JSQR_CDN);
+          const fn = (mod && (mod.default || mod.jsQR)) || null;
+          if (typeof fn === 'function') cachedJsQrFn = fn;
+        } catch (e) {
+          cachedJsQrFn = null;
+        }
+      }
+
+      return {
+        barcodeDetector: cachedBarcodeDetector,
+        jsQR: cachedJsQrFn
+      };
+    })();
+    return cachedQrEnginePromise;
+  }
+
+  /**
+   * Ekstrak token galeri Mafaza dari teks hasil scan QR foto cetak.
+   * Mendukung lintas event di sistem Mafaza yang sama (/gallery/g/<token>, /gallery/s/<id>, ?token=<token>)
+   * dan mengabaikan QR pihak luar (QRIS, Wi-Fi, Sosmed) serta QR galeri massal event (/gallery/e/...).
+   */
+  function parseMafazaGalleryTokenFromQr(rawText, currentHost) {
+    const str = String(rawText || '').trim();
+    if (!str || str.length > 512) return null;
+
+    const hostRef = String(currentHost || (typeof window !== 'undefined' && window.location && window.location.hostname) || '').toLowerCase();
+
+    const extractFromPathAndSearch = (pathname, searchParams) => {
+      const p = String(pathname || '');
+      // Abaikan QR galeri massal seluruh event (/gallery/e/...) karena tidak mewakili 1 foto cetak spesifik
+      if (/\/gallery\/(?:e|event)\//i.test(p)) return null;
+
+      const guestMatch = p.match(/\/gallery\/g\/([A-Za-z0-9_-]{4,128})/i);
+      if (guestMatch && guestMatch[1]) {
+        return { token: guestMatch[1], kind: 'guest' };
+      }
+      const sessMatch = p.match(/\/gallery\/s\/([A-Za-z0-9_-]{4,128})/i);
+      if (sessMatch && sessMatch[1]) {
+        return { token: sessMatch[1], kind: 'session' };
+      }
+      if (/\/gallery(?:\.html)?$/i.test(p) && searchParams) {
+        const qp = searchParams.get('token');
+        if (qp && /^[A-Za-z0-9_-]{4,128}$/.test(qp) && !qp.startsWith('event_')) {
+          return { token: qp, kind: 'guest' };
+        }
+      }
+      return null;
+    };
+
+    // 1. URL lengkap (https://mafaza.galipatsistem.com/gallery/g/gst_...)
+    if (/^https?:\/\//i.test(str)) {
+      try {
+        const u = new URL(str);
+        const extracted = extractFromPathAndSearch(u.pathname, u.searchParams);
+        if (!extracted) return null;
+        const sameHost = hostRef && u.hostname.toLowerCase() === hostRef;
+        const isMafazaPrefix = /^(?:gst_|sess_|session_)/i.test(extracted.token);
+        if (!sameHost && !isMafazaPrefix) return null;
+        return extracted;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // 2. Path relatif (/gallery/g/gst_...)
+    if (str.startsWith('/')) {
+      try {
+        const u = new URL(str, 'https://mafaza.local');
+        return extractFromPathAndSearch(u.pathname, u.searchParams);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // 3. Token Mafaza langsung (gst_...)
+    if (/^gst_[a-f0-9]{16,64}$/i.test(str)) {
+      return { token: str, kind: 'guest' };
+    }
+
+    return null;
+  }
+
+  /**
+   * Ubah payload JSON dari GET /api/gallery/g/:token menjadi opsi lengkap openSessionAr()
+   * agar bisa langsung menghidupkan Foto Cetak B (termasuk dari event yang berbeda!).
+   */
+  function buildArOptionsFromGalleryPayload(data, qrToken, baseOptions) {
+    const sessions = Array.isArray(data && data.sessions) ? data.sessions : [];
+    const chosen = sessions.find((s) => Array.isArray(s.media) && s.media.some((m) => m.type === 'final_photo'))
+      || sessions.find((s) => Array.isArray(s.media) && s.media.length > 0);
+    if (!chosen) return null;
+
+    const media = Array.isArray(chosen.media) ? chosen.media : [];
+    const genuineFinal = media.find((m) => m.type === 'final_photo');
+    const finalPhoto = genuineFinal || media[0];
+    const rawCaptures = media.filter((m) => m.type === 'raw_capture');
+    const liveClips = media.filter((m) => m.type === 'live_clip');
+    const boomerangAsset = media.find((m) => m.type === 'boomerang');
+    const livePhotoAsset = media.find((m) => m.type === 'live_photo');
+    const finalSrc = finalPhoto && finalPhoto.filePath;
+    if (!finalSrc || /\.(mp4|webm|mov)$/i.test(finalSrc)) return null;
+
+    const genuineLiveClip = liveClips.length > 0 ? liveClips[0].filePath : null;
+    const mainLiveVideoSrc = genuineLiveClip
+      || ((livePhotoAsset && livePhotoAsset.filePath && (!boomerangAsset || livePhotoAsset.filePath !== boomerangAsset.filePath))
+        ? livePhotoAsset.filePath
+        : null)
+      || null;
+
+    const poseImages = rawCaptures.map((r) => r.filePath).filter(Boolean);
+    if (poseImages.length === 0) poseImages.push(finalSrc);
+
+    const gp = (data && data.guestPass) || {};
+    const nextEventName = gp.eventName || (baseOptions && baseOptions.eventName) || 'Mafaza Photobooth';
+    const nextTemplate = chosen.template || gp.template || null;
+
+    return {
+      sessionId: chosen.id || '',
+      stillSrc: finalSrc,
+      arTargetUrl: chosen.arTargetUrl || null,
+      poseImages,
+      liveClips,
+      mainLiveVideoSrc,
+      boomerangSrc: (boomerangAsset && boomerangAsset.filePath) || null,
+      template: nextTemplate,
+      eventName: nextEventName,
+      activeQrToken: qrToken || gp.token || '',
+      switchedFromQr: true,
+      onDownloadFile: baseOptions ? baseOptions.onDownloadFile : null,
+      onShareBlob: baseOptions ? baseOptions.onShareBlob : null,
+      onToast: baseOptions ? baseOptions.onToast : null,
+      onTargetCached: (newUrl) => {
+        if (newUrl) chosen.arTargetUrl = newUrl;
+        if (baseOptions && typeof baseOptions.onTargetCached === 'function') {
+          baseOptions.onTargetCached(newUrl);
+        }
+      }
+    };
+  }
+
+  /**
    * Compile sebuah foto cetak (URL, Image, atau Canvas) menjadi file biner .mind (Blob)
    * Bisa dipanggil di Kiosk (background) maupun di browser tamu (on-demand).
    */
@@ -749,8 +845,8 @@
       boomerangSrc = null,
       template = null,
       eventName = 'Mafaza Photobooth',
-      alternateTargets = [], // Daftar foto lain di galeri (sesi lain / pose satuan) yang bisa langsung di-scan
-      activeTargetLabel = 'Foto Ini',
+      activeQrToken = '',
+      switchedFromQr = false,
       onDownloadFile = null,
       onShareBlob = null,
       onToast = null,
@@ -766,6 +862,8 @@
       if (typeof onToast === 'function') onToast(msg);
     };
 
+    const safeEscHtml = (str) => String(str || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const activeQrTokens = new Set([activeQrToken, sessionId].filter(Boolean));
     const hasLiveVideos = Boolean((Array.isArray(liveClips) && liveClips.length > 0) || mainLiveVideoSrc);
     const hasBoomerang = Boolean(boomerangSrc || (Array.isArray(poseImages) && poseImages.length >= 2));
     let activeArMode = hasLiveVideos ? 'live' : (hasBoomerang ? 'boomerang' : 'motion');
@@ -780,14 +878,14 @@
         <button type="button" class="ar-icon-btn" id="arBtnClose" aria-label="Tutup Kamera AR" title="Tutup">✕</button>
         <div class="ar-status-pill" id="arStatusPill">
           <span class="ar-status-dot"></span>
-          <span id="arStatusText">Menyiapkan kamera AR...</span>
+          <span id="arStatusText">${switchedFromQr ? `Menyiapkan ${safeEscHtml(eventName)}...` : 'Menyiapkan kamera AR...'}</span>
         </div>
         <button type="button" class="ar-icon-btn" id="arBtnGuideTop" aria-label="Panduan" title="Cara Pakai">?</button>
       </div>
 
       <div class="ar-scanner-guide hidden" id="arScannerGuide">
         <div class="ar-tip-banner" id="arTipBanner" style="display: none;">
-          💡 <strong>Tips:</strong> Miringkan sedikit kertas foto agar tidak memantulkan cahaya lampu. Bebas di posisi mana saja!
+          💡 <strong>Tips:</strong> Miringkan sedikit kertas foto agar tidak silau. Mau scan foto cetak lain? Dekatkan sudut QR-nya sebentar agar otomatis terdeteksi!
         </div>
       </div>
 
@@ -799,10 +897,7 @@
           </div>
         ` : ''}
         <div class="ar-controls-row">
-          <button type="button" class="ar-side-thumb" id="arBtnSwitchTarget" title="Ganti ke foto cetak lain untuk di-scan">
-            <img src="${stillSrc}" alt="Target Foto">
-            <span>Ganti<br>Foto ▾</span>
-          </button>
+          <div aria-hidden="true"></div>
           <div class="ar-record-wrap">
             <button type="button" class="ar-record-btn" id="arBtnRecord" aria-label="Rekam Video AR">
               <span class="ar-record-inner"></span>
@@ -813,27 +908,13 @@
         </div>
       </div>
 
-      <!-- Target Photo Switcher Modal (Scan Foto Lain / Pose / Galeri HP) -->
-      <div class="ar-center-sheet" id="arSwitchSheet" style="display: none;">
-        <div class="ar-card" style="max-width: 420px;">
-          <div style="font-size: 32px; margin-bottom: 4px;">🔄</div>
-          <h3 style="font-size: 18px; font-weight: 800; color: #7B482E; margin-bottom: 4px;">Scan Foto Cetak Lain</h3>
-          <p style="font-size: 12px; color: #8C7569; line-height: 1.4;">
-            Pilih foto cetak lain dari galeri ini atau dari HP Anda untuk dihidupkan dengan kamera AR:
-          </p>
-          <div class="ar-switcher-grid" id="arSwitcherGrid"></div>
-          <button type="button" class="ar-sheet-btn secondary" id="arBtnCloseSwitch">Kembali ke Kamera</button>
-          <input type="file" id="arSwitchFileInput" accept="image/*" style="display: none;">
-        </div>
-      </div>
-
       <!-- Loading Sheet -->
       <div class="ar-center-sheet" id="arLoadingSheet">
         <div class="ar-card">
           <div style="font-size: 42px; margin-bottom: 6px;">✨</div>
-          <h3 style="font-size: 19px; font-weight: 800; color: #7B482E; margin-bottom: 6px;">Menghidupkan Foto Cetak...</h3>
+          <h3 style="font-size: 19px; font-weight: 800; color: #7B482E; margin-bottom: 6px;">${switchedFromQr ? 'Foto Cetak Baru Terdeteksi!' : 'Menghidupkan Foto Cetak...'}</h3>
           <p id="arLoadingMsg" style="font-size: 13px; color: #8C7569; line-height: 1.45;">
-            Sedang mengenali detail foto cetak Anda agar bisa bergerak otomatis di kamera HP.
+            ${switchedFromQr ? `Menyiapkan foto cetak dari <strong>${safeEscHtml(eventName)}</strong> agar langsung hidup di kamera Anda...` : 'Sedang mengenali detail foto cetak Anda agar bisa bergerak otomatis di kamera HP.'}
           </p>
           <div class="ar-progress-track">
             <div class="ar-progress-fill" id="arLoadingBar"></div>
@@ -856,11 +937,11 @@
             </div>
             <div class="ar-step-row">
               <span class="ar-step-num">2</span>
-              <div><strong>Arahkan kamera HP ke foto cetak</strong> dari jarak &amp; sudut mana saja (tidak perlu dipaskan ke kotak) — foto langsung hidup!</div>
+              <div><strong>Arahkan kamera HP ke foto cetak</strong> dari jarak &amp; sudut mana saja — foto langsung hidup! Tekan tombol merah (🔴) untuk merekam &amp; share.</div>
             </div>
             <div class="ar-step-row">
               <span class="ar-step-num">3</span>
-              <div><strong>Tekan tombol merah (🔴)</strong> untuk merekam &amp; share ke IG Story/TikTok, atau tekan <strong>Ganti Foto</strong> di kiri bawah untuk scan cetakan lain!</div>
+              <div><strong>Mau scan foto cetak Mafaza lain (termasuk beda event)?</strong> Cukup dekatkan sudut QR foto cetak tersebut sebentar (±10–15 cm) — kamera otomatis berpindah!</div>
             </div>
           </div>
           <button type="button" class="ar-sheet-btn primary" id="arBtnCloseGuide">👍 Mengerti, Mulai Scan!</button>
@@ -903,6 +984,9 @@
     let isTargetDetected = false;
     let targetFadeOpacity = 0;
     let glareTipTimer = null;
+    let qrScanInterval = null;
+    let qrScanBusy = false;
+    let isSwitchingQr = false;
     let isRecording = false;
     let mediaRecorder = null;
     let recordChunks = [];
@@ -924,6 +1008,9 @@
       v.playsInline = true;
       v.setAttribute('playsinline', '');
       v.setAttribute('webkit-playsinline', '');
+      v.setAttribute('muted', '');
+      v.setAttribute('autoplay', '');
+      v.defaultMuted = true;
       v.muted = true;
       v.loop = true;
       v.preload = 'auto';
@@ -967,9 +1054,6 @@
     const loadingBar = overlay.querySelector('#arLoadingBar');
     const loadingPct = overlay.querySelector('#arLoadingPct');
     const guideSheet = overlay.querySelector('#arGuideSheet');
-    const switchSheet = overlay.querySelector('#arSwitchSheet');
-    const switcherGrid = overlay.querySelector('#arSwitcherGrid');
-    const switchFileInput = overlay.querySelector('#arSwitchFileInput');
     const errorSheet = overlay.querySelector('#arErrorSheet');
     const errorTitle = overlay.querySelector('#arErrorTitle');
     const errorDesc = overlay.querySelector('#arErrorDesc');
@@ -1006,8 +1090,8 @@
         tipBanner.style.display = 'none';
       }
       glareTipTimer = setTimeout(() => {
-        if (!destroyed && !isTargetDetected && tipBanner) {
-          tipBanner.innerHTML = '💡 <strong>Tips:</strong> Miringkan sedikit kertas foto agar tidak memantulkan cahaya lampu. Bebas di posisi mana saja!';
+        if (!destroyed && !isTargetDetected && !isSwitchingQr && tipBanner) {
+          tipBanner.innerHTML = '💡 <strong>Tips:</strong> Miringkan sedikit kertas agar tidak silau. Mau scan foto cetak lain? Dekatkan sudut QR-nya sebentar agar otomatis terdeteksi!';
           tipBanner.style.display = 'block';
         }
       }, 6500);
@@ -1017,6 +1101,10 @@
     function cleanup() {
       destroyed = true;
       stopGlareTimer();
+      if (qrScanInterval) {
+        clearInterval(qrScanInterval);
+        qrScanInterval = null;
+      }
       if (onWinResize) {
         window.removeEventListener('resize', onWinResize);
         window.removeEventListener('orientationchange', onWinResize);
@@ -1076,116 +1164,6 @@
       openSessionAr(options);
     };
 
-    // Switch Target Photo Sheet ("Scan Foto Lain" dari galeri, pose satuan, atau galeri HP)
-    function renderSwitcherGrid() {
-      if (!switcherGrid) return;
-      const list = Array.isArray(alternateTargets) && alternateTargets.length > 0
-        ? alternateTargets
-        : [{ id: sessionId || 'current', label: activeTargetLabel || 'Foto Ini', stillSrc, arTargetUrl, poseImages, liveClips, mainLiveVideoSrc, boomerangSrc, template }];
-
-      const safeEsc = (str) => String(str || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      switcherGrid.innerHTML = list.map((item, idx) => {
-        const isCurrent = item.stillSrc === stillSrc;
-        return `
-          <button type="button" class="ar-switcher-item ${isCurrent ? 'active' : ''}" data-altidx="${idx}">
-            <img src="${safeEsc(item.stillSrc)}" alt="${safeEsc(item.label)}">
-            <span>${isCurrent ? '✓ ' : ''}${safeEsc(item.label || `Foto #${idx + 1}`)}</span>
-          </button>
-        `;
-      }).join('') + `
-        <button type="button" class="ar-switcher-upload" id="arBtnSwitchPickFile">
-          <span style="font-size: 22px;">➕</span>
-          <span>Foto Lain<br>dari HP</span>
-        </button>
-      `;
-
-      switcherGrid.querySelectorAll('.ar-switcher-item').forEach((btn) => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-altidx'), 10);
-          const chosen = list[idx];
-          if (!chosen || chosen.stillSrc === stillSrc) {
-            if (switchSheet) switchSheet.style.display = 'none';
-            return;
-          }
-          openSessionAr({
-            ...options,
-            sessionId: chosen.sessionId !== undefined ? chosen.sessionId : '',
-            stillSrc: chosen.stillSrc,
-            arTargetUrl: chosen.arTargetUrl || null,
-            poseImages: chosen.poseImages || [chosen.stillSrc],
-            liveClips: chosen.liveClips || [],
-            mainLiveVideoSrc: chosen.mainLiveVideoSrc || null,
-            boomerangSrc: chosen.boomerangSrc || null,
-            template: chosen.template !== undefined ? chosen.template : null,
-            activeTargetLabel: chosen.label || 'Foto Pilihan',
-            alternateTargets: list
-          });
-        };
-      });
-
-      const pickFileBtn = switcherGrid.querySelector('#arBtnSwitchPickFile');
-      if (pickFileBtn && switchFileInput) {
-        pickFileBtn.onclick = () => {
-          switchFileInput.value = '';
-          switchFileInput.click();
-        };
-      }
-    }
-
-    const btnSwitchTarget = overlay.querySelector('#arBtnSwitchTarget');
-    if (btnSwitchTarget) {
-      btnSwitchTarget.onclick = () => {
-        if (isRecording) return;
-        renderSwitcherGrid();
-        if (switchSheet) switchSheet.style.display = 'flex';
-      };
-    }
-    const btnCloseSwitch = overlay.querySelector('#arBtnCloseSwitch');
-    if (btnCloseSwitch) {
-      btnCloseSwitch.onclick = () => {
-        if (switchSheet) switchSheet.style.display = 'none';
-      };
-    }
-    if (switchFileInput) {
-      switchFileInput.onchange = () => {
-        const file = switchFileInput.files && switchFileInput.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          const dataUrl = ev && ev.target && ev.target.result;
-          if (!dataUrl) return;
-          openSessionAr({
-            ...options,
-            sessionId: '', // Foto lokal HP — jangan simpan ke cache server sesi
-            stillSrc: dataUrl,
-            arTargetUrl: null,
-            poseImages: [dataUrl],
-            liveClips: [],
-            mainLiveVideoSrc: null,
-            boomerangSrc: null,
-            template: null,
-            activeTargetLabel: 'Foto dari HP',
-            alternateTargets: [
-              ...(Array.isArray(alternateTargets) ? alternateTargets : []),
-              {
-                id: `local_${Date.now()}`,
-                sessionId: '',
-                label: 'Foto dari HP',
-                stillSrc: dataUrl,
-                arTargetUrl: null,
-                poseImages: [dataUrl],
-                liveClips: [],
-                mainLiveVideoSrc: null,
-                boomerangSrc: null,
-                template: null
-              }
-            ]
-          });
-        };
-        reader.readAsDataURL(file);
-      };
-    }
-
     // Mode switcher inside AR (Live Video vs Boomerang)
     overlay.querySelectorAll('.ar-mode-pill').forEach((btn) => {
       btn.onclick = () => {
@@ -1216,11 +1194,12 @@
       return;
     }
 
-    // Mulai unduh modul Three.js + MindAR Three secara paralel sejak awal agar hemat waktu 2-3 detik
+    // Mulai unduh modul Three.js + MindAR Three & QR scanner (non-blocking) secara paralel sejak awal
     const runtimeModsPromise = loadArRuntimeModules();
+    const qrEnginePromise = loadQrScannerEngine().catch(() => ({ barcodeDetector: null, jsQR: null }));
 
     // Load still photo + pose images + frame overlay in parallel while resolving .mind target
-    setLoadingProgress(15, 'Memuat foto cetak & bingkai...');
+    setLoadingProgress(15, switchedFromQr ? `Memuat foto & video dari ${eventName}...` : 'Memuat foto cetak & bingkai...');
     let stillImg;
     try {
       stillImg = await loadImageElement(stillSrc);
@@ -1239,10 +1218,13 @@
     );
     const keyedFramePromise = buildKeyedFrameCanvas(template, stillImg);
 
-    // Resolve .mind target (1. memory cache -> 2. server URL -> 3. compile on-demand + upload cache)
+    // Resolve .mind target (1. server URL cache -> 2. compiled Blob memory cache -> 3. server URL -> 4. compile on-demand)
     let resolvedTargetSrc = null;
     if (sessionId && sessionMemoryTargetCache.has(sessionId)) {
       resolvedTargetSrc = sessionMemoryTargetCache.get(sessionId);
+    } else if (sessionId && sessionMemoryTargetBlobCache.has(sessionId)) {
+      createdTargetBlobUrl = URL.createObjectURL(sessionMemoryTargetBlobCache.get(sessionId));
+      resolvedTargetSrc = createdTargetBlobUrl;
     } else if (arTargetUrl) {
       try {
         const headRes = await fetch(arTargetUrl, { method: 'HEAD' });
@@ -1262,6 +1244,9 @@
           }
         });
         if (destroyed) return;
+        if (sessionId && compiled.blob) {
+          sessionMemoryTargetBlobCache.set(sessionId, compiled.blob);
+        }
         createdTargetBlobUrl = URL.createObjectURL(compiled.blob);
         resolvedTargetSrc = createdTargetBlobUrl;
         // Cache to server in background so future scans are instant!
@@ -1477,6 +1462,7 @@
         });
         if (scannerGuide) scannerGuide.classList.add('hidden');
         if (!isRecording && statusPill && statusText) {
+          statusPill.classList.remove('switching');
           statusPill.classList.add('detected');
           statusText.textContent = '✨ Foto Hidup! Tekan 🔴 untuk rekam';
         }
@@ -1492,14 +1478,20 @@
         if (!isRecording) {
           if (scannerGuide) scannerGuide.classList.remove('hidden');
           if (statusPill && statusText) {
-            statusPill.classList.remove('detected');
+            statusPill.classList.remove('detected', 'switching');
             statusText.textContent = 'Arahkan kamera ke foto cetak Anda';
           }
           startGlareTimer();
         }
       };
 
-      setLoadingProgress(92, 'Meminta izin kamera...');
+      // Beri jeda singkat saat perpindahan otomatis lintas foto agar hardware kamera iOS sempat merilis stream sebelumnya
+      if (switchedFromQr) {
+        await new Promise((r) => setTimeout(r, 180));
+        if (destroyed) return;
+      }
+
+      setLoadingProgress(92, switchedFromQr ? 'Menyalakan kembali kamera AR...' : 'Meminta izin kamera...');
       await mindarThree.start();
       if (destroyed) {
         try { mindarThree.stop(); } catch (e) {}
@@ -1560,6 +1552,13 @@
         if (mindarThree.video.paused) {
           mindarThree.video.play().catch(() => {});
         }
+        if (isTargetDetected) {
+          ownedVideos.forEach((v) => {
+            if (v && v.paused) {
+              try { v.play().catch(() => {}); } catch (e) {}
+            }
+          });
+        }
       };
       overlay.addEventListener('touchstart', ensureCamPlaying, { passive: true });
       overlay.addEventListener('click', ensureCamPlaying);
@@ -1568,8 +1567,168 @@
       loadingSheet.style.display = 'none';
       scannerGuide.classList.remove('hidden');
       hudBottom.style.display = 'flex';
-      statusText.textContent = 'Arahkan kamera ke foto cetak Anda';
+      statusText.textContent = switchedFromQr
+        ? `✨ ${eventName} siap! Arahkan ke foto cetak`
+        : 'Arahkan kamera ke foto cetak Anda';
       startGlareTimer();
+
+      // Auto-Deteksi QR Lintas Event di latar belakang (berjalan otomatis saat belum terkunci pada foto cetak!)
+      // Memungkinkan tamu langsung scan Foto Cetak B (sesi lain / beda event di sistem Mafaza yang sama) tanpa keluar kamera AR!
+      async function handleDetectedQrToken(qrToken) {
+        if (destroyed || isSwitchingQr || isTargetDetected || isRecording) return;
+        if (!qrToken || activeQrTokens.has(qrToken)) return;
+
+        const lastFailAt = failedQrCooldownMap.get(qrToken);
+        if (lastFailAt && (Date.now() - lastFailAt) < 6000) return;
+
+        isSwitchingQr = true;
+        stopGlareTimer();
+        if (navigator.vibrate) {
+          try { navigator.vibrate(25); } catch (e) {}
+        }
+        if (statusPill && statusText) {
+          statusPill.classList.remove('detected');
+          statusPill.classList.add('switching');
+          statusText.textContent = '✨ Mendeteksi foto cetak lain...';
+        }
+
+        const restoreIdleStatus = () => {
+          isSwitchingQr = false;
+          if (!destroyed && !isTargetDetected && !isRecording && statusPill && statusText) {
+            statusPill.classList.remove('switching');
+            statusText.textContent = 'Arahkan kamera ke foto cetak Anda';
+            startGlareTimer();
+          }
+        };
+
+        try {
+          let payload = qrTokenDataCache.get(qrToken) || null;
+          if (!payload) {
+            const res = await fetch(`/api/gallery/g/${encodeURIComponent(qrToken)}`);
+            if (!res.ok) {
+              failedQrCooldownMap.set(qrToken, Date.now());
+              restoreIdleStatus();
+              return;
+            }
+            payload = await res.json();
+            if (payload && Array.isArray(payload.sessions) && payload.sessions.length > 0) {
+              qrTokenDataCache.set(qrToken, payload);
+            }
+          }
+          if (destroyed) return;
+
+          const nextOpts = buildArOptionsFromGalleryPayload(payload, qrToken, options);
+          if (!nextOpts) {
+            failedQrCooldownMap.set(qrToken, Date.now());
+            restoreIdleStatus();
+            return;
+          }
+
+          // Jika QR yang terbaca ternyata milik foto cetak yang SEDANG aktif saat ini, catat tokennya agar tidak restart
+          if (nextOpts.sessionId && sessionId && nextOpts.sessionId === sessionId) {
+            activeQrTokens.add(qrToken);
+            restoreIdleStatus();
+            return;
+          }
+
+          // Pindah otomatis ke Foto Cetak B (termasuk beda event!) di kamera AR yang sama!
+          openSessionAr(nextOpts);
+        } catch (err) {
+          failedQrCooldownMap.set(qrToken, Date.now());
+          restoreIdleStatus();
+        }
+      }
+
+      function startCrossEventQrScanner() {
+        const qrCanvas = document.createElement('canvas');
+        const qrCtx = qrCanvas.getContext('2d', { willReadFrequently: true });
+        let qrPassIdx = 0;
+
+        qrEnginePromise.then((engine) => {
+          if (destroyed || !engine || (!engine.barcodeDetector && !engine.jsQR)) return;
+
+          qrScanInterval = setInterval(async () => {
+            if (destroyed || qrScanBusy || isTargetDetected || isRecording || isSwitchingQr) return;
+            if (guideSheet && guideSheet.style.display === 'flex') return;
+            if (previewSheet && previewSheet.style.display === 'flex') return;
+
+            const camVid = mindarThree && mindarThree.video;
+            if (!camVid || camVid.readyState < 2 || !camVid.videoWidth || !camVid.videoHeight) return;
+
+            qrScanBusy = true;
+            try {
+              let detectedRaw = '';
+
+              if (engine.barcodeDetector) {
+                try {
+                  const codes = await engine.barcodeDetector.detect(camVid);
+                  if (Array.isArray(codes) && codes.length > 0) {
+                    for (const c of codes) {
+                      if (c && c.rawValue && parseMafazaGalleryTokenFromQr(c.rawValue)) {
+                        detectedRaw = c.rawValue;
+                        break;
+                      }
+                    }
+                  }
+                } catch (e) {}
+              } else if (engine.jsQR && qrCtx) {
+                const vw = camVid.videoWidth;
+                const vh = camVid.videoHeight;
+                const pass = qrPassIdx;
+                qrPassIdx = (qrPassIdx + 1) % 3;
+
+                let sx = 0, sy = 0, sw = vw, sh = vh;
+                let targetMax = 960;
+                if (pass === 1) {
+                  // Zona kanan-bawah tempat QR Mafaza tercetak pada kertas 4R/2x6 (diperbesar agar mudah terbaca)
+                  sx = Math.round(vw * 0.35);
+                  sy = Math.round(vh * 0.25);
+                  sw = Math.max(64, vw - sx);
+                  sh = Math.max(64, Math.round(vh * 0.70));
+                  targetMax = 760;
+                } else if (pass === 2) {
+                  // Zona tengah saat tamu mendekatkan sudut QR ke tengah lensa
+                  sx = Math.round(vw * 0.18);
+                  sy = Math.round(vh * 0.18);
+                  sw = Math.max(64, Math.round(vw * 0.64));
+                  sh = Math.max(64, Math.round(vh * 0.64));
+                  targetMax = 760;
+                }
+
+                const scale = pass === 0
+                  ? Math.min(1, targetMax / Math.max(sw, sh))
+                  : Math.min(1.5, targetMax / Math.max(sw, sh));
+                const cw = Math.max(120, Math.round(sw * scale));
+                const ch = Math.max(120, Math.round(sh * scale));
+
+                if (qrCanvas.width !== cw) qrCanvas.width = cw;
+                if (qrCanvas.height !== ch) qrCanvas.height = ch;
+                qrCtx.imageSmoothingEnabled = true;
+                qrCtx.drawImage(camVid, sx, sy, sw, sh, 0, 0, cw, ch);
+
+                const imgData = qrCtx.getImageData(0, 0, cw, ch);
+                const decoded = engine.jsQR(imgData.data, cw, ch, { inversionAttempts: 'dontInvert' });
+                if (decoded && decoded.data) {
+                  detectedRaw = decoded.data;
+                }
+              }
+
+              if (detectedRaw) {
+                const parsed = parseMafazaGalleryTokenFromQr(detectedRaw);
+                if (parsed && parsed.token) {
+                  await handleDetectedQrToken(parsed.token);
+                }
+              }
+            } catch (e) {
+              // Abaikan error scan satu frame, lanjut tick berikutnya
+            } finally {
+              qrScanBusy = false;
+            }
+          }, 340);
+        });
+      }
+
+      startCrossEventQrScanner();
 
       // Composite recorder helper (draws rear camera + WebGL 3D overlay identically aligned!)
       function drawCompositeRecordFrame() {
@@ -1867,6 +2026,8 @@
     openSessionAr,
     close: closeActiveAr,
     compileTargetFromImageSource,
-    uploadCompiledTargetToServer
+    uploadCompiledTargetToServer,
+    parseMafazaGalleryTokenFromQr,
+    buildArOptionsFromGalleryPayload
   };
 })();

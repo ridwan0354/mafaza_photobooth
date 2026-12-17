@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import express from 'express';
 
 import { initDatabase, db } from '../src/db/database.js';
@@ -142,7 +143,7 @@ test('AR Living Print frontend modules, Customer-Friendly Gallery UX, Kiosk QR &
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
 
-  // AR Engine capabilities: MindAR compiler, Three.js CanvasTexture, Record + Share, Motion fallback
+  // AR Engine capabilities: MindAR compiler, Three.js CanvasTexture, Record + Share, Motion fallback, Cross-event Auto-QR
   assert.match(arJs, /window\.MafazaArLivingPrint\s*=/);
   assert.match(arJs, /compileTargetFromImageSource/);
   assert.match(arJs, /MindARThree/);
@@ -150,6 +151,9 @@ test('AR Living Print frontend modules, Customer-Friendly Gallery UX, Kiosk QR &
   assert.match(arJs, /MediaRecorder/);
   assert.match(arJs, /arBtnShareRec/);
   assert.match(arJs, /Magic Living Motion fallback/);
+  assert.match(arJs, /parseMafazaGalleryTokenFromQr/);
+  assert.match(arJs, /startCrossEventQrScanner/);
+  assert.doesNotMatch(arJs, /arBtnSwitchTarget|arSwitchSheet|Scan Foto Cetak Lain/);
 
   // Gallery UX: importmap, prominent labeled AR CTA, 3-step quick guide, 1-tap Live Video autoplay
   assert.match(galleryHtml, /type="importmap"/);
@@ -237,4 +241,69 @@ test('Guest Gallery eventTemplates strictly scopes frames per event without cros
     db.prepare('DELETE FROM templates WHERE id IN (?, ?, ?)').run(tplA1, tplA2, tplB1);
     db.prepare('DELETE FROM events WHERE id IN (?, ?)').run(evA, evB);
   }
+});
+
+test('AR cross-event QR auto-detector parses Mafaza print QRs accurately and builds Event B AR options', () => {
+  const arJs = fs.readFileSync(path.join(process.cwd(), 'public/js/ar-living-print.js'), 'utf8');
+  const sandbox = {
+    window: { location: { hostname: 'mafaza.galipatsistem.com' } },
+    URL,
+    console
+  };
+  vm.runInNewContext(arJs, sandbox);
+  const { parseMafazaGalleryTokenFromQr, buildArOptionsFromGalleryPayload } = sandbox.window.MafazaArLivingPrint;
+
+  assert.equal(typeof parseMafazaGalleryTokenFromQr, 'function');
+  assert.equal(typeof buildArOptionsFromGalleryPayload, 'function');
+
+  // Valid Mafaza guest/session QRs across events
+  assert.deepEqual(
+    { ...parseMafazaGalleryTokenFromQr('https://mafaza.galipatsistem.com/gallery/g/gst_a1b2c3d4e5f60718', 'mafaza.galipatsistem.com') },
+    { token: 'gst_a1b2c3d4e5f60718', kind: 'guest' }
+  );
+  assert.deepEqual(
+    { ...parseMafazaGalleryTokenFromQr('/gallery/s/sess_event_b_99', 'mafaza.galipatsistem.com') },
+    { token: 'sess_event_b_99', kind: 'session' }
+  );
+  assert.deepEqual(
+    { ...parseMafazaGalleryTokenFromQr('https://mafaza.galipatsistem.com/gallery.html?token=gst_ff00112233445566', 'mafaza.galipatsistem.com') },
+    { token: 'gst_ff00112233445566', kind: 'guest' }
+  );
+
+  // Event-wide QR & external non-Mafaza QRs must be ignored
+  assert.equal(parseMafazaGalleryTokenFromQr('https://mafaza.galipatsistem.com/gallery/e/event_glowpark_01', 'mafaza.galipatsistem.com'), null);
+  assert.equal(parseMafazaGalleryTokenFromQr('https://instagram.com/mafaza.moments', 'mafaza.galipatsistem.com'), null);
+  assert.equal(parseMafazaGalleryTokenFromQr('00020101021126610014ID.CO.QRIS', 'mafaza.galipatsistem.com'), null);
+
+  // Building AR options from Event B gallery payload preserves Event B frame, video & target
+  const payloadEventB = {
+    guestPass: {
+      token: 'gst_event_b_1234',
+      eventId: 'event_funderland',
+      eventName: 'Funderland Indonesia',
+      template: { id: 'tpl_funderland', imageUrl: '/uploads/funderland_frame.png', width: 1800, height: 1200, slots: [] }
+    },
+    sessions: [{
+      id: 'sess_funderland_01',
+      arTargetUrl: '/uploads/target_funderland_01.mind',
+      template: { id: 'tpl_funderland', imageUrl: '/uploads/funderland_frame.png', width: 1800, height: 1200, slots: [{ id: 's1', pose_index: 1, x: 100, y: 100, width: 1600, height: 1000 }] },
+      media: [
+        { type: 'final_photo', variant: 'print_hires', filePath: '/uploads/funderland_final.jpg' },
+        { type: 'raw_capture', variant: 'pose_1', filePath: '/uploads/funderland_pose1.jpg' },
+        { type: 'live_clip', variant: 'pose_1', filePath: '/uploads/funderland_live1.mp4' }
+      ]
+    }]
+  };
+
+  const nextOpts = buildArOptionsFromGalleryPayload(payloadEventB, 'gst_event_b_1234', { eventName: 'GlowPark Indonesia' });
+  assert.ok(nextOpts);
+  assert.equal(nextOpts.sessionId, 'sess_funderland_01');
+  assert.equal(nextOpts.eventName, 'Funderland Indonesia');
+  assert.equal(nextOpts.stillSrc, '/uploads/funderland_final.jpg');
+  assert.equal(nextOpts.arTargetUrl, '/uploads/target_funderland_01.mind');
+  assert.equal(nextOpts.mainLiveVideoSrc, '/uploads/funderland_live1.mp4');
+  assert.equal(nextOpts.liveClips.length, 1);
+  assert.equal(nextOpts.poseImages[0], '/uploads/funderland_pose1.jpg');
+  assert.equal(nextOpts.activeQrToken, 'gst_event_b_1234');
+  assert.equal(nextOpts.switchedFromQr, true);
 });
