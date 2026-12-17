@@ -23,7 +23,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;0,9..144,800;1,9..144,600;1,9..144,700&family=Great+Vibes&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
   <!-- Custom Landing Page Stylesheet -->
-  <link rel="stylesheet" href="/css/landing.css?v=3.7">
+  <link rel="stylesheet" href="/css/landing.css?v=3.8">
 </head>
 <body>
 
@@ -56,6 +56,7 @@
       <ul class="nav-links" id="navLinks">
         <li><a href="#paket-photobooth" class="nav-link-item">Paket Photobooth</a></li>
         <li><a href="#digital-guestbook" class="nav-link-item">Digital Guestbook</a></li>
+        <li><a href="#ar-print-bergerak" class="nav-link-item">Print Bergerak AR <span class="nav-badge-hot">Baru</span></a></li>
         <li><a href="#fasilitas" class="nav-link-item">Fasilitas</a></li>
         <li><a href="#pilihan-frame" class="nav-link-item">Pilihan Frame</a></li>
         <li><a href="#simulasi-harga" class="nav-link-item">Kalkulator Biaya <span class="nav-badge-hot">Promo</span></a></li>
@@ -96,6 +97,9 @@
           </div>
           <div class="feature-chip">
             <span>📱</span> <strong>Free Soft File QR Code</strong>
+          </div>
+          <div class="feature-chip feature-chip-ar">
+            <span>✨</span> <strong>Print Bisa Bergerak (AR)</strong>
           </div>
           <div class="feature-chip">
             <span>🎨</span> <strong>Free Custom Frame</strong>
@@ -544,6 +548,102 @@
     <!-- Official PL Footnote -->
     <div class="included-footer-note">
       <span class="note-icon">📣</span> <span>Tersedia sesuai paket pilihan.</span> <span class="note-heart">♡</span>
+    </div>
+  </section>
+
+  <!-- 8B. NEW FEATURE SHOWCASE: AR Living Print (Foto Cetak Bisa Bergerak!) -->
+  <section class="section-wrapper ar-showcase-section" id="ar-print-bergerak">
+    <div class="ar-showcase-inner">
+      <!-- Left: Interactive Phone + Print AR Visual Demo -->
+      <div class="ar-demo-stage-col">
+        <div class="ar-demo-stage" id="landingArDemoStage" data-ar-active="true">
+          <!-- Background physical printed strip behind phone -->
+          <div class="ar-demo-print-card" aria-hidden="true">
+            <img src="/assets/pl/frame_strip4.jpg" alt="Hasil Print Photobooth Mafaza" loading="lazy">
+            <span class="ar-demo-print-tag">🖨️ Kertas Foto Cetak</span>
+          </div>
+
+          <!-- Interactive Smartphone Mockup scanning the print -->
+          <div class="ar-demo-phone">
+            <div class="ar-demo-phone-notch"></div>
+            <div class="ar-demo-phone-screen">
+              <div class="ar-demo-hud-pill" id="landingArDemoPill">
+                <span class="ar-demo-dot"></span>
+                <span id="landingArDemoPillText">✨ Foto Hidup &amp; Bergerak!</span>
+              </div>
+
+              <div class="ar-demo-live-window">
+                <img src="/assets/pl/frame_strip4.jpg" alt="Simulasi AR Foto Bergerak Mafaza" class="ar-demo-moving-photo" id="landingArDemoImg" loading="lazy">
+                <div class="ar-demo-magic-shimmer" aria-hidden="true"></div>
+                <div class="ar-demo-corner tl"></div>
+                <div class="ar-demo-corner tr"></div>
+                <div class="ar-demo-corner bl"></div>
+                <div class="ar-demo-corner br"></div>
+              </div>
+
+              <div class="ar-demo-bottom-bar">
+                <span class="ar-demo-rec-badge">● LIVE AR</span>
+                <button type="button" class="ar-demo-rec-dot" id="landingArDemoToggleBtn" onclick="toggleLandingArDemo()" title="Klik untuk ganti tampilan biasa vs AR bergerak" aria-label="Toggle Simulasi AR">
+                  <span></span>
+                </button>
+                <span class="ar-demo-share-badge">📲 Share</span>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" class="ar-demo-switch-btn" id="landingArDemoSwitchText" onclick="toggleLandingArDemo()">
+            🪄 Mode AR Aktif — Klik untuk Bandingkan Foto Diam
+          </button>
+        </div>
+      </div>
+
+      <!-- Right: Crystal-Clear 3-Step Customer Explanation -->
+      <div class="ar-demo-content-col">
+        <div class="ar-kicker-badge">
+          <span>✨</span> FITUR BARU • TANPA INSTALL APLIKASI
+        </div>
+        <h2 class="ar-showcase-title">
+          Hasil Print Bisa <span class="text-highlight">Bergerak</span> Kayak di Film Harry Potter!
+        </h2>
+        <p class="ar-showcase-desc">
+          Bukan cuma Polaroid — <strong>semua hasil print photobooth</strong> (Strip 4 Pose, 2-Shot, 4R, sampai Landscape) bisa langsung hidup saat diarahkan kamera HP tamu. Otomatis jadi momen paling seru &amp; viral di IG Story!
+        </p>
+
+        <div class="ar-steps-grid">
+          <div class="ar-step-card">
+            <div class="ar-step-circle">1</div>
+            <div>
+              <h3>Scan QR di Foto Cetak</h3>
+              <p>Tamu cukup scan QR Code untuk buka galeri foto di browser HP — tanpa download aplikasi apa pun.</p>
+            </div>
+          </div>
+          <div class="ar-step-card">
+            <div class="ar-step-circle">2</div>
+            <div>
+              <h3>1 Klik, Arahkan Kamera ke Foto</h3>
+              <p>Tekan tombol <strong>"Hidupkan Foto Cetak (AR)"</strong> lalu arahkan kamera ke kertas foto — foto langsung bergerak!</p>
+            </div>
+          </div>
+          <div class="ar-step-card">
+            <div class="ar-step-circle">3</div>
+            <div>
+              <h3>Rekam &amp; Share ke IG Story / TikTok</h3>
+              <p>Sudah ada tombol rekam 🔴 langsung di layar kamera AR. Sekali klik langsung simpan atau bagikan ke sosmed!</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="ar-free-highlight">
+          <span>🎁</span>
+          <div><strong>Sudah Termasuk GRATIS!</strong> Tanpa biaya tambahan &amp; berlaku untuk semua ukuran cetak di sistem MAFAZA.</div>
+        </div>
+
+        <div class="ar-showcase-cta">
+          <a href="https://wa.me/6281803300354?text=Halo%20Admin%20MAFAZA%2C%20saya%20tertarik%20banget%20sama%20paket%20Photobooth%20yang%20ada%20fitur%20Print%20Bisa%20Bergerak%20(AR)!%20Boleh%20cek%20slot%20tanggal%20acara%20saya%3F" target="_blank" rel="noopener" class="btn-cta btn-cta-pink">
+            <span>💬</span> Booking Paket + Fitur AR Sekarang ➔
+          </a>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -1037,7 +1137,18 @@
           <span class="faq-chevron">▼</span>
         </button>
         <div class="faq-answer-body">
-          Sangat mudah dan instan! Setiap foto yang dicetak dilengkapi dengan barcode QR unik. Tamu cukup mengarahkan kamera smartphone mereka ke barcode tersebut, dan foto resolusi tinggi langsung tersimpan di galeri HP detik itu juga.
+          Sangat mudah dan instan! Setiap foto yang dicetak dilengkapi dengan barcode QR unik. Tamu cukup mengarahkan kamera smartphone mereka ke barcode tersebut, dan foto resolusi tinggi, Live Photo, serta Boomerang langsung siap disimpan di galeri HP detik itu juga.
+        </div>
+      </div>
+
+      <!-- Q5B: AR Living Print -->
+      <div class="faq-item">
+        <button type="button" class="faq-question-btn">
+          <span>Bagaimana cara kerja fitur Foto Cetak Bisa Bergerak (AR)? Apakah perlu install aplikasi?</span>
+          <span class="faq-chevron">▼</span>
+        </button>
+        <div class="faq-answer-body">
+          <strong>Tidak perlu install aplikasi sama sekali!</strong> Setelah tamu scan QR dan membuka halaman galeri foto mereka, cukup ketuk tombol besar <strong>"Hidupkan Foto Cetak (AR)"</strong>, lalu arahkan kamera HP ke kertas hasil cetakan. Foto di kertas akan otomatis hidup &amp; bergerak persis di layar HP, lengkap dengan tombol rekam 🔴 untuk langsung dibagikan ke Instagram Story, TikTok, atau WhatsApp!
         </div>
       </div>
 
@@ -1150,6 +1261,25 @@
   </div>
 
   <!-- Scripts -->
+  <script>
+    function toggleLandingArDemo() {
+      const stage = document.getElementById('landingArDemoStage');
+      const pill = document.getElementById('landingArDemoPill');
+      const pillText = document.getElementById('landingArDemoPillText');
+      const switchBtn = document.getElementById('landingArDemoSwitchText');
+      if (!stage) return;
+      const isActive = stage.getAttribute('data-ar-active') === 'true';
+      const next = !isActive;
+      stage.setAttribute('data-ar-active', next ? 'true' : 'false');
+      if (pill) pill.classList.toggle('is-idle', !next);
+      if (pillText) pillText.textContent = next ? '✨ Foto Hidup & Bergerak!' : '📷 Foto Cetak Biasa (Diam)';
+      if (switchBtn) {
+        switchBtn.textContent = next
+          ? '🪄 Mode AR Aktif — Klik untuk Bandingkan Foto Diam'
+          : '✨ Klik untuk Hidupkan Simulasi Foto Bergerak (AR)';
+      }
+    }
+  </script>
   <script src="/js/landing.js?v=2.3"></script>
 </body>
 </html>

@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import express from 'express';
+
+import { initDatabase, db } from '../src/db/database.js';
+import { apiRouter } from '../src/routes/api.js';
+import { getGuestGalleryData, getEventGalleryData, createGuestPassRecordSync } from '../src/services/qr.js';
+
+initDatabase();
+
+function createTestServer() {
+  const app = express();
+  app.use(express.json({ limit: '10mb' }));
+  app.use('/api', apiRouter);
+  return new Promise((resolve) => {
+    const server = http.createServer(app);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+test('Backend AR target (.mind) cache endpoint, gallery exposure, ZIP exclusion & stale invalidation work end-to-end', async () => {
+  const { server, baseUrl } = await createTestServer();
+  const uploadDir = path.join(process.cwd(), 'public/uploads');
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const sessionId = `sess_ar_test_${suffix}`;
+  const createdFiles = [];
+
+  try {
+    const ev = db.prepare('SELECT id, tenant_id FROM events ORDER BY created_at DESC LIMIT 1').get();
+    assert.ok(ev, 'Seed event should exist');
+
+    const pass = createGuestPassRecordSync(ev.tenant_id, ev.id, 'booth_test');
+    db.prepare(`
+      INSERT INTO photo_sessions (id, tenant_id, event_id, guest_pass_id, mode, status)
+      VALUES (?, ?, ?, ?, 'strip', 'completed')
+    `).run(sessionId, ev.tenant_id, ev.id, pass.id);
+
+    // Create a minimal valid JPEG final_photo for the session
+    const photoFile = `test_ar_photo_${suffix}.jpg`;
+    const photoAbs = path.join(uploadDir, photoFile);
+    const fakeJpg = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9]);
+    fs.writeFileSync(photoAbs, fakeJpg);
+    createdFiles.push(photoAbs);
+
+    db.prepare(`
+      INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+      VALUES (?, ?, ?, ?, 'final_photo', 'print_hires', ?, ?, 'ready')
+    `).run(`asset_ar_fp_${suffix}`, ev.tenant_id, ev.id, sessionId, `/uploads/${photoFile}`, fakeJpg.length);
+
+    // 1. Before upload, GET ar-target should return 404
+    const getBefore = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`);
+    assert.equal(getBefore.status, 404);
+
+    // 2. Reject tiny invalid .mind payload (< 64 bytes)
+    const badForm = new FormData();
+    badForm.append('arTarget', new Blob([Buffer.alloc(16, 1)], { type: 'application/octet-stream' }), 'bad.mind');
+    const badRes = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`, { method: 'POST', body: badForm });
+    assert.equal(badRes.status, 400);
+
+    // 3. Upload valid .mind payload
+    const mindBytes = Buffer.alloc(512, 0x4D);
+    const okForm = new FormData();
+    okForm.append('arTarget', new Blob([mindBytes], { type: 'application/octet-stream' }), `target_${sessionId}.mind`);
+    const postRes = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`, { method: 'POST', body: okForm });
+    assert.equal(postRes.status, 200);
+    const postJson = await postRes.json();
+    assert.equal(postJson.success, true);
+    assert.equal(postJson.cached, false);
+    assert.match(postJson.arTargetUrl, /^\/uploads\/.+\.mind$/);
+    const firstMindAbs = path.join(uploadDir, path.basename(postJson.arTargetUrl));
+    createdFiles.push(firstMindAbs);
+    assert.equal(fs.existsSync(firstMindAbs), true);
+
+    // 4. Second POST without force should return cached=true with same URL
+    const dupForm = new FormData();
+    dupForm.append('arTarget', new Blob([Buffer.alloc(512, 0x4E)], { type: 'application/octet-stream' }), `dup_${sessionId}.mind`);
+    const dupRes = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`, { method: 'POST', body: dupForm });
+    assert.equal(dupRes.status, 200);
+    const dupJson = await dupRes.json();
+    assert.equal(dupJson.cached, true);
+    assert.equal(dupJson.arTargetUrl, postJson.arTargetUrl);
+
+    // 5. GET ar-target now returns 200 with URL
+    const getAfter = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target`);
+    assert.equal(getAfter.status, 200);
+    const getJson = await getAfter.json();
+    assert.equal(getJson.arTargetUrl, postJson.arTargetUrl);
+
+    // 6. Guest gallery & Event gallery expose arTargetUrl cleanly and exclude ar_target from media array
+    const guestData = getGuestGalleryData(pass.token_plain);
+    assert.ok(guestData && guestData.sessions.length === 1);
+    assert.equal(guestData.sessions[0].arTargetUrl, postJson.arTargetUrl);
+    assert.equal(guestData.sessions[0].media.some((m) => m.type === 'ar_target'), false);
+
+    const eventData = getEventGalleryData(ev.id, { page: 1, limit: 50 });
+    const evSess = eventData.sessions.find((s) => s.id === sessionId);
+    assert.ok(evSess, 'Session should appear in event gallery');
+    assert.equal(evSess.arTargetUrl, postJson.arTargetUrl);
+    assert.equal(evSess.media.some((m) => m.type === 'ar_target'), false);
+
+    // 7. Session ZIP archive must NOT include .mind files
+    const zipRes = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/zip`);
+    assert.equal(zipRes.status, 200);
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+    assert.equal(zipBuf.includes('.mind'), false, 'ZIP archive must exclude .mind technical files');
+
+    // 8. Force replace works and removes old .mind file
+    const forceForm = new FormData();
+    forceForm.append('arTarget', new Blob([Buffer.alloc(600, 0x50)], { type: 'application/octet-stream' }), `force_${sessionId}.mind`);
+    const forceRes = await fetch(`${baseUrl}/api/gallery/s/${sessionId}/ar-target?force=1`, { method: 'POST', body: forceForm });
+    assert.equal(forceRes.status, 200);
+    const forceJson = await forceRes.json();
+    assert.equal(forceJson.cached, false);
+    assert.notEqual(forceJson.arTargetUrl, postJson.arTargetUrl);
+    const secondMindAbs = path.join(uploadDir, path.basename(forceJson.arTargetUrl));
+    createdFiles.push(secondMindAbs);
+    assert.equal(fs.existsSync(secondMindAbs), true);
+  } finally {
+    await new Promise((r) => server.close(r));
+    db.prepare('DELETE FROM media_assets WHERE photo_session_id = ?').run(sessionId);
+    db.prepare('DELETE FROM photo_sessions WHERE id = ?').run(sessionId);
+    db.prepare("DELETE FROM guest_passes WHERE issued_via = 'booth_test' AND id NOT IN (SELECT COALESCE(guest_pass_id,'') FROM photo_sessions)").run();
+    for (const f of createdFiles) {
+      try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (e) {}
+    }
+  }
+});
+
+test('AR Living Print frontend modules, Customer-Friendly Gallery UX, Kiosk QR & Landing Page Showcase are wired cleanly', () => {
+  const root = process.cwd();
+  const arJs = fs.readFileSync(path.join(root, 'public/js/ar-living-print.js'), 'utf8');
+  const galleryHtml = fs.readFileSync(path.join(root, 'public/gallery.html'), 'utf8');
+  const kioskHtml = fs.readFileSync(path.join(root, 'public/kiosk.html'), 'utf8');
+  const kioskJs = fs.readFileSync(path.join(root, 'public/js/kiosk.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  const swJs = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+
+  // AR Engine capabilities: MindAR compiler, Three.js CanvasTexture, Record + Share, Motion fallback
+  assert.match(arJs, /window\.MafazaArLivingPrint\s*=/);
+  assert.match(arJs, /compileTargetFromImageSource/);
+  assert.match(arJs, /MindARThree/);
+  assert.match(arJs, /CanvasTexture/);
+  assert.match(arJs, /MediaRecorder/);
+  assert.match(arJs, /arBtnShareRec/);
+  assert.match(arJs, /Magic Living Motion fallback/);
+
+  // Gallery UX: importmap, prominent labeled AR CTA, 3-step quick guide, 1-tap Live Video autoplay
+  assert.match(galleryHtml, /type="importmap"/);
+  assert.match(galleryHtml, /ar-living-print\.js/);
+  assert.match(galleryHtml, /btn-ar-magic/);
+  assert.match(galleryHtml, /Hidupkan Foto Cetak \(AR\)/);
+  assert.match(galleryHtml, /galleryQuickGuideCard/);
+  assert.match(galleryHtml, /launchSessionAr/);
+
+  // Kiosk QR & background pre-compile
+  assert.match(kioskHtml, /ar-living-print\.js/);
+  assert.match(kioskHtml, /Print Bergerak/);
+  assert.match(kioskJs, /precompileAndCacheArTarget/);
+
+  // Landing Page showcase & FAQ
+  assert.match(indexHtml, /id="ar-print-bergerak"/);
+  assert.match(indexHtml, /toggleLandingArDemo/);
+  assert.match(indexHtml, /Print Bisa Bergerak \(AR\)/);
+
+  // Service Worker pre-caches AR module
+  assert.match(swJs, /\/js\/ar-living-print\.js/);
+});

@@ -2872,3 +2872,374 @@ body {
     padding: 5px 8px !important;
   }
 }
+
+/* =========================================================================
+   AR LIVING PRINT SHOWCASE SECTION (PRINT BISA BERGERAK)
+   ========================================================================= */
+.feature-chip-ar {
+  background: linear-gradient(135deg, #FFF0ED 0%, #FFE4DE 100%) !important;
+  border-color: #E6786B !important;
+  color: #9A3226 !important;
+}
+
+.ar-showcase-section {
+  background: linear-gradient(180deg, #FFFDF9 0%, #FDF2E9 55%, #FFF9F3 100%);
+  position: relative;
+  overflow: hidden;
+}
+
+.ar-showcase-inner {
+  max-width: 1160px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(300px, 460px) 1fr;
+  gap: 48px;
+  align-items: center;
+}
+
+.ar-demo-stage-col {
+  display: flex;
+  justify-content: center;
+}
+
+.ar-demo-stage {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  padding: 20px 12px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ar-demo-print-card {
+  position: absolute;
+  top: 32px;
+  right: 8px;
+  width: 148px;
+  background: #ffffff;
+  padding: 8px 8px 26px 8px;
+  border-radius: 14px;
+  border: 2px solid #EAD8C7;
+  box-shadow: 0 18px 36px rgba(56, 30, 17, 0.16);
+  transform: rotate(9deg);
+  z-index: 1;
+}
+
+.ar-demo-print-card img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+}
+
+.ar-demo-print-tag {
+  position: absolute;
+  bottom: 6px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  color: #7B482E;
+}
+
+.ar-demo-phone {
+  position: relative;
+  z-index: 2;
+  width: 242px;
+  background: #1B120E;
+  border-radius: 36px;
+  padding: 11px;
+  border: 3px solid #452F23;
+  box-shadow: 0 26px 54px rgba(56, 30, 17, 0.28), 0 0 0 6px rgba(230, 120, 107, 0.14);
+  margin-right: 42px;
+}
+
+.ar-demo-phone-notch {
+  width: 78px;
+  height: 16px;
+  background: #1B120E;
+  border-radius: 999px;
+  position: absolute;
+  top: 17px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+}
+
+.ar-demo-phone-screen {
+  position: relative;
+  background: radial-gradient(circle at 50% 45%, #4A3529 0%, #1F1510 100%);
+  border-radius: 26px;
+  padding: 38px 14px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.ar-demo-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(22, 138, 92, 0.92);
+  border: 1px solid rgba(167, 243, 208, 0.8);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  transition: background 0.25s;
+}
+
+.ar-demo-hud-pill.is-idle {
+  background: rgba(56, 30, 17, 0.85);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.ar-demo-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6EE7B7;
+  animation: landingArPulse 1.3s ease-in-out infinite;
+}
+
+@keyframes landingArPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.75); }
+}
+
+.ar-demo-live-window {
+  position: relative;
+  width: 156px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fff;
+  padding: 5px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48), 0 0 0 2px rgba(255, 214, 112, 0.72);
+}
+
+.ar-demo-moving-photo {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+  transition: transform 0.3s ease;
+}
+
+.ar-demo-stage[data-ar-active="true"] .ar-demo-moving-photo {
+  animation: landingArAlive 3.2s ease-in-out infinite;
+}
+
+@keyframes landingArAlive {
+  0%, 100% { transform: scale(1.0) translate(0, 0) rotate(0deg); filter: brightness(1.02); }
+  35% { transform: scale(1.07) translate(-2px, -3px) rotate(-0.8deg); filter: brightness(1.07); }
+  70% { transform: scale(1.05) translate(2px, 2px) rotate(0.8deg); filter: brightness(1.04); }
+}
+
+.ar-demo-magic-shimmer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(120deg, transparent 25%, rgba(255, 250, 230, 0.36) 50%, transparent 75%);
+  transform: translateX(-110%);
+}
+
+.ar-demo-stage[data-ar-active="true"] .ar-demo-magic-shimmer {
+  animation: landingArShimmer 2.8s ease-in-out infinite;
+}
+
+@keyframes landingArShimmer {
+  0% { transform: translateX(-110%); }
+  65%, 100% { transform: translateX(120%); }
+}
+
+.ar-demo-corner {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 2.5px solid #FFD670;
+  pointer-events: none;
+}
+.ar-demo-corner.tl { top: 4px; left: 4px; border-right: none; border-bottom: none; border-radius: 6px 0 0 0; }
+.ar-demo-corner.tr { top: 4px; right: 4px; border-left: none; border-bottom: none; border-radius: 0 6px 0 0; }
+.ar-demo-corner.bl { bottom: 4px; left: 4px; border-right: none; border-top: none; border-radius: 0 0 0 6px; }
+.ar-demo-corner.br { bottom: 4px; right: 4px; border-left: none; border-top: none; border-radius: 0 0 6px 0; }
+
+.ar-demo-bottom-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+
+.ar-demo-rec-badge,
+.ar-demo-share-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.14);
+  padding: 4px 8px;
+  border-radius: 999px;
+}
+
+.ar-demo-rec-dot {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2.5px solid #fff;
+  background: rgba(255, 255, 255, 0.14);
+  padding: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ar-demo-rec-dot span {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #EF4444;
+  display: block;
+}
+
+.ar-demo-switch-btn {
+  margin-top: 16px;
+  background: #FFFBF5;
+  border: 1.5px solid #EAD8C7;
+  color: #7B482E;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 8px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(123, 72, 46, 0.1);
+  transition: all 0.2s;
+}
+
+.ar-demo-switch-btn:hover {
+  border-color: #E6786B;
+  color: #D46052;
+  transform: translateY(-1px);
+}
+
+.ar-kicker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(230, 120, 107, 0.14);
+  color: #C85042;
+  border: 1.5px solid rgba(230, 120, 107, 0.45);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  margin-bottom: 12px;
+}
+
+.ar-showcase-title {
+  font-family: 'Fraunces', serif;
+  font-size: clamp(28px, 3.6vw, 40px);
+  line-height: 1.18;
+  color: #381E11;
+  font-weight: 800;
+  margin-bottom: 12px;
+}
+
+.ar-showcase-desc {
+  font-size: 15px;
+  line-height: 1.65;
+  color: #6B5246;
+  margin-bottom: 22px;
+}
+
+.ar-steps-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.ar-step-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  background: #FFFBF5;
+  border: 1.5px solid #EAD8C7;
+  border-radius: 18px;
+  padding: 13px 16px;
+  box-shadow: 0 6px 18px rgba(123, 72, 46, 0.06);
+}
+
+.ar-step-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #E6786B, #D4A754);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.ar-step-card h3 {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #381E11;
+  margin: 0 0 3px 0;
+}
+
+.ar-step-card p {
+  font-size: 13px;
+  line-height: 1.48;
+  color: #7D6457;
+  margin: 0;
+}
+
+.ar-free-highlight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: linear-gradient(135deg, rgba(212, 167, 84, 0.18), rgba(230, 120, 107, 0.14));
+  border: 1.5px dashed #D4A754;
+  border-radius: 16px;
+  padding: 12px 15px;
+  font-size: 13px;
+  color: #5C3A28;
+  margin-bottom: 20px;
+}
+
+.ar-free-highlight span {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.ar-showcase-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .ar-showcase-inner {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .ar-demo-phone {
+    margin-right: 24px;
+  }
+  .ar-demo-print-card {
+    right: 0;
+    width: 130px;
+  }
+}

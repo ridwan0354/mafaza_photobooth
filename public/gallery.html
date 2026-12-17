@@ -10,6 +10,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;0,9..144,800;1,9..144,600;1,9..144,700&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+        "mindar-image": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image.prod.js",
+        "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+      }
+    }
+  </script>
   <style>
     /* Warm Playful Retro Palette & Overrides */
     :root {
@@ -576,6 +586,254 @@
       background: #fff;
       border-color: var(--caramel-brown);
     }
+
+    /* Customer-Friendly Quick Guide Strip */
+    .quick-guide-card {
+      background: #FFFBF5;
+      border: 2px solid var(--border-soft);
+      border-radius: 22px;
+      padding: 14px 18px;
+      margin-bottom: 22px;
+      box-shadow: var(--shadow-warm);
+    }
+    .quick-guide-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .quick-guide-title {
+      font-family: var(--font-heading);
+      font-size: 14.5px;
+      font-weight: 800;
+      color: var(--caramel-brown);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .quick-guide-steps {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .quick-guide-step {
+      background: var(--cream-bg);
+      border: 1.5px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 10px 11px;
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      font-size: 12px;
+      line-height: 1.38;
+      color: var(--dark-roast);
+    }
+    .quick-guide-step-ico {
+      width: 28px;
+      height: 28px;
+      border-radius: 10px;
+      background: #fff;
+      border: 1.5px solid var(--border-soft);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+    .quick-guide-step strong {
+      display: block;
+      font-size: 12px;
+      color: var(--caramel-brown);
+      margin-bottom: 1px;
+    }
+    .quick-guide-step span {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    @media (max-width: 680px) {
+      .gallery-top-bar {
+        padding: 10px 14px;
+      }
+      #tenantBrandName {
+        display: none;
+      }
+      .gallery-header-pop {
+        padding: 26px 16px 52px 16px;
+      }
+      .gallery-header-pop h1 {
+        font-size: 26px;
+      }
+      .gallery-main-wrap {
+        padding: 0 12px;
+      }
+      .session-grid {
+        padding: 16px;
+        gap: 18px;
+      }
+      .quick-guide-steps {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+    }
+
+    /* Prominent Unmissable AR Living Print CTA Button */
+    .btn-ar-magic {
+      width: 100%;
+      margin-top: 12px;
+      padding: 13px 16px;
+      border-radius: 18px;
+      border: 2px solid #C85E51;
+      background: linear-gradient(135deg, #E6786B 0%, #D46052 55%, #B84A3E 100%);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      cursor: pointer;
+      box-shadow: 0 10px 24px rgba(212, 96, 82, 0.34);
+      transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.18s;
+      position: relative;
+      overflow: hidden;
+    }
+    .btn-ar-magic::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,0.22) 50%, transparent 70%);
+      transform: translateX(-100%);
+      animation: arBtnSheen 3.6s ease-in-out infinite;
+      pointer-events: none;
+    }
+    @keyframes arBtnSheen {
+      0%, 60% { transform: translateX(-100%); }
+      100% { transform: translateX(120%); }
+    }
+    .btn-ar-magic:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 28px rgba(212, 96, 82, 0.44);
+    }
+    .btn-ar-magic:active {
+      transform: scale(0.985);
+    }
+    .ar-magic-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.22);
+      border: 1.5px solid rgba(255, 255, 255, 0.42);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      flex-shrink: 0;
+    }
+    .ar-magic-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .ar-magic-text strong {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.1px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ar-magic-new-pill {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #FFD670;
+      color: #381E11;
+      letter-spacing: 0.4px;
+    }
+    .ar-magic-text small {
+      font-size: 11.5px;
+      color: rgba(255, 251, 245, 0.92);
+      font-weight: 500;
+      line-height: 1.3;
+    }
+    .ar-magic-arrow {
+      font-size: 18px;
+      flex-shrink: 0;
+      background: rgba(255,255,255,0.2);
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Cleaner 3-button action bar under main photo */
+    .session-main-actions-clean {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 8px;
+      margin-top: 10px;
+      width: 100%;
+    }
+    .session-main-actions-clean .btn {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 6px;
+      border-radius: var(--radius-pill);
+      text-decoration: none;
+      cursor: pointer;
+      line-height: 1.2;
+      box-sizing: border-box;
+      transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    @media (max-width: 440px) {
+      .session-main-actions-clean {
+        grid-template-columns: 1fr 1fr;
+      }
+      .session-main-actions-clean .btn-zip-span {
+        grid-column: 1 / -1;
+      }
+    }
+
+    .raw-poses-collapse-btn {
+      background: var(--cream-bg);
+      border: 1.5px solid var(--border-soft);
+      color: var(--caramel-brown);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .top-bar-guide-btn {
+      background: rgba(255, 214, 112, 0.18);
+      color: #FFE7A8;
+      border: 1.5px solid rgba(255, 214, 112, 0.45);
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .top-bar-guide-btn:hover {
+      background: rgba(255, 214, 112, 0.3);
+    }
   </style>
 </head>
 <body>
@@ -587,23 +845,26 @@
       <span style="letter-spacing: 0.8px;">MAFAZA</span>
       <span style="font-size: 11px; color: var(--muted-mustard); font-weight: 600; padding-left: 8px; border-left: 1px solid rgba(255,255,255,0.2);" id="tenantBrandName">Setiap Momen Punya Cerita</span>
     </div>
+    <button type="button" class="top-bar-guide-btn" onclick="toggleQuickGuideBanner(true)" title="Lihat cara pakai galeri dan foto bergerak AR">
+      <span>✨</span> <span>Cara Foto AR</span>
+    </button>
   </div>
 
   <!-- 2. Warm Retro Hero Header -->
   <div class="gallery-header-pop">
-    <div style="margin-bottom: 12px; display: flex; justify-content: center;">
-      <img src="/assets/logo-mafaza.jpg" alt="Mafaza" style="width: 76px; height: 76px; border-radius: 18px; object-fit: cover; border: 2px solid #D4A754; box-shadow: 0 8px 20px rgba(0,0,0,0.4);">
+    <div style="margin-bottom: 10px; display: flex; justify-content: center;">
+      <img src="/assets/logo-mafaza.jpg" alt="Mafaza" style="width: 64px; height: 64px; border-radius: 16px; object-fit: cover; border: 2px solid #D4A754; box-shadow: 0 8px 20px rgba(0,0,0,0.4);">
     </div>
-    <div style="display: inline-flex; align-items: center; gap: 8px; margin-bottom: 10px;">
-      <span id="galleryTypeBadge" class="sticker-badge sticker-mustard" style="font-size: 12px; background: rgba(212, 167, 84, 0.25); color: #FFFBF5; border-color: rgba(255,255,255,0.4);">
-        🎉 Galeri Foto Eksklusif Tamu
+    <div style="display: inline-flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+      <span id="galleryTypeBadge" class="sticker-badge sticker-mustard" style="font-size: 11.5px; background: rgba(212, 167, 84, 0.25); color: #FFFBF5; border-color: rgba(255,255,255,0.4);">
+        🎉 Galeri Foto &amp; Print Bergerak (AR)
       </span>
     </div>
     <h1 id="eventTitle">
       Memuat Acara...
     </h1>
     <p id="eventSubtitle">
-      Terima kasih telah berfoto dan membagikan senyum bahagiamu! 💕
+      Simpan foto HD, tonton Live Video, dan hidupkan kertas fotomu dengan kamera AR tanpa install aplikasi! ✨
     </p>
     <div style="display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center; font-size: 12px; color: var(--soft-cream); background: rgba(0,0,0,0.24); padding: 7px 18px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,0.18);">
       <span id="eventExpiryText">📅 Berlaku hingga: 1 Tahun</span>
@@ -617,6 +878,39 @@
 
   <!-- 3. Main Gallery Container -->
   <div class="gallery-main-wrap">
+
+    <!-- Customer-Friendly 3-Step Quick Guide (Self-explanatory, dismissible) -->
+    <div id="galleryQuickGuideCard" class="quick-guide-card" style="display: none;">
+      <div class="quick-guide-top">
+        <div class="quick-guide-title">
+          <span>🪄</span> <span>Panduan Singkat Galeri &amp; Foto Bergerak (AR)</span>
+        </div>
+        <button type="button" onclick="toggleQuickGuideBanner(false)" style="background: transparent; border: none; color: var(--text-muted); font-size: 12px; font-weight: 700; cursor: pointer; padding: 2px 6px;">Sembunyikan ✕</button>
+      </div>
+      <div class="quick-guide-steps">
+        <div class="quick-guide-step">
+          <span class="quick-guide-step-ico">1️⃣</span>
+          <div>
+            <strong>Simpan Foto &amp; Video</strong>
+            <span>Pilih tab Foto Cetak, Boomerang, atau Live Video lalu ketuk Simpan.</span>
+          </div>
+        </div>
+        <div class="quick-guide-step">
+          <span class="quick-guide-step-ico">✨</span>
+          <div>
+            <strong>Hidupkan Foto Cetak (AR)</strong>
+            <span>Ketuk tombol merah AR &amp; arahkan kamera HP ke kertas cetakanmu!</span>
+          </div>
+        </div>
+        <div class="quick-guide-step">
+          <span class="quick-guide-step-ico">📲</span>
+          <div>
+            <strong>Rekam &amp; Share ke Sosmed</strong>
+            <span>Tekan tombol rekam 🔴 di layar AR untuk langsung bagikan ke IG Story / TikTok.</span>
+          </div>
+        </div>
+      </div>
+    </div>
     
     <!-- Gallery Content Container (Populated via JS) -->
     <div id="galleryContainer">
@@ -742,10 +1036,59 @@
     const liveControllers = {};
     const boomerangControllers = {};
     const frameSessionControllers = {};
+    const sessionArDataMap = {};
     let currentGalleryPage = 1;
     let galleryPagination = null;
     let currentEventTimezone = 'Asia/Makassar';
     let currentEventTemplate = null;
+
+    function toggleQuickGuideBanner(forceShow) {
+      const card = document.getElementById('galleryQuickGuideCard');
+      if (!card) return;
+      const shouldShow = typeof forceShow === 'boolean' ? forceShow : (card.style.display === 'none');
+      card.style.display = shouldShow ? 'block' : 'none';
+      try { localStorage.setItem('mafaza_gallery_guide_hidden', shouldShow ? '0' : '1'); } catch (e) {}
+      if (shouldShow) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    function toggleRawPosesDrawer(sessionId) {
+      const grid = document.getElementById(`rawPosesGrid_${sessionId}`);
+      const btn = document.getElementById(`rawPosesToggleBtn_${sessionId}`);
+      if (!grid) return;
+      const isHidden = grid.style.display === 'none';
+      grid.style.display = isHidden ? 'grid' : 'none';
+      if (btn) btn.innerText = isHidden ? 'Sembunyikan ▲' : 'Tampilkan ▼';
+    }
+
+    function launchSessionAr(sessionId) {
+      const cfg = sessionArDataMap[sessionId];
+      if (!cfg) {
+        showToast('Data foto belum siap untuk kamera AR.');
+        return;
+      }
+      if (!window.MafazaArLivingPrint || typeof window.MafazaArLivingPrint.openSessionAr !== 'function') {
+        showToast('Sedang memuat fitur AR, coba beberapa detik lagi...');
+        return;
+      }
+      // Pause gallery motion players to free mobile GPU/video decoders for smooth AR tracking
+      const ctrl = frameSessionControllers[sessionId];
+      if (ctrl && typeof ctrl.stopAllMotion === 'function') {
+        ctrl.stopAllMotion();
+      }
+      window.MafazaArLivingPrint.openSessionAr({
+        ...cfg,
+        eventName: currentEventName || 'Mafaza Photobooth',
+        onDownloadFile: (blob, filename, mime) => downloadMediaFile(blob, filename, mime),
+        onToast: (msg) => showToast(msg),
+        onTargetCached: (newUrl) => {
+          if (sessionArDataMap[sessionId] && newUrl) {
+            sessionArDataMap[sessionId].arTargetUrl = newUrl;
+          }
+        }
+      });
+    }
 
     function renderSingleSessionCard(s, sIndex, totalCount, container) {
       const genuineFinal = s.media && s.media.find(m => m.type === 'final_photo');
@@ -804,8 +1147,8 @@
                 
                 ${clipSrc ? `
                   <video id="poseVid_${safeSid}_${rIdx}" src="${safeClipSrc}" playsinline loop muted preload="none" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: contain; display: none; z-index: 4;"></video>
-                  <div class="pose-touch-hint" id="poseHint_${safeSid}_${rIdx}">
-                    👆 Tahan
+                  <div class="pose-touch-hint" id="poseHint_${safeSid}_${rIdx}" onclick="toggleSinglePoseLive('${safeSid}', ${rIdx}, event)" style="pointer-events: auto; cursor: pointer;">
+                    ▶ Putar
                   </div>
                 ` : ''}
               </div>
@@ -816,11 +1159,11 @@
 
               <div style="display: flex; gap: 6px;">
                 <button type="button" class="btn btn-secondary" style="flex: 1; font-size: 11px; font-weight: 700; padding: 7px 4px; text-decoration: none; text-align: center; border-radius: var(--radius-pill); cursor: pointer;" onclick="downloadMediaFile('${safeRawSrc}', 'Pose_${poseNum}_${safeSid}.jpg', 'image/jpeg')" title="Unduh Foto HD">
-                  📸 ${clipSrc ? 'Foto' : 'Unduh HD'}
+                  ⬇️ ${clipSrc ? 'Foto' : 'Simpan'}
                 </button>
                 ${clipSrc ? `
                   <button type="button" class="btn btn-teal" style="flex: 1; font-size: 11px; font-weight: 700; padding: 7px 4px; border-radius: var(--radius-pill); cursor: pointer;" onclick="downloadPoseLiveVideo('${safeSid}', ${rIdx}, '${safeRawSrc}', '${safeClipSrc}')" title="Unduh Video Gerak Live Photo">
-                    🎬 Live
+                    🎬 Video
                   </button>
                 ` : ''}
               </div>
@@ -829,28 +1172,34 @@
         }).join('');
 
         const rawUrlsEncoded = encodeURIComponent(JSON.stringify(rawCaptures.map(r => r.filePath)));
+        const isFirstRenderedCard = (container.children.length === 0);
+        const startCollapsedMobile = !isFirstRenderedCard && window.innerWidth < 860;
         rawPhotosHtml = `
           <div class="gallery-feature-box">
             <div class="gallery-feature-box-header">
               <div>
                 <div class="gallery-feature-box-title">
-                  <span>📸</span> ${hasAnyRawLive ? `Foto Asli &amp; Live Photo (${rawCaptures.length} Pose)` : `Foto Asli HD (${rawCaptures.length} Pose)`}
+                  <span>📸</span> ${hasAnyRawLive ? `Foto Satuan &amp; Live (${rawCaptures.length} Pose)` : `Foto Satuan HD (${rawCaptures.length} Pose)`}
                 </div>
                 <div class="gallery-feature-box-desc">
-                  ${hasAnyRawLive ? 'Tahan foto atau klik <strong>LIVE</strong> untuk melihat video sebelum foto diambil!' : 'Ketuk foto untuk memperbesar atau unduh kualitas asli HD.'}
+                  ${hasAnyRawLive ? 'Foto bersih tanpa bingkai. Ketuk <strong>LIVE / ▶ Putar</strong> untuk melihat gerak tiap pose!' : 'Foto bersih tanpa bingkai. Ketuk foto untuk perbesar atau simpan kualitas HD.'}
                 </div>
               </div>
               <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                 ${rawCaptures.length >= 2 ? `
                   <button type="button" class="btn btn-coral" style="padding: 6px 12px; font-size: 11.5px; font-weight: 800; border-radius: var(--radius-pill); cursor: pointer;" onclick="downloadAllRawSessionPhotos('${s.id}', '${rawUrlsEncoded}')">
-                    ⬇️ Unduh Semua (${rawCaptures.length})
+                    ⬇️ Simpan Semua (${rawCaptures.length})
                   </button>
                 ` : ''}
-                ${hasAnyRawLive ? '<span class="sticker-badge sticker-yellow">◎ LIVE</span>' : ''}
+                ${!isFirstRenderedCard ? `
+                  <button type="button" class="raw-poses-collapse-btn" id="rawPosesToggleBtn_${safeSid}" onclick="toggleRawPosesDrawer('${safeSid}')">
+                    ${startCollapsedMobile ? 'Tampilkan ▼' : 'Sembunyikan ▲'}
+                  </button>
+                ` : ''}
               </div>
             </div>
 
-            <div class="raw-poses-grid">
+            <div class="raw-poses-grid" id="rawPosesGrid_${safeSid}" style="display: ${startCollapsedMobile ? 'none' : 'grid'};">
               ${rawItems}
             </div>
           </div>
@@ -858,6 +1207,20 @@
       }
 
       const sessionTemplate = s.template || currentEventTemplate || null;
+      sessionArDataMap[s.id] = {
+        sessionId: s.id,
+        stillSrc: finalSrc,
+        arTargetUrl: s.arTargetUrl || null,
+        poseImages,
+        liveClips,
+        mainLiveVideoSrc,
+        boomerangSrc: (boomerangAsset && boomerangAsset.filePath) || null,
+        template: sessionTemplate
+      };
+
+      const arBadgeHint = hasRealLivePhoto
+        ? 'Live Video AR'
+        : (hasRealBoomerang ? 'Boomerang AR' : 'Magic AR');
 
       // 3. MAIN SESSION CARD
       const card = document.createElement('div');
@@ -865,25 +1228,30 @@
       card.id = `card_${s.id}`;
       card.innerHTML = `
         <div class="session-header">
-          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <span class="sticker-badge sticker-coral" style="font-size: 13px;">Sesi #${sIndex} • ${(s.mode || 'single').toUpperCase()}</span>
-            <span style="font-size: 12.5px; font-weight: 700; color: var(--text-muted);">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span class="sticker-badge sticker-coral" style="font-size: 12.5px;">${isEventGalleryMode ? `Sesi #${sIndex}` : `Foto Anda #${sIndex}`}</span>
+            <span style="font-size: 12px; font-weight: 700; color: var(--text-muted);">
               🕒 ${formatSessionTime(s.started_at, currentEventTimezone)}
             </span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            ${!isMainVideo ? `<span class="sticker-badge sticker-mustard" style="font-size: 11px;">✨ ${arBadgeHint}</span>` : ''}
+            ${rawCaptures.length > 0 ? `<span class="sticker-badge sticker-teal" style="font-size: 11px;">📸 ${rawCaptures.length} Pose</span>` : ''}
           </div>
         </div>
 
         <div class="session-grid">
           <div class="session-col-main">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px;">
-              <span style="font-size: 13px; font-weight: 800; color: var(--caramel-brown); display: flex; align-items: center; gap: 6px;">
-                ${genuineFinal ? '<span>🖼️</span> Foto Jadi (Dengan Frame Acara)' : '<span>📸</span> Foto Utama (Original HD)'}
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; gap: 8px;">
+              <span style="font-size: 13.5px; font-weight: 800; color: var(--caramel-brown); display: flex; align-items: center; gap: 6px;">
+                ${genuineFinal ? '<span>🖼️</span> Hasil Foto Cetak Anda' : '<span>📸</span> Foto Utama (HD)'}
               </span>
+              <span style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Ketuk foto untuk perbesar</span>
             </div>
 
             <div class="frame-mode-toggle" id="modeToggle_${s.id}" style="display: ${showModeToggle ? 'flex' : 'none'};">
               <button type="button" class="frame-mode-btn active" id="btnModeStill_${s.id}" onclick="setSessionViewMode('${s.id}', 'still')">
-                <span>🖼️</span> Foto Jadi
+                <span>🖼️</span> Foto Cetak
               </button>
               ${hasRealBoomerang ? `
                 <button type="button" class="frame-mode-btn" id="btnModeBoomerang_${s.id}" onclick="setSessionViewMode('${s.id}', 'boomerang')">
@@ -892,7 +1260,7 @@
               ` : ''}
               ${hasRealLivePhoto ? `
                 <button type="button" class="frame-mode-btn" id="btnModeLive_${s.id}" onclick="setSessionViewMode('${s.id}', 'live')">
-                  <span>⚡</span> Live Photo
+                  <span>⚡</span> Live Video
                 </button>
               ` : ''}
             </div>
@@ -910,7 +1278,7 @@
               </div>
 
               <div class="apple-live-hint" id="liveHint_${s.id}" style="display: none;">
-                👆 Tahan foto untuk gerak
+                ▶ Ketuk untuk putar / jeda
               </div>
 
               ${isMainVideo ? `
@@ -926,16 +1294,27 @@
               ` : ''}
             </div>
 
-            <div class="session-main-actions" id="mainActions_${safeSid}">
-              <button type="button" class="btn btn-coral" id="btnDownloadMain_${safeSid}" onclick="downloadMainPhoto('${safeSid}', '${safeFinalSrc}')" style="flex: 1; cursor: pointer; text-decoration: none;">
-                ${isMainVideo ? '⬇️ Unduh Video' : '⬇️ Unduh Foto HD'}
+            ${!isMainVideo ? `
+              <button type="button" class="btn-ar-magic" id="btnLaunchAr_${safeSid}" onclick="launchSessionAr('${safeSid}')">
+                <span class="ar-magic-icon">✨</span>
+                <span class="ar-magic-text">
+                  <strong>Hidupkan Foto Cetak (AR) <span class="ar-magic-new-pill">BARU</span></strong>
+                  <small>Arahkan kamera ke kertas foto — langsung bergerak &amp; bisa direkam!</small>
+                </span>
+                <span class="ar-magic-arrow">📷</span>
               </button>
-              <a href="/api/gallery/s/${encodeURIComponent(s.id)}/zip" download class="btn btn-secondary" style="cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; padding: 10px 14px;" title="Unduh semua file sesi ini sebagai ZIP">
-                📦 ZIP
-              </a>
-              <button class="btn btn-teal" id="btnShareMain_${safeSid}" onclick="shareMedia('${safeFinalSrc}', 'Foto Photobooth')" style="cursor: pointer;">
+            ` : ''}
+
+            <div class="session-main-actions-clean" id="mainActions_${safeSid}">
+              <button type="button" class="btn btn-coral" id="btnDownloadMain_${safeSid}" onclick="downloadMainPhoto('${safeSid}', '${safeFinalSrc}')" style="cursor: pointer; text-decoration: none;">
+                ${isMainVideo ? '⬇️ Simpan Video' : '⬇️ Simpan Foto HD'}
+              </button>
+              <button type="button" class="btn btn-teal" id="btnShareMain_${safeSid}" onclick="shareMedia('${safeFinalSrc}', 'Foto Photobooth')" style="cursor: pointer;">
                 📲 Bagikan
               </button>
+              <a href="/api/gallery/s/${encodeURIComponent(s.id)}/zip" download class="btn btn-secondary btn-zip-span" style="cursor: pointer; text-decoration: none; padding: 10px 14px;" title="Unduh semua file sesi ini sebagai ZIP">
+                📦 ZIP
+              </a>
             </div>
           </div>
 
@@ -1082,6 +1461,11 @@
           }
           if (data.sessions && data.sessions.length > 0) {
             container.innerHTML = '';
+            const guideCard = document.getElementById('galleryQuickGuideCard');
+            let guideHidden = false;
+            try { guideHidden = localStorage.getItem('mafaza_gallery_guide_hidden') === '1'; } catch (e) {}
+            if (guideCard && !guideHidden) guideCard.style.display = 'block';
+
             const totalSessions = (galleryPagination && galleryPagination.totalSessions) || data.sessions.length;
 
             data.sessions.forEach((s, idx) => {
@@ -1139,7 +1523,6 @@
           ctrl.stopLiveMotion();
         } else {
           ctrl.startLiveMotion();
-          setTimeout(() => { if (ctrl && ctrl.isPlaying) ctrl.stopLiveMotion(); }, 2200);
         }
       } else {
         openLightbox(src);
@@ -1549,7 +1932,7 @@
             if (hint) hint.style.display = 'none';
 
             if (btnDownload) {
-              btnDownload.innerHTML = '⬇️ Unduh Foto HD';
+              btnDownload.innerHTML = '⬇️ Simpan Foto HD';
               btnDownload.onclick = () => downloadMainPhoto(sessionId, stillSrc);
             }
             if (btnShare) {
@@ -1569,7 +1952,7 @@
 
             if (btnDownload) {
               btnDownload.removeAttribute('href');
-              btnDownload.innerHTML = '⬇️ Unduh Boomerang (MP4)';
+              btnDownload.innerHTML = '⬇️ Simpan Boomerang';
               btnDownload.onclick = () => downloadFramedVideo(sessionId, 'boomerang');
             }
             if (btnShare) {
@@ -1579,21 +1962,23 @@
             ensureSlotVideosLoaded(slots);
             stillImg.style.visibility = 'visible';
             stillImg.style.opacity = '1';
-            motionCanvas.style.display = 'none';
             if (badge) {
               badge.style.display = 'inline-flex';
-              badge.classList.remove('playing');
+              badge.classList.add('playing');
               if (badgeText) badgeText.innerText = 'LIVE';
             }
             if (hint) {
               hint.style.display = 'block';
-              hint.innerText = '👆 Tahan foto untuk gerak';
-              hint.style.opacity = '1';
+              hint.innerText = '⏸ Ketuk foto untuk jeda';
+              hint.style.opacity = '0.9';
             }
+
+            // Auto-play Live Video segera saat tab dipilih agar customer tidak perlu bingung menahan layar
+            this.startLiveMotion();
 
             if (btnDownload) {
               btnDownload.removeAttribute('href');
-              btnDownload.innerHTML = '⬇️ Unduh Live Photo (MP4)';
+              btnDownload.innerHTML = '⬇️ Simpan Live Video';
               btnDownload.onclick = () => downloadFramedVideo(sessionId, 'live');
             }
             if (btnShare) {
@@ -1878,30 +2263,21 @@
       frameSessionControllers[sessionId] = controller;
       liveControllers[sessionId] = controller;
 
-      let holdTimeout = null;
-      const onPressStart = (e) => {
+      // Klik langsung pada canvas gerak agar 1-tap play/pause bekerja mulus (tanpa harus tahan lama)
+      motionCanvas.addEventListener('click', (e) => {
+        e.stopPropagation();
         if (controller.currentMode === 'live') {
-          if (e.type === 'touchstart') {
-            holdTimeout = setTimeout(() => controller.startLiveMotion(), 60);
+          if (controller.isPlaying) {
+            controller.stopLiveMotion();
+            if (hint) { hint.innerText = '▶ Ketuk foto untuk putar'; hint.style.opacity = '1'; }
           } else {
             controller.startLiveMotion();
+            if (hint) { hint.innerText = '⏸ Ketuk foto untuk jeda'; hint.style.opacity = '0.85'; }
           }
+        } else if (controller.currentMode === 'boomerang') {
+          controller.toggleBoomerang();
         }
-      };
-
-      const onPressEnd = () => {
-        if (controller.currentMode === 'live') {
-          if (holdTimeout) clearTimeout(holdTimeout);
-          controller.stopLiveMotion();
-        }
-      };
-
-      container.addEventListener('mousedown', onPressStart);
-      container.addEventListener('mouseup', onPressEnd);
-      container.addEventListener('mouseleave', onPressEnd);
-      container.addEventListener('touchstart', onPressStart, { passive: true });
-      container.addEventListener('touchend', onPressEnd);
-      container.addEventListener('touchcancel', onPressEnd);
+      });
     }
 
     function toggleLivePhoto(sessionId, event) {
@@ -2295,7 +2671,10 @@
           if (controller.isPlaying) return;
           controller.isPlaying = true;
           if (badge) badge.classList.add('playing');
-          if (hint) hint.style.opacity = '0';
+          if (hint) {
+            hint.innerText = '⏸ Jeda';
+            hint.style.opacity = '0.9';
+          }
           if (navigator.vibrate) try { navigator.vibrate(25); } catch(e){}
 
           if (vid) {
@@ -2327,6 +2706,10 @@
         stopMotion: () => {
           controller.isPlaying = false;
           if (badge) badge.classList.remove('playing');
+          if (hint) {
+            hint.innerText = '▶ Putar';
+            hint.style.opacity = '1';
+          }
           if (controller.timer) cancelAnimationFrame(controller.timer);
 
           if (vid) {
@@ -2340,26 +2723,13 @@
 
       poseLiveControllers[key] = controller;
 
-      let holdTimer = null;
-      const onPressStart = (e) => {
-        if (e.type === 'touchstart') {
-          holdTimer = setTimeout(() => controller.startMotion(), 80);
-        } else {
-          controller.startMotion();
-        }
-      };
-      const onPressEnd = () => {
-        if (holdTimer) clearTimeout(holdTimer);
-        controller.stopMotion();
-      };
-
-      container.addEventListener('mousedown', onPressStart);
-      container.addEventListener('mouseup', onPressEnd);
-      container.addEventListener('mouseleave', onPressEnd);
-
-      container.addEventListener('touchstart', onPressStart, { passive: true });
-      container.addEventListener('touchend', onPressEnd);
-      container.addEventListener('touchcancel', onPressEnd);
+      // 1-Tap play/pause pada video pose (lebih ramah HP daripada tahan lama)
+      if (vid) {
+        vid.addEventListener('click', (e) => {
+          e.stopPropagation();
+          controller.stopMotion();
+        });
+      }
     }
 
     function toggleSinglePoseLive(sessionId, poseIndex, event) {
@@ -2670,6 +3040,7 @@
       }, { passive: true });
     })();
   </script>
+  <script src="/js/ar-living-print.js?v=ar-v1.0"></script>
   <script src="/js/notify.js?v=warm-retro-v3.2"></script>
 </body>
 </html>

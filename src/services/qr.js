@@ -455,7 +455,7 @@ export function getGuestGalleryData(token) {
       if (!pass) {
         const media = db.prepare(`
           SELECT * FROM media_assets 
-          WHERE photo_session_id = ? 
+          WHERE photo_session_id = ? AND type != 'ar_target'
           GROUP BY type, variant
           ORDER BY CASE 
             WHEN type = 'final_photo' THEN 1 
@@ -472,6 +472,11 @@ export function getGuestGalleryData(token) {
           filePath: ma.file_path,
           createdAt: ma.created_at
         }));
+        const arTargetRow = db.prepare(`
+          SELECT file_path FROM media_assets
+          WHERE photo_session_id = ? AND type = 'ar_target'
+          ORDER BY created_at DESC LIMIT 1
+        `).get(session.id);
 
         const tpl = getEventTemplate(session.event_id, session.mode, session.template_id);
 
@@ -489,6 +494,7 @@ export function getGuestGalleryData(token) {
           sessions: [{
             ...session,
             template: tpl,
+            arTargetUrl: (arTargetRow && arTargetRow.file_path) || null,
             media
           }]
         };
@@ -501,10 +507,11 @@ export function getGuestGalleryData(token) {
   // Retrieve all photo sessions associated with this guest pass (multi-session!)
   const rawSessions = db.prepare(`
     SELECT ps.*,
+           (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
            (SELECT json_group_array(json_object('id', ma.id, 'type', ma.type, 'variant', ma.variant, 'filePath', ma.file_path, 'createdAt', ma.created_at))
             FROM (
               SELECT * FROM media_assets 
-              WHERE photo_session_id = ps.id 
+              WHERE photo_session_id = ps.id AND type != 'ar_target'
               GROUP BY type, variant
               ORDER BY CASE 
                 WHEN type = 'final_photo' THEN 1 
@@ -534,6 +541,7 @@ export function getGuestGalleryData(token) {
     return {
       ...s,
       template: sTpl,
+      arTargetUrl: s.ar_target_url || null,
       media: safeParseJson(s.media_json || '[]', [])
     };
   });
@@ -607,10 +615,11 @@ export function getEventGalleryData(eventId, options = {}) {
   // Ambil sesi foto secara bertahap (pagination)
   const rawSessions = db.prepare(`
     SELECT ps.*,
+           (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
            (SELECT json_group_array(json_object('id', ma.id, 'type', ma.type, 'variant', ma.variant, 'filePath', ma.file_path, 'createdAt', ma.created_at))
             FROM (
               SELECT * FROM media_assets 
-              WHERE photo_session_id = ps.id 
+              WHERE photo_session_id = ps.id AND type != 'ar_target'
               GROUP BY type, variant
               ORDER BY CASE 
                 WHEN type = 'final_photo' THEN 1 
@@ -623,7 +632,7 @@ export function getEventGalleryData(eventId, options = {}) {
             ) ma) as media_json
     FROM photo_sessions ps
     WHERE ps.event_id = ?
-      AND EXISTS (SELECT 1 FROM media_assets WHERE photo_session_id = ps.id)
+      AND EXISTS (SELECT 1 FROM media_assets WHERE photo_session_id = ps.id AND type != 'ar_target')
     ORDER BY ps.started_at DESC
     LIMIT ? OFFSET ?
   `).all(ev.id, limit, offset);
@@ -641,6 +650,7 @@ export function getEventGalleryData(eventId, options = {}) {
     return {
       ...s,
       template: sTpl,
+      arTargetUrl: s.ar_target_url || null,
       media: safeParseJson(s.media_json || '[]', [])
     };
   });

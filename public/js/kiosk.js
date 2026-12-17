@@ -6099,11 +6099,60 @@ class KioskEngine {
         if (res.ok && needSyncRaw && this.sessionId === snapSessionId) {
           this.rawPosesSyncedForSession = snapSessionId;
         }
+        if (res.ok) {
+          this.precompileAndCacheArTarget(snapSessionId, finalCanvas);
+        }
       } catch (e) {
         console.warn('Error syncing session, saving offline:', e);
         this.saveOfflineSessionBackup(blob, offlineSnapOpts);
       }
     }, 'image/jpeg', 0.88);
+  }
+
+  /**
+   * Background pre-compile target AR (.mind) di perangkat Kiosk setelah sesi selesai tersinkron.
+   * Non-blocking: tidak memperlambat cetak atau tampilan QR, namun membuat scan AR di HP tamu jadi instan (<0.3 detik).
+   */
+  precompileAndCacheArTarget(sessionId, sourceCanvas) {
+    try {
+      if (!sessionId || !sourceCanvas || !navigator.onLine || this.isLocalDirectMode()) return;
+      if (!window.MafazaArLivingPrint || typeof window.MafazaArLivingPrint.compileTargetFromImageSource !== 'function') return;
+      if (this._arPrecompilingSessionId === sessionId) return;
+
+      // Ambil snapshot ringkas dari finalCanvas agar tetap aman meski tamu langsung mulai sesi berikutnya
+      const w = sourceCanvas.width || 0;
+      const h = sourceCanvas.height || 0;
+      if (!w || !h) return;
+      const scale = Math.min(1, 360 / Math.max(w, h));
+      const snapCanvas = document.createElement('canvas');
+      snapCanvas.width = Math.max(120, Math.round(w * scale));
+      snapCanvas.height = Math.max(120, Math.round(h * scale));
+      const sCtx = snapCanvas.getContext('2d');
+      if (!sCtx) return;
+      sCtx.drawImage(sourceCanvas, 0, 0, snapCanvas.width, snapCanvas.height);
+      const snapDataUrl = snapCanvas.toDataURL('image/jpeg', 0.9);
+
+      this._arPrecompilingSessionId = sessionId;
+      setTimeout(async () => {
+        try {
+          const compiled = await window.MafazaArLivingPrint.compileTargetFromImageSource(snapDataUrl);
+          if (compiled && compiled.blob && compiled.blob.size >= 64) {
+            const fd = new FormData();
+            fd.append('arTarget', compiled.blob, `target_${sessionId}.mind`);
+            await fetch(`/api/gallery/s/${encodeURIComponent(sessionId)}/ar-target?force=1`, {
+              method: 'POST',
+              body: fd
+            });
+          }
+        } catch (err) {
+          // Silent fallback: jika Kiosk offline/lambat, browser tamu otomatis compile on-demand
+        } finally {
+          if (this._arPrecompilingSessionId === sessionId) {
+            this._arPrecompilingSessionId = null;
+          }
+        }
+      }, 450);
+    } catch (e) {}
   }
 
   saveOfflineSessionBackup(finalImageBlob, opts = {}) {

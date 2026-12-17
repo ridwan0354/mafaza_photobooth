@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.50';
+const CACHE_NAME = 'mafaza-offline-v4.51';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -28,6 +28,7 @@ const PRECACHE_ASSETS = [
   '/js/offline-store.js',
   '/js/event-gallery-viewer.js',
   '/js/photo-filters.js',
+  '/js/ar-living-print.js',
   '/js/landing.js',
   '/css/styles.css',
   '/css/landing.css',

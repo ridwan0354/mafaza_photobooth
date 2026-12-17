@@ -201,7 +201,7 @@ function sendGalleryHtmlWithMeta(req, res, galleryData) {
       if (imgMedia && imgMedia.filePath) firstImageRel = imgMedia.filePath;
     }
     const ogTitle = escapeMetaAttr(`${eventName} — Galeri Foto Tamu`);
-    const ogDesc = escapeMetaAttr(`Unduh foto HD, Live Photo, dan Boomerang Anda dari ${tenantName}!`);
+    const ogDesc = escapeMetaAttr(`Unduh foto HD, Live Photo, Boomerang & hidupkan foto cetak Anda dengan kamera AR dari ${tenantName}!`);
     const resolvedOgImage = /^https?:\/\//i.test(firstImageRel)
       ? firstImageRel
       : `${origin}${firstImageRel.startsWith('/') ? '' : '/'}${firstImageRel}`;

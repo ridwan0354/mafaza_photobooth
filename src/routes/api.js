@@ -161,7 +161,7 @@ function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
   });
 }
 
-const ALLOWED_UPLOAD_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.webm', '.mov']);
+const ALLOWED_UPLOAD_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.webm', '.mov', '.mind']);
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
@@ -169,7 +169,8 @@ const storage = multer.diskStorage({
     const rawExt = path.extname(file.originalname || '').toLowerCase();
     let ext = ALLOWED_UPLOAD_EXTS.has(rawExt) ? rawExt : '';
     if (!ext) {
-      if (/video\/webm/i.test(file.mimetype || '')) ext = '.webm';
+      if (file.fieldname === 'arTarget') ext = '.mind';
+      else if (/video\/webm/i.test(file.mimetype || '')) ext = '.webm';
       else if (/video\/mp4/i.test(file.mimetype || '')) ext = '.mp4';
       else if (/image\/jpeg/i.test(file.mimetype || '')) ext = '.jpg';
       else ext = '.png';
@@ -1499,7 +1500,8 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
   { name: 'captures', maxCount: 100 },
   { name: 'liveClips', maxCount: 100 },
   { name: 'livePhoto', maxCount: 1 },
-  { name: 'boomerang', maxCount: 1 }
+  { name: 'boomerang', maxCount: 1 },
+  { name: 'arTarget', maxCount: 1 }
 ]), (req, res) => {
   try {
     let sessionId = req.params.id;
@@ -1562,6 +1564,18 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
           WHERE id = ?
         `).run(finalUrl, finalFileSize, existingFinal.id);
         finalAssetId = existingFinal.id;
+
+        // Jika foto cetak diperbarui (misal ganti frame), hapus target AR lama agar dikompilasi ulang sesuai frame baru
+        if (existingFinal.file_path && existingFinal.file_path !== finalUrl && !(req.files && req.files['arTarget'] && req.files['arTarget'][0])) {
+          const staleAr = db.prepare("SELECT id, file_path FROM media_assets WHERE photo_session_id = ? AND type = 'ar_target'").get(sessionId);
+          if (staleAr) {
+            if (staleAr.file_path) {
+              const oldArPath = path.join(uploadDir, path.basename(staleAr.file_path));
+              try { if (fs.existsSync(oldArPath)) fs.unlinkSync(oldArPath); } catch (e) {}
+            }
+            db.prepare('DELETE FROM media_assets WHERE id = ?').run(staleAr.id);
+          }
+        }
       } else {
         finalAssetId = 'asset_' + crypto.randomBytes(8).toString('hex');
         db.prepare(`
@@ -1653,6 +1667,30 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
           INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
           VALUES (?, ?, ?, ?, 'boomerang', 'boomerang_clip', ?, ?, 'ready')
         `).run(bmId, session.tenant_id, session.event_id, sessionId, bmUrl, bmFile.size);
+      }
+    }
+
+    // SIMPAN AR IMAGE TARGET (.mind) UNTUK FITUR PRINT BERGERAK (WEBAR)
+    if (req.files && req.files['arTarget'] && req.files['arTarget'][0]) {
+      const arFile = req.files['arTarget'][0];
+      if (arFile.size > 64 && arFile.size <= 4 * 1024 * 1024) {
+        const arUrl = `/uploads/${arFile.filename}`;
+        const existingAr = db.prepare("SELECT id, file_path FROM media_assets WHERE photo_session_id = ? AND type = 'ar_target'").get(sessionId);
+        if (existingAr) {
+          if (existingAr.file_path && existingAr.file_path !== arUrl) {
+            const oldAr = path.join(uploadDir, path.basename(existingAr.file_path));
+            try { if (fs.existsSync(oldAr)) fs.unlinkSync(oldAr); } catch (e) {}
+          }
+          db.prepare("UPDATE media_assets SET file_path = ?, size_bytes = ?, status = 'ready' WHERE id = ?").run(arUrl, arFile.size, existingAr.id);
+        } else {
+          const arId = 'asset_ar_' + crypto.randomBytes(8).toString('hex');
+          db.prepare(`
+            INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+            VALUES (?, ?, ?, ?, 'ar_target', 'mind_v1', ?, ?, 'ready')
+          `).run(arId, session.tenant_id, session.event_id, sessionId, arUrl, arFile.size);
+        }
+      } else {
+        try { if (arFile.path && fs.existsSync(arFile.path)) fs.unlinkSync(arFile.path); } catch (e) {}
       }
     }
 
@@ -1819,8 +1857,9 @@ function buildSafeGalleryZipFromSessions(sessions, labelPrefix = 'Sesi') {
     let idx = 1;
     for (const m of mediaList) {
       if (entries.length >= maxFiles || totalBytes >= maxBytes) break;
+      if (!m || m.type === 'ar_target') continue;
       const fp = m && (m.filePath || m.file_path);
-      if (!fp || !String(fp).startsWith('/uploads/')) continue;
+      if (!fp || !String(fp).startsWith('/uploads/') || /\.mind$/i.test(String(fp))) continue;
       const absPath = path.resolve(uploadDir, path.basename(String(fp)));
       if (!absPath.startsWith(uploadDir + path.sep) || !fs.existsSync(absPath)) continue;
       const st = fs.statSync(absPath);
@@ -1862,7 +1901,7 @@ apiRouter.get('/gallery/s/:sessionId/zip', (req, res) => {
   try {
     const rows = db.prepare(`
       SELECT id, type, variant, file_path FROM media_assets
-      WHERE photo_session_id = ?
+      WHERE photo_session_id = ? AND type != 'ar_target'
       ORDER BY CASE WHEN type = 'final_photo' THEN 1 WHEN type = 'boomerang' THEN 2 WHEN type = 'live_clip' THEN 3 WHEN type = 'live_photo' THEN 4 ELSE 5 END ASC,
         LENGTH(variant) ASC, variant ASC
     `).all(req.params.sessionId);
@@ -1877,6 +1916,89 @@ apiRouter.get('/gallery/s/:sessionId/zip', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.send(zipBuf);
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Cache & ambil target AR (.mind) per sesi foto untuk WebAR Print Bergerak
+apiRouter.get('/gallery/s/:sessionId/ar-target', (req, res) => {
+  try {
+    const row = db.prepare(`
+      SELECT file_path, size_bytes FROM media_assets
+      WHERE photo_session_id = ? AND type = 'ar_target'
+      ORDER BY created_at DESC LIMIT 1
+    `).get(req.params.sessionId);
+    if (!row || !row.file_path) {
+      return res.status(404).json({ error: 'Target AR belum tersedia untuk sesi ini' });
+    }
+    const absPath = path.resolve(uploadDir, path.basename(row.file_path));
+    if (!absPath.startsWith(uploadDir + path.sep) || !fs.existsSync(absPath)) {
+      return res.status(404).json({ error: 'File target AR tidak ditemukan di server' });
+    }
+    res.json({ success: true, arTargetUrl: row.file_path, sizeBytes: row.size_bytes || 0 });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+apiRouter.post('/gallery/s/:sessionId/ar-target', upload.single('arTarget'), (req, res) => {
+  const uploadedFile = req.file;
+  const cleanupTemp = () => {
+    if (uploadedFile && uploadedFile.path && fs.existsSync(uploadedFile.path)) {
+      try { fs.unlinkSync(uploadedFile.path); } catch (e) {}
+    }
+  };
+  try {
+    const sessionId = req.params.sessionId;
+    if (!uploadedFile) {
+      return res.status(400).json({ error: 'File target AR (.mind) wajib disertakan' });
+    }
+    if (uploadedFile.size < 64 || uploadedFile.size > 4 * 1024 * 1024) {
+      cleanupTemp();
+      return res.status(400).json({ error: 'Ukuran file target AR tidak valid (maksimum 4 MB).' });
+    }
+    const session = db.prepare('SELECT id, tenant_id, event_id FROM photo_sessions WHERE id = ?').get(sessionId);
+    if (!session) {
+      cleanupTemp();
+      return res.status(404).json({ error: 'Sesi foto tidak ditemukan' });
+    }
+    const hasPhoto = db.prepare("SELECT id FROM media_assets WHERE photo_session_id = ? AND type IN ('final_photo', 'raw_capture') LIMIT 1").get(sessionId);
+    if (!hasPhoto) {
+      cleanupTemp();
+      return res.status(400).json({ error: 'Sesi ini belum memiliki foto untuk target AR' });
+    }
+
+    const existingAr = db.prepare("SELECT id, file_path FROM media_assets WHERE photo_session_id = ? AND type = 'ar_target'").get(sessionId);
+    const forceReplace = req.query.force === '1' || req.query.force === 'true';
+    if (existingAr && existingAr.file_path && !forceReplace) {
+      const existingAbs = path.resolve(uploadDir, path.basename(existingAr.file_path));
+      if (existingAbs.startsWith(uploadDir + path.sep) && fs.existsSync(existingAbs)) {
+        cleanupTemp();
+        return res.json({ success: true, arTargetUrl: existingAr.file_path, cached: true });
+      }
+    }
+
+    const arUrl = `/uploads/${uploadedFile.filename}`;
+    if (existingAr) {
+      if (existingAr.file_path && existingAr.file_path !== arUrl) {
+        const oldAbs = path.resolve(uploadDir, path.basename(existingAr.file_path));
+        if (oldAbs.startsWith(uploadDir + path.sep) && fs.existsSync(oldAbs)) {
+          try { fs.unlinkSync(oldAbs); } catch (e) {}
+        }
+      }
+      db.prepare("UPDATE media_assets SET file_path = ?, size_bytes = ?, status = 'ready' WHERE id = ?")
+        .run(arUrl, uploadedFile.size, existingAr.id);
+    } else {
+      const arId = 'asset_ar_' + crypto.randomBytes(8).toString('hex');
+      db.prepare(`
+        INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+        VALUES (?, ?, ?, ?, 'ar_target', 'mind_v1', ?, ?, 'ready')
+      `).run(arId, session.tenant_id, session.event_id, sessionId, arUrl, uploadedFile.size);
+    }
+
+    res.json({ success: true, arTargetUrl: arUrl, cached: false });
+  } catch (err) {
+    cleanupTemp();
     res.status(500).json({ error: err.message });
   }
 });
