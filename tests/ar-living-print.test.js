@@ -153,6 +153,8 @@ test('AR Living Print frontend modules, Customer-Friendly Gallery UX, Kiosk QR &
   assert.match(arJs, /Magic Living Motion fallback/);
   assert.match(arJs, /parseMafazaGalleryTokenFromQr/);
   assert.match(arJs, /startCrossEventQrScanner/);
+  assert.match(arJs, /startMindArWithHdCamera/);
+  assert.match(arJs, /@undecaf\/zbar-wasm/);
   assert.doesNotMatch(arJs, /arBtnSwitchTarget|arSwitchSheet|Scan Foto Cetak Lain/);
 
   // Gallery UX: importmap, prominent labeled AR CTA, 3-step quick guide, 1-tap Live Video autoplay
@@ -246,12 +248,22 @@ test('Guest Gallery eventTemplates strictly scopes frames per event without cros
 test('AR cross-event QR auto-detector parses Mafaza print QRs accurately and builds Event B AR options', () => {
   const arJs = fs.readFileSync(path.join(process.cwd(), 'public/js/ar-living-print.js'), 'utf8');
   const sandbox = {
-    window: { location: { hostname: 'mafaza.galipatsistem.com' } },
+    window: { location: { hostname: 'mafaza.galipatsistem.com' }, devicePixelRatio: 3 },
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', hardwareConcurrency: 6 },
     URL,
     console
   };
   vm.runInNewContext(arJs, sandbox);
-  const { parseMafazaGalleryTokenFromQr, buildArOptionsFromGalleryPayload } = sandbox.window.MafazaArLivingPrint;
+  const { parseMafazaGalleryTokenFromQr, buildArOptionsFromGalleryPayload, buildHdCameraConstraints } = sandbox.window.MafazaArLivingPrint;
+
+  // HD Camera constraint cascade on iPhone: prefers 1920x1080 ideal -> 1280x720 ideal -> MindAR fallback
+  const hdList = buildHdCameraConstraints({ audio: false, video: { facingMode: 'environment' } });
+  assert.equal(hdList.length, 3);
+  assert.equal(hdList[0].video.width.ideal, 1920);
+  assert.equal(hdList[0].video.height.ideal, 1080);
+  assert.equal(hdList[1].video.width.ideal, 1280);
+  assert.equal(hdList[1].video.height.ideal, 720);
+  assert.equal(hdList[0].video.width.min, undefined, 'Must use ideal (not min) to prevent OverconstrainedError on portrait phones');
 
   assert.equal(typeof parseMafazaGalleryTokenFromQr, 'function');
   assert.equal(typeof buildArOptionsFromGalleryPayload, 'function');
