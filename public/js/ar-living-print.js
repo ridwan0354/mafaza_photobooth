@@ -1307,12 +1307,6 @@
     mCtx.drawImage(stillImg, 0, 0, texW, texH);
 
     const activeSlots = normalizeSlotsForCanvas(template, texW, texH);
-    const hasExplicitTemplateSlots = Boolean(
-      template && Array.isArray(template.slots) && template.slots.length > 0 && keyedFrameCanvas
-    );
-    // Mode Harry Potter: jika punya frame + slot, bagian bingkai luar dibuat 100% transparan
-    // sehingga logo/teks/QR di kertas cetak asli tidak pernah dobel! Hanya area foto di dalam bingkai yang hidup.
-    const useSlotOnlyOverlay = hasExplicitTemplateSlots;
 
     // Ping-pong sequence for boomerang mode
     const bmSteps = [];
@@ -1324,14 +1318,11 @@
     }
 
     function drawMotionTextureFrame(nowMs) {
-      if (useSlotOnlyOverlay) {
-        // Bagian bingkai luar 100% transparan — kertas cetak asli yang terlihat tajam tanpa efek dobel!
-        mCtx.clearRect(0, 0, texW, texH);
-      } else {
-        mCtx.drawImage(stillImg, 0, 0, texW, texH);
-      }
+      // Gambar base foto cetak penuh agar seluruh bingkai, karakter (panda/owl/logo), dan tepi
+      // tampil 100% utuh, penuh, tajam, dan tidak terpotong di tepi slot!
+      mCtx.drawImage(stillImg, 0, 0, texW, texH);
 
-      // Gunakan video boomerang pra-render hanya jika tidak punya foto pose satuan untuk slot-only render
+      // Gunakan video boomerang pra-render jika tidak punya foto pose satuan
       const useRawBoomerangVideo = (
         activeArMode === 'boomerang' &&
         loadedPoseImgs.length < 2 &&
@@ -1339,14 +1330,14 @@
         preRenderedBoomerangVideo.readyState >= 2 &&
         preRenderedBoomerangVideo.videoWidth > 0
       );
-      if (useRawBoomerangVideo && !useSlotOnlyOverlay) {
+      if (useRawBoomerangVideo) {
         mCtx.drawImage(preRenderedBoomerangVideo, 0, 0, texW, texH);
         return;
       }
 
       for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
         const slot = activeSlots[sIdx];
-        const bleed = useSlotOnlyOverlay ? 0 : 2;
+        const bleed = 3;
         const clipX = Math.max(0, slot.x - bleed);
         const clipY = Math.max(0, slot.y - bleed);
         const clipW = Math.min(texW - clipX, slot.width + bleed * 2);
@@ -1378,21 +1369,17 @@
             mCtx.drawImage(pImg, clipX + (clipW - dw) / 2, clipY + (clipH - dh) / 2, dw, dh);
           }
         } else if (activeArMode === 'boomerang') {
-          if (useRawBoomerangVideo) {
-            mCtx.drawImage(preRenderedBoomerangVideo, 0, 0, texW, texH);
-          } else {
-            const stepIdx = Math.floor(nowMs / 280) % bmSteps.length;
-            const stepOffset = bmSteps[stepIdx];
-            const basePoseIdx = (slot.pose_index && parseInt(slot.pose_index, 10) > 0)
-              ? ((parseInt(slot.pose_index, 10) - 1) % loadedPoseImgs.length)
-              : (sIdx % loadedPoseImgs.length);
-            const pImg = loadedPoseImgs[(basePoseIdx + stepOffset) % loadedPoseImgs.length] || stillImg;
-            if (pImg && pImg.naturalWidth) {
-              const sc = Math.max(clipW / pImg.naturalWidth, clipH / pImg.naturalHeight);
-              const dw = pImg.naturalWidth * sc;
-              const dh = pImg.naturalHeight * sc;
-              mCtx.drawImage(pImg, clipX + (clipW - dw) / 2, clipY + (clipH - dh) / 2, dw, dh);
-            }
+          const stepIdx = Math.floor(nowMs / 280) % bmSteps.length;
+          const stepOffset = bmSteps[stepIdx];
+          const basePoseIdx = (slot.pose_index && parseInt(slot.pose_index, 10) > 0)
+            ? ((parseInt(slot.pose_index, 10) - 1) % loadedPoseImgs.length)
+            : (sIdx % loadedPoseImgs.length);
+          const pImg = loadedPoseImgs[(basePoseIdx + stepOffset) % loadedPoseImgs.length] || stillImg;
+          if (pImg && pImg.naturalWidth) {
+            const sc = Math.max(clipW / pImg.naturalWidth, clipH / pImg.naturalHeight);
+            const dw = pImg.naturalWidth * sc;
+            const dh = pImg.naturalHeight * sc;
+            mCtx.drawImage(pImg, clipX + (clipW - dw) / 2, clipY + (clipH - dh) / 2, dw, dh);
           }
         } else {
           // Magic Living Motion fallback for single-photo sessions without live video
@@ -1421,16 +1408,11 @@
             mCtx.fillRect(clipX, clipY, clipW, clipH);
           }
         }
-
-        // Tempel bagian ornamen bingkai yang masuk ke sudut slot (misal karakter/stiker sudut)
-        // tetap terpotong rapi di dalam slot saja agar border luar tetap transparan 100%!
-        if (keyedFrameCanvas) {
-          mCtx.drawImage(keyedFrameCanvas, 0, 0, texW, texH);
-        }
         mCtx.restore();
       }
 
-      if (!useSlotOnlyOverlay && keyedFrameCanvas) {
+      // Tempel bingkai frame acara SECARA FULL/UTUH di atas foto agar semua ornamen, logo, dan sudut rapi penuh!
+      if (keyedFrameCanvas) {
         mCtx.drawImage(keyedFrameCanvas, 0, 0, texW, texH);
       }
     }
@@ -1461,8 +1443,8 @@
       canvasTexture.minFilter = THREE.LinearFilter;
       canvasTexture.magFilter = THREE.LinearFilter;
 
-      // Dimensi persis 1:1 sesuai rasio foto cetak fisik (tanpa overscan berlebih)
-      const planeGeo = new THREE.PlaneGeometry(1.0, targetAspect);
+      // Dimensi full edge-to-edge menutup seluruh bidang kertas cetak secara pas & rapi
+      const planeGeo = new THREE.PlaneGeometry(1.01, 1.01 * targetAspect);
       const planeMat = new THREE.MeshBasicMaterial({
         map: canvasTexture,
         transparent: true,
