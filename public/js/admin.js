@@ -184,15 +184,18 @@ async function switchAdminWorkspaceEvent(eventId) {
     salesDefaultEventApplied = false;
     await populateSalesEventSelectors();
   }
-  await Promise.allSettled([
+  const switchTasks = [
     loadOverview(),
     loadTemplates(),
-    loadQRFleets(),
     loadPrintJobs(),
     loadSystemPrinters(),
     loadPrintAgentStatus(),
     loadRecentPhotos(ev.id)
-  ]);
+  ];
+  if (document.getElementById('tab-qrpasses')?.classList.contains('active')) {
+    switchTasks.push(loadQRFleets());
+  }
+  await Promise.allSettled(switchTasks);
   if (window.pbToast) {
     window.pbToast(`👁️ Fokus browser ini dipindah ke "${ev.name}" (Event Utama venue lain tidak berubah)`, 'info', 3400);
   }
@@ -299,21 +302,31 @@ window.addEventListener('DOMContentLoaded', async () => {
   await loadAdminSessionScope();
   await syncActiveEvent();
   await loadEvents();
-  await loadOverview();
-  await loadTemplates();
-  await loadQRFleets();
-  await loadPrintJobs();
-  await loadSystemPrinters();
-  await loadPrintAgentStatus();
+
+  // Jalankan data inti (Beranda, Foto, Antrean Cetak, Status Agent) secara paralel agar halaman langsung responsif.
+  // Tab Smart QR Tamu (loadQRFleets) hanya dimuat saat tab dibuka agar tidak membebani CPU server saat boot.
+  await Promise.allSettled([
+    loadOverview(),
+    loadRecentPhotos(activeKioskEventId),
+    loadPrintJobs(),
+    loadPrintAgentStatus(),
+    ...(initialTab === 'qrpasses' ? [loadQRFleets()] : [])
+  ]);
+
   if (typeof initGlobalPrintStationMonitor === 'function') {
     initGlobalPrintStationMonitor();
   }
   setInterval(() => {
     if (document.visibilityState !== 'hidden') loadPrintAgentStatus();
   }, 10000);
-  await loadRecentPhotos(activeKioskEventId);
-  await loadAppDownloadInfo();
-  await loadCameraFlashSettings();
+
+  // Muat data tab sekunder di latar belakang tanpa memblokir tab Foto / Beranda
+  Promise.allSettled([
+    loadTemplates(),
+    loadSystemPrinters(),
+    loadAppDownloadInfo(),
+    loadCameraFlashSettings()
+  ]);
 });
 
 async function syncActiveEvent() {
@@ -437,24 +450,33 @@ function setupAdminOfflineEngine() {
   updateOfflineUI();
 }
 
-async function renderAdminOfflineQueue() {
+let lastOfflineQueueSignature = null;
+
+async function renderAdminOfflineQueue(force = false) {
   const box = document.getElementById('offlineQueueBox');
   const grid = document.getElementById('offlineSessionsGrid');
   if (!box || !grid || !window.pbOfflineStore) return;
 
   const sessions = await window.pbOfflineStore.getPendingSessions();
   if (!sessions || sessions.length === 0) {
+    lastOfflineQueueSignature = '';
     box.style.display = 'none';
     grid.innerHTML = '';
     return;
   }
+
+  const sig = sessions.map(s => `${s.id}:${s.printCopies || 1}:${s.createdAt || 0}`).join('|');
+  if (!force && sig === lastOfflineQueueSignature && box.style.display === 'block') {
+    return;
+  }
+  lastOfflineQueueSignature = sig;
 
   box.style.display = 'block';
   grid.innerHTML = sessions.map((s) => {
     const timeStr = new Date(s.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     const thumbSrc = s.finalImage || (Array.isArray(s.captures) && s.captures[0] && (s.captures[0].dataUrl || s.captures[0])) || '';
     const thumbHtml = thumbSrc
-      ? `<img src="${thumbSrc}" style="width: 100%; height: 100%; object-fit: contain; display: block;" alt="Foto Offline">`
+      ? `<img src="${thumbSrc}" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: contain; display: block;" alt="Foto Offline">`
       : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#8c6b53;">📁 ${(s.captures && s.captures.length) || 0} File HD</div>`;
     return `
       <div style="background: #fff; border: 1.5px solid #E5A823; border-radius: 14px; overflow: hidden; padding: 10px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.06);">
@@ -4594,10 +4616,29 @@ async function testPrintFromAdmin() {
 let cachedRecentPhotos = [];
 let cachedPrintJobs = [];
 let activeModalPhoto = null;
-const GALLERY_PAGE_SIZE = 60;
+const GALLERY_PAGE_SIZE = 24;
 let galleryCurrentPage = 1;
 let galleryLastEventFilter = null;
 let galleryPaginationState = null;
+let galleryLoadSeq = 0;
+let galleryRenderedSignature = '';
+let overviewRenderedSignature = '';
+let lastRenderedPrintJobsSignature = '';
+
+function getAdminPhotoThumbUrl(filePath, explicitThumbUrl = null) {
+  if (explicitThumbUrl && typeof explicitThumbUrl === 'string') return explicitThumbUrl;
+  if (!filePath || typeof filePath !== 'string') return filePath || '';
+  if (!filePath.startsWith('/uploads/')) return filePath;
+  const cleanPath = filePath.split('?')[0];
+  const base = cleanPath.slice(cleanPath.lastIndexOf('/') + 1);
+  if (!base || base.startsWith('.') || !/\.(jpe?g|png)$/i.test(base)) return filePath;
+  return `/api/photos/thumb/${encodeURIComponent(base)}`;
+}
+
+function buildPrintJobsRenderSignature(jobs) {
+  if (!Array.isArray(jobs) || jobs.length === 0) return 'empty';
+  return jobs.map(j => `${j.id}|${j.state || ''}|${j.copies || 1}|${j.spooler_job_id || ''}|${j.updated_at || ''}|${j.media_url || ''}`).join(';');
+}
 
 function populateGalleryEventFilter(preferredEventId = null) {
   const filterSelect = document.getElementById('galleryEventFilter');
@@ -4671,7 +4712,13 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
     } else if (filterEventId !== null && galleryLastEventFilter !== null && normalizedEventId !== galleryLastEventFilter) {
       targetPage = 1;
     }
+    const isPageOrEventChanged = (galleryLastEventFilter !== null && normalizedEventId !== galleryLastEventFilter) || (targetPage !== galleryCurrentPage);
     galleryLastEventFilter = normalizedEventId;
+
+    const myLoadSeq = ++galleryLoadSeq;
+    if (galleryGrid && isPageOrEventChanged) {
+      galleryGrid.style.opacity = '0.55';
+    }
 
     const qs = new URLSearchParams();
     qs.set('page', String(targetPage));
@@ -4682,6 +4729,8 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
     const res = await fetch(url);
     if (!res.ok) throw new Error('Gagal memuat galeri foto');
     const payload = await res.json();
+    if (myLoadSeq !== galleryLoadSeq) return;
+    if (galleryGrid) galleryGrid.style.opacity = '';
     const isArrayPayload = Array.isArray(payload);
     const photos = isArrayPayload ? payload : (payload.photos || []);
     const pagination = isArrayPayload
@@ -4722,24 +4771,31 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
         : `${totalCount} Foto Berframe (${eventNameLabel})${pageSuffix}`;
     }
 
-    // 1. Render Overview Grid (Beranda, up to 6 items — hanya perbarui saat halaman 1 agar Beranda tetap tampilkan foto terbaru)
+    // 1. Render Overview Grid (Beranda, up to 6 items — hanya perbarui saat halaman 1 & isi berubah agar DOM tidak repaint sia-sia)
     if (overviewGrid && (pagination.page === 1 || !overviewGrid.dataset.hasPhotos)) {
+      const top6 = cachedRecentPhotos.slice(0, 6);
+      const ovSig = top6.map(p => `${p.asset_id}|${p.file_path}|${p.created_at}`).join(';');
       if (cachedRecentPhotos.length === 0) {
-        overviewGrid.innerHTML = `
-          <div style="padding: 24px; text-align: center; color: var(--text-muted); grid-column: 1 / -1; background: var(--cream-bg); border-radius: 14px;">
-            Belum ada foto berframe untuk event ini. Ambil foto di Kiosk Booth untuk melihat hasilnya di sini.
-          </div>
-        `;
-      } else if (pagination.page === 1) {
+        if (overviewRenderedSignature !== 'empty') {
+          overviewRenderedSignature = 'empty';
+          overviewGrid.innerHTML = `
+            <div style="padding: 24px; text-align: center; color: var(--text-muted); grid-column: 1 / -1; background: var(--cream-bg); border-radius: 14px;">
+              Belum ada foto berframe untuk event ini. Ambil foto di Kiosk Booth untuk melihat hasilnya di sini.
+            </div>
+          `;
+        }
+      } else if (pagination.page === 1 && ovSig !== overviewRenderedSignature) {
+        overviewRenderedSignature = ovSig;
         overviewGrid.dataset.hasPhotos = 'true';
-        overviewGrid.innerHTML = cachedRecentPhotos.slice(0, 6).map((photo, idx) => {
+        overviewGrid.innerHTML = top6.map((photo, idx) => {
           const imgSrc = photo.file_path || '';
+          const thumbSrc = getAdminPhotoThumbUrl(imgSrc, photo.thumb_url);
           const timeStr = photo.created_at ? formatAdminTime(photo.created_at, photo.event_timezone || photo.event_id) : '';
           return `
             <div style="cursor: pointer; height: 180px; background: var(--cream-bg); border-radius: 16px; border: 2px solid var(--border-soft); display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; padding: 6px; position: relative; transition: transform 0.2s;" 
                  onmouseover="this.style.transform='translateY(-4px)'" onmouseout="this.style.transform='translateY(0)'"
                  onclick="openPhotoPreviewByIndex(${idx})" title="Klik untuk melihat foto ukuran penuh & opsi cetak ulang">
-              <img src="${imgSrc}" onerror="this.onerror=null; this.style.opacity='0.2';" style="max-height: 140px; border-radius: 10px; object-fit: contain;">
+              <img src="${thumbSrc}" data-fullsrc="${escapeHtml(imgSrc)}" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackTried!=='1'&&this.dataset.fullsrc&&this.src!==this.dataset.fullsrc){this.dataset.fallbackTried='1';this.src=this.dataset.fullsrc;}else{this.onerror=null;this.style.opacity='0.2';}" style="max-height: 140px; border-radius: 10px; object-fit: contain;">
               <span style="font-size: 11px; font-weight: 700; color: var(--caramel-brown); margin-top: 4px;">${timeStr}</span>
             </div>
           `;
@@ -4747,19 +4803,25 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
       }
     }
 
-    // 2. Render Full Gallery Grid (Foto Tab)
+    // 2. Render Full Gallery Grid (Foto Tab — gunakan thumbnail 360px + lazy loading + skip repaint bila data identik)
     if (galleryGrid) {
+      const nextGallerySig = `${normalizedEventId}|p${pagination.page}|` + cachedRecentPhotos.map(p => `${p.asset_id}|${p.file_path}|${p.print_job_id || ''}|${p.print_copies || ''}|${p.requested_print_copies || 0}|${p.requested_print_paper || ''}`).join(';');
       if (cachedRecentPhotos.length === 0) {
-        galleryGrid.innerHTML = `
-          <div style="padding: 36px; text-align: center; color: var(--text-muted); grid-column: 1 / -1; background: #fff; border-radius: 16px; border: 2px dashed var(--border-soft);">
-            <div style="font-size: 36px; margin-bottom: 8px;">📷</div>
-            <div style="font-size: 16px; font-weight: 800; color: var(--caramel-brown);">Belum Ada Foto Berframe Tersimpan</div>
-            <div style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">Foto berframe untuk event <strong>${escapeHtml(eventNameLabel)}</strong> akan otomatis muncul di galeri ini begitu sesi foto selesai di layar sentuh Kiosk.</div>
-          </div>
-        `;
-      } else {
+        if (galleryRenderedSignature !== `empty:${normalizedEventId}`) {
+          galleryRenderedSignature = `empty:${normalizedEventId}`;
+          galleryGrid.innerHTML = `
+            <div style="padding: 36px; text-align: center; color: var(--text-muted); grid-column: 1 / -1; background: #fff; border-radius: 16px; border: 2px dashed var(--border-soft);">
+              <div style="font-size: 36px; margin-bottom: 8px;">📷</div>
+              <div style="font-size: 16px; font-weight: 800; color: var(--caramel-brown);">Belum Ada Foto Berframe Tersimpan</div>
+              <div style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">Foto berframe untuk event <strong>${escapeHtml(eventNameLabel)}</strong> akan otomatis muncul di galeri ini begitu sesi foto selesai di layar sentuh Kiosk.</div>
+            </div>
+          `;
+        }
+      } else if (nextGallerySig !== galleryRenderedSignature) {
+        galleryRenderedSignature = nextGallerySig;
         galleryGrid.innerHTML = cachedRecentPhotos.map((photo, idx) => {
           const imgSrc = photo.file_path || '';
+          const thumbSrc = getAdminPhotoThumbUrl(imgSrc, photo.thumb_url);
           const timeStr = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '-';
           const isPrinted = !!photo.print_job_id;
           const reqOrder = getPhotoRequestedPrintOrder(photo);
@@ -4782,7 +4844,7 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
           return `
             <div class="card-pop" style="padding: 12px; ${cardHighlightStyle} border-radius: 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 4px 14px rgba(123, 72, 46, 0.06);">
               <div style="height: 220px; background: var(--cream-bg); border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; border: 1px solid var(--border-soft);" onclick="openPhotoPreviewByIndex(${idx})">
-                <img src="${imgSrc}" onerror="this.onerror=null; this.style.opacity='0.2';" style="max-height: 100%; max-width: 100%; object-fit: contain; border-radius: 8px;">
+                <img src="${thumbSrc}" data-fullsrc="${escapeHtml(imgSrc)}" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackTried!=='1'&&this.dataset.fullsrc&&this.src!==this.dataset.fullsrc){this.dataset.fallbackTried='1';this.src=this.dataset.fullsrc;}else{this.onerror=null;this.style.opacity='0.2';}" style="max-height: 100%; max-width: 100%; object-fit: contain; border-radius: 8px;">
               </div>
               
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
@@ -4820,6 +4882,7 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
       renderAdminOfflineQueue();
     }
   } catch (err) {
+    if (galleryGrid) galleryGrid.style.opacity = '';
     console.warn('loadRecentPhotos error:', err);
   }
 }
@@ -5775,6 +5838,7 @@ function renderActivePrintBanner(jobs) {
   }
 
   const thumbUrl = activeJob.media_url || '/assets/templates/strip-green-template.svg';
+  const thumbDisplayUrl = getAdminPhotoThumbUrl(thumbUrl);
   const timeStr = activeJob.created_at ? formatAdminTime(activeJob.created_at, activeJob.event_id, true) : 'Baru saja';
   const isSpooled = activeJob.state === 'spooled';
   const isAwaitingPaper = activeJob.state === 'awaiting_paper';
@@ -5785,7 +5849,7 @@ function renderActivePrintBanner(jobs) {
       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 18px;">
         <div style="display: flex; align-items: center; gap: 16px;">
           <div style="width: 58px; height: 76px; background: #fff; border-radius: 10px; overflow: hidden; border: 2px solid ${isAwaitingPaper ? '#D4A754' : 'var(--coral)'}; box-shadow: 0 4px 12px rgba(230,120,107,0.25); display: flex; align-items: center; justify-content: center; cursor: pointer;" onclick="openPhotoPreviewFromJob('${activeJob.id}')" title="Klik untuk lihat foto penuh">
-            <img src="${thumbUrl}" onerror="this.src='/assets/templates/strip-green-template.svg'" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+            <img src="${thumbDisplayUrl}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/assets/templates/strip-green-template.svg'" style="max-width: 100%; max-height: 100%; object-fit: contain;">
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -5915,6 +5979,7 @@ function renderPrintQueueTable() {
     }
 
     const thumbUrl = job.media_url || '/assets/templates/strip-green-template.svg';
+    const thumbDisplayUrl = getAdminPhotoThumbUrl(thumbUrl);
     const isLocal = isLocalPrintJob(job);
     const sourceBadge = isLocal
       ? `<span style="display:inline-block; margin-top:3px; padding:1px 6px; border-radius:6px; font-size:10px; font-weight:800; background:rgba(212,167,84,0.2); color:#7A4B0E; border:1px solid rgba(212,167,84,0.45);">💻 Lokal</span>`
@@ -5926,7 +5991,7 @@ function renderPrintQueueTable() {
           <div style="width: 44px; height: 58px; background: var(--cream-bg); border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; border: 1.5px solid var(--border-soft); box-shadow: 0 2px 6px rgba(0,0,0,0.06); transition: transform 0.2s;" 
                onmouseenter="this.style.transform='scale(1.08)'" onmouseleave="this.style.transform='scale(1)'"
                onclick="openPhotoPreviewFromJob('${job.id}')" title="Klik untuk pratinjau foto ukuran penuh">
-            <img src="${thumbUrl}" onerror="this.src='/assets/templates/strip-green-template.svg'" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+            <img src="${thumbDisplayUrl}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/assets/templates/strip-green-template.svg'" style="max-width: 100%; max-height: 100%; object-fit: contain;">
           </div>
         </td>
         <td style="padding: 12px 14px;">
@@ -5984,13 +6049,14 @@ function updateTabPrintsTable(jobs) {
     if (job.state === 'cancelled') stateBadge = 'badge-inactive';
 
     const thumbUrl = job.media_url || '/assets/templates/strip-green-template.svg';
+    const thumbDisplayUrl = getAdminPhotoThumbUrl(thumbUrl);
 
     return `
       <tr style="border-bottom: 1px solid var(--border-soft);">
         <td style="padding: 8px 12px; width: 75px; white-space: nowrap;">
           <div style="width: 44px; height: 58px; background: var(--cream-bg); border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; border: 1.5px solid var(--border-soft); box-shadow: 0 2px 6px rgba(0,0,0,0.06);" 
                onclick="openPhotoPreviewFromJob('${job.id}')" title="Klik untuk melihat foto ukuran penuh & opsi cetak ulang">
-            <img src="${thumbUrl}" onerror="this.src='/assets/templates/strip-green-template.svg'" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+            <img src="${thumbDisplayUrl}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/assets/templates/strip-green-template.svg'" style="max-width: 100%; max-height: 100%; object-fit: contain;">
           </div>
         </td>
         <td style="padding: 12px; font-family: monospace; font-weight: 700; font-size: 13px; white-space: nowrap;">${job.id}</td>
@@ -6039,11 +6105,15 @@ async function loadPrintJobs(isUserTriggered = false) {
     if (!res.ok) throw new Error('Gagal mengambil data antrean cetak');
     const jobs = await res.json();
     cachedPrintJobs = jobs || [];
+    const nextSig = buildPrintJobsRenderSignature(cachedPrintJobs);
 
     updatePrintQueueStats(cachedPrintJobs);
-    renderPrintQueueTable();
-    renderActivePrintBanner(cachedPrintJobs);
-    updateTabPrintsTable(cachedPrintJobs);
+    if (isUserTriggered || nextSig !== lastRenderedPrintJobsSignature) {
+      lastRenderedPrintJobsSignature = nextSig;
+      renderPrintQueueTable();
+      renderActivePrintBanner(cachedPrintJobs);
+      updateTabPrintsTable(cachedPrintJobs);
+    }
 
     if (isUserTriggered) {
       window.pbToast('✅ Antrean cetak berhasil disegarkan', 'ok', 2000);
@@ -6414,11 +6484,15 @@ async function pollGlobalPrintStation() {
     lastPrintJobsFetchAt = Date.now();
     const jobs = await res.json();
     cachedPrintJobs = jobs || [];
+    const nextSig = buildPrintJobsRenderSignature(cachedPrintJobs);
 
     updatePrintQueueStats(cachedPrintJobs);
-    renderPrintQueueTable();
-    renderActivePrintBanner(cachedPrintJobs);
-    updateTabPrintsTable(cachedPrintJobs);
+    if (nextSig !== lastRenderedPrintJobsSignature) {
+      lastRenderedPrintJobsSignature = nextSig;
+      renderPrintQueueTable();
+      renderActivePrintBanner(cachedPrintJobs);
+      updateTabPrintsTable(cachedPrintJobs);
+    }
 
     const monitorEventId = getMonitoredPrintEventId();
     const monitoredJobs = monitorEventId
@@ -7829,6 +7903,8 @@ const sgState = {
   activeSlotIdx: 0,
   paperChoice: '4R',
   filterKey: 'normal',
+  compareOriginal: false,
+  fullPreview: { mode: 'framed', poseIdx: 0, scale: 1, tx: 0, ty: 0, bound: false },
   imgCache: new Map(),
   frameCache: new Map(),
   isPrinting: false,
@@ -7836,6 +7912,41 @@ const sgState = {
   drag: { active: false, pointerId: null, lastX: 0, lastY: 0 },
   lastRenderedMeta: null
 };
+
+const SG_EDIT_PRESETS = {
+  fix_overexposed: { brightness: -20, highlights: -35, contrast: 8, saturation: 4, warmth: 0 },
+  fix_dark: { brightness: 24, highlights: 5, contrast: 6, saturation: 6, warmth: 4 },
+  vivid_clean: { brightness: 8, highlights: -8, contrast: 14, saturation: 18, warmth: 5 },
+  warm: { brightness: 4, highlights: 0, contrast: 4, saturation: 8, warmth: 24 },
+  cool: { brightness: 2, highlights: -5, contrast: 6, saturation: 2, warmth: -20 },
+  bw: { brightness: 4, highlights: -5, contrast: 16, saturation: -100, warmth: 0 }
+};
+
+function createDefaultSgAdjust() {
+  return { brightness: 0, highlights: 0, contrast: 0, saturation: 0, warmth: 0 };
+}
+
+function cloneSgAdjust(adj) {
+  if (!adj || typeof adj !== 'object') return createDefaultSgAdjust();
+  return {
+    brightness: Number(adj.brightness) || 0,
+    highlights: Number(adj.highlights) || 0,
+    contrast: Number(adj.contrast) || 0,
+    saturation: Number(adj.saturation) || 0,
+    warmth: Number(adj.warmth) || 0
+  };
+}
+
+function hasSgAdjust(adj) {
+  if (!adj || typeof adj !== 'object') return false;
+  return Boolean(
+    (Number(adj.brightness) || 0) !== 0 ||
+    (Number(adj.highlights) || 0) !== 0 ||
+    (Number(adj.contrast) || 0) !== 0 ||
+    (Number(adj.saturation) || 0) !== 0 ||
+    (Number(adj.warmth) || 0) !== 0
+  );
+}
 
 function getSpecialGalleryTemplatesPool() {
   if (Array.isArray(sgState.allTemplates) && sgState.allTemplates.length > 0) {
@@ -7988,7 +8099,12 @@ function getSelectedSpecialTemplate() {
 }
 
 function selectSpecialGallerySession(sessionId) {
+  const isNewSession = sgState.selectedSessionId !== sessionId;
   sgState.selectedSessionId = sessionId;
+  if (isNewSession) {
+    sgState.filterKey = 'normal';
+    sgState.compareOriginal = false;
+  }
   const session = getSelectedSpecialSession();
 
   // Utamakan frame milik event dari sesi yang dipilih (jangan langsung pakai frame global/event lain)
@@ -8006,10 +8122,12 @@ function selectSpecialGallerySession(sessionId) {
   }
 
   syncSpecialGalleryPaperWithTemplate(getSelectedSpecialTemplate());
-  resetSlotAssignmentsForTemplate(true);
+  resetSlotAssignmentsForTemplate(!isNewSession);
+  renderSpecialGalleryFilterBar();
   renderSpecialGallerySessionsList();
   renderSpecialGalleryPoses();
   renderSpecialGalleryTemplates();
+  syncSpecialGalleryEditControls();
   scheduleSpecialGalleryRender();
 }
 window.selectSpecialGallerySession = selectSpecialGallerySession;
@@ -8072,7 +8190,8 @@ function resetSlotAssignmentsForTemplate(preserveExisting = false) {
       poseIndex: poseIdx,
       panX: prevItem ? (prevItem.panX || 0) : 0,
       panY: prevItem ? (prevItem.panY || 0) : 0,
-      zoom: prevItem ? (prevItem.zoom || 1) : 1
+      zoom: prevItem ? (prevItem.zoom || 1) : 1,
+      adjust: prevItem ? cloneSgAdjust(prevItem.adjust) : createDefaultSgAdjust()
     };
   });
 
@@ -8081,22 +8200,28 @@ function resetSlotAssignmentsForTemplate(preserveExisting = false) {
   }
   renderSpecialGallerySlotTabs();
   updateSpecialGalleryZoomLabel();
+  syncSpecialGalleryEditControls();
 }
 
 function renderSpecialGallerySlotTabs() {
   const wrap = document.getElementById('specialGallerySlotTabs');
   const applyAllBtn = document.getElementById('sgBtnApplyPoseAll');
+  const applyAdjAllBtn = document.getElementById('sgBtnApplyAdjustAll');
   if (!wrap) return;
   const count = Math.max(1, (sgState.slotAssignments || []).length);
   if (applyAllBtn) {
     applyAllBtn.style.display = count > 1 ? 'inline-flex' : 'none';
   }
+  if (applyAdjAllBtn) {
+    applyAdjAllBtn.style.display = count > 1 ? 'inline-flex' : 'none';
+  }
   wrap.innerHTML = Array.from({ length: count }).map((_, idx) => {
     const assign = sgState.slotAssignments[idx] || { poseIndex: 0 };
     const isActive = idx === sgState.activeSlotIdx;
+    const editedMark = hasSgAdjust(assign.adjust) ? ' ✨' : '';
     return `
       <button type="button" class="sg-slot-pill ${isActive ? 'active' : ''}" onclick="selectSpecialGallerySlot(${idx})">
-        Slot #${idx + 1} · Foto #${assign.poseIndex + 1}
+        Slot #${idx + 1} · Foto #${assign.poseIndex + 1}${editedMark}
       </button>
     `;
   }).join('');
@@ -8107,6 +8232,7 @@ function selectSpecialGallerySlot(slotIdx) {
   renderSpecialGallerySlotTabs();
   renderSpecialGalleryPoses();
   updateSpecialGalleryZoomLabel();
+  syncSpecialGalleryEditControls();
   scheduleSpecialGalleryRender();
 }
 window.selectSpecialGallerySlot = selectSpecialGallerySlot;
@@ -8131,12 +8257,14 @@ function renderSpecialGalleryPoses() {
       .map((a, sIdx) => (a.poseIndex === idx ? `#${sIdx + 1}` : null))
       .filter(Boolean);
     const label = pose.isFinalFallback ? 'Foto Hasil' : `Pose #${pose.poseNumber}`;
+    const poseThumb = getAdminPhotoThumbUrl(pose.filePath);
     return `
-      <button type="button" class="sg-thumb-btn ${isSelected ? 'active' : ''}" onclick="assignPoseToActiveSpecialSlot(${idx})">
-        <img src="${escapeHtml(pose.filePath)}" onerror="this.onerror=null; this.style.opacity='0.2';" style="width: 100%; height: 64px; object-fit: cover; border-radius: 8px; background: #FFF5EA;">
+      <div class="sg-thumb-btn ${isSelected ? 'active' : ''}" role="button" tabindex="0" onclick="assignPoseToActiveSpecialSlot(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();assignPoseToActiveSpecialSlot(${idx});}" style="cursor: pointer;">
+        <img src="${escapeHtml(poseThumb)}" data-fullsrc="${escapeHtml(pose.filePath)}" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackTried!=='1'&&this.dataset.fullsrc&&this.src!==this.dataset.fullsrc){this.dataset.fallbackTried='1';this.src=this.dataset.fullsrc;}else{this.onerror=null;this.style.opacity='0.2';}" style="width: 100%; height: 64px; object-fit: cover; border-radius: 8px; background: #FFF5EA;">
         <span style="font-size: 11px; font-weight: 800; color: var(--caramel-brown);">${escapeHtml(label)}</span>
+        <button type="button" onclick="event.stopPropagation(); openSpecialGalleryFullPreview('pose', ${idx})" title="Lihat ${escapeHtml(label)} ukuran penuh" style="position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.45); background: rgba(30,18,12,0.75); color: #fff; font-size: 11px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;">🔍</button>
         ${usedSlots.length > 0 ? `<span style="position: absolute; top: 7px; right: 7px; background: var(--coral); color: #fff; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 999px;">Slot ${usedSlots.join(',')}</span>` : ''}
-      </button>
+      </div>
     `;
   }).join('');
 }
@@ -8145,7 +8273,7 @@ function assignPoseToActiveSpecialSlot(poseIdx) {
   const session = getSelectedSpecialSession();
   if (!session || !session.poses || !session.poses[poseIdx]) return;
   if (!sgState.slotAssignments[sgState.activeSlotIdx]) {
-    sgState.slotAssignments[sgState.activeSlotIdx] = { poseIndex: 0, panX: 0, panY: 0, zoom: 1 };
+    sgState.slotAssignments[sgState.activeSlotIdx] = { poseIndex: 0, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust() };
   }
   sgState.slotAssignments[sgState.activeSlotIdx].poseIndex = poseIdx;
   sgState.slotAssignments[sgState.activeSlotIdx].panX = 0;
@@ -8165,11 +8293,13 @@ function applyActivePoseToAllSlots() {
     poseIndex: cur.poseIndex,
     panX: 0,
     panY: 0,
-    zoom: 1
+    zoom: 1,
+    adjust: cloneSgAdjust(cur.adjust)
   }));
   renderSpecialGallerySlotTabs();
   renderSpecialGalleryPoses();
   updateSpecialGalleryZoomLabel();
+  syncSpecialGalleryEditControls();
   scheduleSpecialGalleryRender();
 }
 window.applyActivePoseToAllSlots = applyActivePoseToAllSlots;
@@ -8183,18 +8313,21 @@ function autoFillSpecialGallerySlots() {
     ? tpl.slots
     : [{ id: 'slot_1', pose_index: 1 }];
 
+  const prev = sgState.slotAssignments || [];
   sgState.slotAssignments = rawSlots.map((slot, idx) => {
     const wantedPose = (parseInt(slot.pose_index, 10) || (idx + 1)) - 1;
     return {
       poseIndex: wantedPose % poses.length,
       panX: 0,
       panY: 0,
-      zoom: 1
+      zoom: 1,
+      adjust: prev[idx] ? cloneSgAdjust(prev[idx].adjust) : createDefaultSgAdjust()
     };
   });
   renderSpecialGallerySlotTabs();
   renderSpecialGalleryPoses();
   updateSpecialGalleryZoomLabel();
+  syncSpecialGalleryEditControls();
   scheduleSpecialGalleryRender();
 }
 window.autoFillSpecialGallerySlots = autoFillSpecialGallerySlots;
@@ -8283,9 +8416,126 @@ function renderSpecialGalleryFilterBar() {
 function setSpecialGalleryFilter(key) {
   sgState.filterKey = key || 'normal';
   renderSpecialGalleryFilterBar();
+  syncSpecialGalleryEditControls();
   scheduleSpecialGalleryRender();
 }
 window.setSpecialGalleryFilter = setSpecialGalleryFilter;
+
+function getActiveSpecialSlotAdjust() {
+  if (!sgState.slotAssignments[sgState.activeSlotIdx]) {
+    sgState.slotAssignments[sgState.activeSlotIdx] = { poseIndex: 0, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust() };
+  }
+  const assign = sgState.slotAssignments[sgState.activeSlotIdx];
+  if (!assign.adjust) assign.adjust = createDefaultSgAdjust();
+  return assign.adjust;
+}
+
+function formatSgSliderVal(v) {
+  const n = Math.round(Number(v) || 0);
+  return n > 0 ? `+${n}` : String(n);
+}
+
+function syncSpecialGalleryEditControls() {
+  const assign = sgState.slotAssignments[sgState.activeSlotIdx] || { adjust: createDefaultSgAdjust() };
+  const adj = cloneSgAdjust(assign.adjust);
+  const fields = [
+    ['brightness', 'sgAdjBrightness', 'sgAdjBrightnessVal'],
+    ['highlights', 'sgAdjHighlights', 'sgAdjHighlightsVal'],
+    ['contrast', 'sgAdjContrast', 'sgAdjContrastVal'],
+    ['saturation', 'sgAdjSaturation', 'sgAdjSaturationVal'],
+    ['warmth', 'sgAdjWarmth', 'sgAdjWarmthVal']
+  ];
+  for (const [key, inputId, valId] of fields) {
+    const inp = document.getElementById(inputId);
+    const lbl = document.getElementById(valId);
+    if (inp) inp.value = String(adj[key]);
+    if (lbl) lbl.textContent = formatSgSliderVal(adj[key]);
+  }
+  const slotBadge = document.getElementById('sgEditSlotBadge');
+  if (slotBadge) {
+    slotBadge.textContent = `Slot #${sgState.activeSlotIdx + 1}`;
+  }
+  const compareBtn = document.getElementById('sgBtnCompareOriginal');
+  const anyEdited = hasSgAdjust(adj) || (sgState.filterKey && sgState.filterKey !== 'normal');
+  if (compareBtn) {
+    compareBtn.style.display = anyEdited ? 'inline-flex' : 'none';
+  }
+  const applyAdjAllBtn = document.getElementById('sgBtnApplyAdjustAll');
+  if (applyAdjAllBtn) {
+    applyAdjAllBtn.style.display = (sgState.slotAssignments || []).length > 1 ? 'inline-flex' : 'none';
+  }
+}
+
+function setSpecialGalleryAdjustment(field, rawValue) {
+  const validBounds = {
+    brightness: [-60, 60],
+    highlights: [-60, 40],
+    contrast: [-50, 50],
+    saturation: [-100, 60],
+    warmth: [-40, 40]
+  };
+  const bounds = validBounds[field];
+  if (!bounds) return;
+  const parsed = Math.round(Number(rawValue) || 0);
+  const clamped = Math.max(bounds[0], Math.min(bounds[1], parsed));
+  const adj = getActiveSpecialSlotAdjust();
+  adj[field] = clamped;
+  sgState.compareOriginal = false;
+  syncSpecialGalleryEditControls();
+  renderSpecialGallerySlotTabs();
+  scheduleSpecialGalleryRender();
+}
+window.setSpecialGalleryAdjustment = setSpecialGalleryAdjustment;
+
+function applySpecialGalleryEditPreset(presetKey) {
+  const preset = SG_EDIT_PRESETS[presetKey];
+  if (!preset) return;
+  const assign = sgState.slotAssignments[sgState.activeSlotIdx];
+  if (!assign) return;
+  assign.adjust = cloneSgAdjust(preset);
+  sgState.compareOriginal = false;
+  syncSpecialGalleryEditControls();
+  renderSpecialGallerySlotTabs();
+  scheduleSpecialGalleryRender();
+}
+window.applySpecialGalleryEditPreset = applySpecialGalleryEditPreset;
+
+function resetSpecialGalleryAdjustments() {
+  const assign = sgState.slotAssignments[sgState.activeSlotIdx];
+  if (assign) {
+    assign.adjust = createDefaultSgAdjust();
+  }
+  sgState.filterKey = 'normal';
+  sgState.compareOriginal = false;
+  renderSpecialGalleryFilterBar();
+  syncSpecialGalleryEditControls();
+  renderSpecialGallerySlotTabs();
+  scheduleSpecialGalleryRender();
+}
+window.resetSpecialGalleryAdjustments = resetSpecialGalleryAdjustments;
+
+function applySpecialGalleryAdjustToAllSlots() {
+  const srcAdj = cloneSgAdjust(getActiveSpecialSlotAdjust());
+  sgState.slotAssignments = (sgState.slotAssignments || []).map(a => ({
+    ...a,
+    adjust: cloneSgAdjust(srcAdj)
+  }));
+  renderSpecialGallerySlotTabs();
+  syncSpecialGalleryEditControls();
+  scheduleSpecialGalleryRender();
+  if (window.pbToast) {
+    window.pbToast('✨ Setelan cahaya & warna diterapkan ke semua slot!', 'ok', 2000);
+  }
+}
+window.applySpecialGalleryAdjustToAllSlots = applySpecialGalleryAdjustToAllSlots;
+
+function setSpecialGalleryCompareOriginal(active) {
+  const next = Boolean(active);
+  if (sgState.compareOriginal === next) return;
+  sgState.compareOriginal = next;
+  scheduleSpecialGalleryRender();
+}
+window.setSpecialGalleryCompareOriginal = setSpecialGalleryCompareOriginal;
 
 function updateSpecialGalleryZoomLabel() {
   const label = document.getElementById('specialGalleryZoomLabel');
@@ -8532,9 +8782,11 @@ async function renderSpecialGalleryCanvas(forExport = false) {
       poseIndex: idx % poses.length,
       panX: 0,
       panY: 0,
-      zoom: 1
+      zoom: 1,
+      adjust: createDefaultSgAdjust()
     });
     renderSpecialGallerySlotTabs();
+    syncSpecialGalleryEditControls();
   }
 
   canvas.width = tplW;
@@ -8548,7 +8800,7 @@ async function renderSpecialGalleryCanvas(forExport = false) {
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
-    const assign = sgState.slotAssignments[i] || { poseIndex: i % poses.length, panX: 0, panY: 0, zoom: 1 };
+    const assign = sgState.slotAssignments[i] || { poseIndex: i % poses.length, panX: 0, panY: 0, zoom: 1, adjust: createDefaultSgAdjust() };
     const pIdx = Math.max(0, Math.min(poses.length - 1, assign.poseIndex || 0));
     const pImg = loadedImgs[pIdx] || loadedImgs[0];
     if (!pImg) continue;
@@ -8567,8 +8819,17 @@ async function renderSpecialGalleryCanvas(forExport = false) {
     ctx.rect(slot.x - 1, slot.y - 1, slot.width + 2, slot.height + 2);
     ctx.clip();
 
-    if (window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.drawFilteredImage === 'function' && sgState.filterKey && sgState.filterKey !== 'normal') {
-      window.MafazaPhotoFilters.drawFilteredImage(ctx, pImg, dx, dy, dw, dh, sgState.filterKey, 100, poses[pIdx].filePath);
+    const activeFilterKey = (!forExport && sgState.compareOriginal) ? 'normal' : (sgState.filterKey || 'normal');
+    const slotAdjust = (!forExport && sgState.compareOriginal) ? null : (assign.adjust || null);
+    const needsGrading = (activeFilterKey !== 'normal') || hasSgAdjust(slotAdjust);
+
+    if (needsGrading && window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.drawFilteredImage === 'function') {
+      window.MafazaPhotoFilters.drawFilteredImage(ctx, pImg, dx, dy, dw, dh, activeFilterKey, {
+        intensity: 1.0,
+        adjust: slotAdjust,
+        maxDim: forExport ? 0 : 960,
+        cacheKey: `${poses[pIdx].filePath}_s${i}`
+      });
     } else {
       ctx.drawImage(pImg, dx, dy, dw, dh);
     }
@@ -8622,6 +8883,7 @@ function bindSpecialGalleryCanvasDrag() {
         renderSpecialGallerySlotTabs();
         renderSpecialGalleryPoses();
         updateSpecialGalleryZoomLabel();
+        syncSpecialGalleryEditControls();
       }
     }
   };
@@ -8634,6 +8896,7 @@ function bindSpecialGalleryCanvasDrag() {
   // 1. MOUSE DRAG (Desktop / Laptop Mouse)
   touchSurface.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
     const coords = getCanvasCoords(e.clientX, e.clientY);
     activateSlotAtPoint(coords.x, coords.y);
     isDragging = true;
@@ -8679,6 +8942,7 @@ function bindSpecialGalleryCanvasDrag() {
 
   // 3. MULTI-TOUCH GESTURES (HP, Tablet, Layar Sentuh: 1 Jari Geser + 2 Jari Pinch-to-Zoom)
   touchSurface.addEventListener('touchstart', (e) => {
+    if (e.target && e.target.closest && e.target.closest('button')) return;
     if (!e.touches || e.touches.length === 0) return;
     e.preventDefault();
 
@@ -8929,6 +9193,243 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
   }
 }
 window.executeSpecialGalleryPrint = executeSpecialGalleryPrint;
+
+// -------------------------------------------------------------
+// GALERI KHUSUS FULL-SCREEN LIGHTBOX PREVIEW (ZOOM & CEK FOKUS)
+// -------------------------------------------------------------
+function applySgFullPreviewTransform() {
+  const img = document.getElementById('sgFullPreviewImg');
+  const stage = document.getElementById('sgFullPreviewStage');
+  const lbl = document.getElementById('sgFullPreviewZoomLabel');
+  const fp = sgState.fullPreview;
+  fp.scale = Math.max(1, Math.min(5, Number(fp.scale) || 1));
+
+  if (stage && img && fp.scale > 1) {
+    const baseW = img.offsetWidth || stage.clientWidth || 800;
+    const baseH = img.offsetHeight || stage.clientHeight || 600;
+    const maxTx = Math.max(0, (baseW * fp.scale - stage.clientWidth) / 2 + 40);
+    const maxTy = Math.max(0, (baseH * fp.scale - stage.clientHeight) / 2 + 40);
+    fp.tx = Math.max(-maxTx, Math.min(maxTx, fp.tx));
+    fp.ty = Math.max(-maxTy, Math.min(maxTy, fp.ty));
+  } else {
+    fp.tx = 0;
+    fp.ty = 0;
+  }
+
+  if (img) {
+    img.style.transform = `translate3d(${fp.tx.toFixed(1)}px, ${fp.ty.toFixed(1)}px, 0) scale(${fp.scale.toFixed(3)})`;
+  }
+  if (stage) {
+    stage.style.cursor = fp.scale > 1.02 ? 'grab' : 'zoom-in';
+  }
+  if (lbl) {
+    lbl.textContent = `${fp.scale.toFixed(1)}×`;
+  }
+}
+
+function resetSgFullPreviewZoom() {
+  sgState.fullPreview.scale = 1;
+  sgState.fullPreview.tx = 0;
+  sgState.fullPreview.ty = 0;
+  applySgFullPreviewTransform();
+}
+window.resetSgFullPreviewZoom = resetSgFullPreviewZoom;
+
+function adjustSgFullPreviewZoom(delta) {
+  sgState.fullPreview.scale = Math.max(1, Math.min(5, Number(((sgState.fullPreview.scale || 1) + delta).toFixed(2))));
+  applySgFullPreviewTransform();
+}
+window.adjustSgFullPreviewZoom = adjustSgFullPreviewZoom;
+
+function toggleSgFullPreviewFocusZoom() {
+  const cur = sgState.fullPreview.scale || 1;
+  if (cur < 2.2) sgState.fullPreview.scale = 2.5;
+  else if (cur < 3.6) sgState.fullPreview.scale = 4.0;
+  else {
+    sgState.fullPreview.scale = 1;
+    sgState.fullPreview.tx = 0;
+    sgState.fullPreview.ty = 0;
+  }
+  applySgFullPreviewTransform();
+}
+window.toggleSgFullPreviewFocusZoom = toggleSgFullPreviewFocusZoom;
+
+function bindSgFullPreviewGestures() {
+  const stage = document.getElementById('sgFullPreviewStage');
+  if (!stage || sgState.fullPreview.bound) return;
+  sgState.fullPreview.bound = true;
+
+  let dragging = false;
+  let pinching = false;
+  let lastX = 0;
+  let lastY = 0;
+  let pinchDist0 = 1;
+  let pinchScale0 = 1;
+
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.25 : -0.25;
+    sgState.fullPreview.scale = Math.max(1, Math.min(5, Number(((sgState.fullPreview.scale || 1) + step).toFixed(2))));
+    applySgFullPreviewTransform();
+  }, { passive: false });
+
+  stage.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    toggleSgFullPreviewFocusZoom();
+  });
+
+  stage.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || sgState.fullPreview.scale <= 1.02) return;
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    stage.style.cursor = 'grabbing';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    sgState.fullPreview.tx += e.clientX - lastX;
+    sgState.fullPreview.ty += e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    applySgFullPreviewTransform();
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (dragging) {
+      dragging = false;
+      applySgFullPreviewTransform();
+    }
+  });
+
+  stage.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length === 0) return;
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      pinching = true;
+      dragging = false;
+      pinchDist0 = Math.max(12, Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY));
+      pinchScale0 = sgState.fullPreview.scale || 1;
+    } else if (e.touches.length === 1 && sgState.fullPreview.scale > 1.02) {
+      e.preventDefault();
+      dragging = true;
+      pinching = false;
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+    }
+  }, { passive: false });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (pinching && e.touches && e.touches.length >= 2) {
+      e.preventDefault();
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      sgState.fullPreview.scale = Math.max(1, Math.min(5, pinchScale0 * (d / pinchDist0)));
+      applySgFullPreviewTransform();
+    } else if (dragging && e.touches && e.touches.length === 1) {
+      e.preventDefault();
+      sgState.fullPreview.tx += e.touches[0].clientX - lastX;
+      sgState.fullPreview.ty += e.touches[0].clientY - lastY;
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+      applySgFullPreviewTransform();
+    }
+  }, { passive: false });
+
+  stage.addEventListener('touchend', (e) => {
+    if (!e.touches || e.touches.length === 0) {
+      dragging = false;
+      pinching = false;
+    } else if (e.touches.length === 1) {
+      pinching = false;
+      dragging = sgState.fullPreview.scale > 1.02;
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const m = document.getElementById('specialGalleryFullPreviewModal');
+      if (m && m.style.display === 'flex') closeSpecialGalleryFullPreview();
+    }
+  });
+}
+
+function renderSgFullPreviewTabs() {
+  const wrap = document.getElementById('sgFullPreviewTabs');
+  if (!wrap) return;
+  const session = getSelectedSpecialSession();
+  const poses = (session && session.poses) || [];
+  const fp = sgState.fullPreview;
+  const pillStyle = (active) => active
+    ? 'padding: 5px 11px; border-radius: 999px; border: 1.5px solid var(--coral); background: var(--coral); color: #fff; font-size: 11.5px; font-weight: 800; cursor: pointer;'
+    : 'padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.1); color: #FFFDF9; font-size: 11.5px; font-weight: 700; cursor: pointer;';
+
+  const tabs = [
+    `<button type="button" style="${pillStyle(fp.mode === 'framed')}" onclick="openSpecialGalleryFullPreview('framed')">🖼️ Hasil Frame</button>`
+  ];
+  poses.forEach((pose, idx) => {
+    const lbl = pose.isFinalFallback ? 'Foto Hasil' : `Pose #${pose.poseNumber}`;
+    tabs.push(`<button type="button" style="${pillStyle(fp.mode === 'pose' && fp.poseIdx === idx)}" onclick="openSpecialGalleryFullPreview('pose', ${idx})">📷 ${escapeHtml(lbl)}</button>`);
+  });
+  wrap.innerHTML = tabs.join('');
+}
+
+async function openSpecialGalleryFullPreview(mode = 'framed', poseIdx = 0) {
+  const modal = document.getElementById('specialGalleryFullPreviewModal');
+  const img = document.getElementById('sgFullPreviewImg');
+  const titleEl = document.getElementById('sgFullPreviewTitle');
+  const useBtn = document.getElementById('sgFullPreviewUsePoseBtn');
+  if (!modal || !img) return;
+
+  bindSgFullPreviewGestures();
+  const session = getSelectedSpecialSession();
+  const poses = (session && session.poses) || [];
+
+  sgState.fullPreview.mode = mode === 'pose' ? 'pose' : 'framed';
+  sgState.fullPreview.poseIdx = Math.max(0, Math.min(Math.max(0, poses.length - 1), Number(poseIdx) || 0));
+  resetSgFullPreviewZoom();
+
+  modal.style.display = 'flex';
+  renderSgFullPreviewTabs();
+
+  if (sgState.fullPreview.mode === 'pose' && poses[sgState.fullPreview.poseIdx]) {
+    const pose = poses[sgState.fullPreview.poseIdx];
+    const lbl = pose.isFinalFallback ? 'Foto Hasil' : `Pose #${pose.poseNumber}`;
+    if (titleEl) titleEl.textContent = `📷 Foto Asli Full — ${lbl}`;
+    if (useBtn) {
+      useBtn.style.display = 'inline-flex';
+      useBtn.textContent = `✅ Pakai ${lbl} ke Slot #${sgState.activeSlotIdx + 1}`;
+    }
+    img.src = pose.filePath;
+  } else {
+    if (titleEl) titleEl.textContent = '🖼️ Pratinjau Full — Hasil Frame (Siap Cetak)';
+    if (useBtn) useBtn.style.display = 'none';
+    const canvas = await renderSpecialGalleryCanvas(true);
+    if (canvas) {
+      img.src = canvas.toDataURL('image/jpeg', 0.94);
+    }
+    scheduleSpecialGalleryRender();
+  }
+}
+window.openSpecialGalleryFullPreview = openSpecialGalleryFullPreview;
+
+function usePoseFromFullPreview() {
+  if (sgState.fullPreview.mode !== 'pose') return;
+  assignPoseToActiveSpecialSlot(sgState.fullPreview.poseIdx);
+  closeSpecialGalleryFullPreview();
+  if (window.pbToast) {
+    window.pbToast(`✅ Pose #${sgState.fullPreview.poseIdx + 1} dipasang ke Slot #${sgState.activeSlotIdx + 1}`, 'ok', 2000);
+  }
+}
+window.usePoseFromFullPreview = usePoseFromFullPreview;
+
+function closeSpecialGalleryFullPreview() {
+  const modal = document.getElementById('specialGalleryFullPreviewModal');
+  if (modal) modal.style.display = 'none';
+  resetSgFullPreviewZoom();
+}
+window.closeSpecialGalleryFullPreview = closeSpecialGalleryFullPreview;
 
 // -------------------------------------------------------------
 // ADMIN LOGOUT & AUTHENTICATION SESSION GUARDS

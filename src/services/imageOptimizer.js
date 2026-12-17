@@ -132,3 +132,115 @@ export function optimizePhotoFile(absFilePath, options = {}) {
     return { path: absFilePath, size: fs.statSync(absFilePath).size, wasCompressed: false };
   }
 }
+
+/**
+ * Buat thumbnail JPEG ringan (~15-25KB, maxDimension 360px) untuk daftar galeri Admin/Kiosk/Mingle.
+ * Memakai bilinear sampling cepat agar teks bingkai tetap halus, dan menulis secara atomik (.tmp -> rename)
+ * agar tidak pernah menyajikan file terpotong saat request paralel.
+ */
+export function generateThumbnailFile(absSourcePath, absThumbPath, options = {}) {
+  const quality = options.quality || 74;
+  const maxDim = options.maxDimension || 360;
+
+  if (!absSourcePath || !absThumbPath || !fs.existsSync(absSourcePath)) return null;
+
+  try {
+    const buf = fs.readFileSync(absSourcePath);
+    const img = decodeImage(buf);
+    if (!img || !img.width || !img.height) return null;
+
+    const { width, height, channels, data } = img;
+    let targetW = width;
+    let targetH = height;
+    if (width > maxDim || height > maxDim) {
+      const ratio = Math.min(maxDim / width, maxDim / height);
+      targetW = Math.max(1, Math.round(width * ratio));
+      targetH = Math.max(1, Math.round(height * ratio));
+    }
+
+    let rgbaData = Buffer.alloc(targetW * targetH * 4);
+    const xRatio = width / targetW;
+    const yRatio = height / targetH;
+    const maxSrcX = width - 1;
+    const maxSrcY = height - 1;
+
+    for (let y = 0; y < targetH; y++) {
+      const fy = (y + 0.5) * yRatio - 0.5;
+      const y0 = fy <= 0 ? 0 : (fy >= maxSrcY ? maxSrcY : Math.floor(fy));
+      const y1 = y0 < maxSrcY ? y0 + 1 : maxSrcY;
+      const wy = fy <= 0 ? 0 : (fy >= maxSrcY ? 0 : (fy - y0));
+      const wy0 = 1 - wy;
+      const row0 = y0 * width * channels;
+      const row1 = y1 * width * channels;
+      const dstRow = y * targetW * 4;
+
+      for (let x = 0; x < targetW; x++) {
+        const fx = (x + 0.5) * xRatio - 0.5;
+        const x0 = fx <= 0 ? 0 : (fx >= maxSrcX ? maxSrcX : Math.floor(fx));
+        const x1 = x0 < maxSrcX ? x0 + 1 : maxSrcX;
+        const wx = fx <= 0 ? 0 : (fx >= maxSrcX ? 0 : (fx - x0));
+        const wx0 = 1 - wx;
+
+        const w00 = wx0 * wy0;
+        const w10 = wx * wy0;
+        const w01 = wx0 * wy;
+        const w11 = wx * wy;
+
+        const i00 = row0 + x0 * channels;
+        const i10 = row0 + x1 * channels;
+        const i01 = row1 + x0 * channels;
+        const i11 = row1 + x1 * channels;
+
+        let r, g, b;
+        if (channels === 4) {
+          const a00 = data[i00 + 3] / 255;
+          const a10 = data[i10 + 3] / 255;
+          const a01 = data[i01 + 3] / 255;
+          const a11 = data[i11 + 3] / 255;
+          r = (data[i00] * a00 + 255 * (1 - a00)) * w00 +
+              (data[i10] * a10 + 255 * (1 - a10)) * w10 +
+              (data[i01] * a01 + 255 * (1 - a01)) * w01 +
+              (data[i11] * a11 + 255 * (1 - a11)) * w11;
+          g = (data[i00 + 1] * a00 + 255 * (1 - a00)) * w00 +
+              (data[i10 + 1] * a10 + 255 * (1 - a10)) * w10 +
+              (data[i01 + 1] * a01 + 255 * (1 - a01)) * w01 +
+              (data[i11 + 1] * a11 + 255 * (1 - a11)) * w11;
+          b = (data[i00 + 2] * a00 + 255 * (1 - a00)) * w00 +
+              (data[i10 + 2] * a10 + 255 * (1 - a10)) * w10 +
+              (data[i01 + 2] * a01 + 255 * (1 - a01)) * w01 +
+              (data[i11 + 2] * a11 + 255 * (1 - a11)) * w11;
+        } else {
+          r = data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11;
+          g = data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11;
+          b = data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11;
+        }
+
+        const dstIdx = dstRow + x * 4;
+        rgbaData[dstIdx] = Math.round(r);
+        rgbaData[dstIdx + 1] = Math.round(g);
+        rgbaData[dstIdx + 2] = Math.round(b);
+        rgbaData[dstIdx + 3] = 255;
+      }
+    }
+
+    const encoded = jpeg.encode({
+      width: targetW,
+      height: targetH,
+      data: rgbaData
+    }, quality);
+
+    if (img) img.data = null;
+    rgbaData = null;
+
+    const dir = path.dirname(absThumbPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${absThumbPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+    fs.writeFileSync(tmpPath, encoded.data);
+    fs.renameSync(tmpPath, absThumbPath);
+
+    return { path: absThumbPath, size: encoded.data.length, width: targetW, height: targetH };
+  } catch (err) {
+    console.warn('generateThumbnailFile warning:', err.message);
+    return null;
+  }
+}

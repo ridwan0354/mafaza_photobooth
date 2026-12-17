@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.46';
+const CACHE_NAME = 'mafaza-offline-v4.48';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -108,8 +108,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Installer APK harus selalu diunduh dari server, termasuk saat dibuka lewat QR.
-  if (url.pathname.endsWith('.apk')) return;
+  // Installer APK & thumbnail galeri immutable ditangani langsung oleh browser/HTTP cache tanpa overhead Service Worker.
+  if (url.pathname.endsWith('.apk') || url.pathname.startsWith('/api/photos/thumb/')) return;
 
   // A. NAVIGASI HALAMAN HTML (Kiosk, Admin, Gallery)
   // Ketika user me-refresh halaman di Mode Pesawat, Service Worker mengembalikan HTML dari cache
@@ -160,12 +160,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // B. ENDPOINT API GET (gunakan batas waktu 2.5 detik agar sinyal lambat langsung memakai cache)
+  // B. ENDPOINT API GET (batas waktu 6 detik agar sinyal seluler lambat tetap mendapat data terbaru)
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       (async () => {
         try {
-          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout')), 2500));
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout')), 6000));
           const netRes = await Promise.race([fetch(req, { cache: 'no-store' }), timeoutPromise]);
           if (netRes && netRes.ok) {
             // Cache respon API sukses untuk cadangan saat offline
@@ -212,6 +212,27 @@ self.addEventListener('fetch', (event) => {
         } catch (err) {}
         const cached = await caches.match(req) || await caches.match(url.pathname);
         return cached || fetch(req);
+      })()
+    );
+    return;
+  }
+
+  // File /uploads/ bersifat immutable (nama file unik) -> Cache-First agar tidak memicu background re-fetch tiap kali dibuka
+  if (url.pathname.startsWith('/uploads/')) {
+    event.respondWith(
+      (async () => {
+        const cached = await caches.match(req);
+        if (cached) return cached;
+        try {
+          const netRes = await fetch(req);
+          if (netRes && netRes.ok && req.url.startsWith('http')) {
+            const cache = await caches.open(CACHE_NAME);
+            cache.put(req, netRes.clone());
+          }
+          return netRes;
+        } catch (err) {
+          return cached || new Response('', { status: 404 });
+        }
       })()
     );
     return;

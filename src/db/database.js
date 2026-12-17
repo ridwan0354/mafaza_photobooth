@@ -238,6 +238,11 @@ function runMigrations() {
   // Profil printer terpisah per event (NULL = profil default global)
   ensureColumn('printer_profiles', 'event_id', 'TEXT');
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_printer_profiles_event ON printer_profiles(tenant_id, event_id)'); } catch (e) {}
+  // Index komposit untuk mempercepat Admin -> Foto, Galeri Kiosk/Mingle, dan status print_jobs (nol full-table scan)
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_print_jobs_session_created ON print_jobs(photo_session_id, created_at DESC)'); } catch (e) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_assets_event_type_created ON media_assets(tenant_id, event_id, type, created_at DESC)'); } catch (e) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_assets_session_type_created ON media_assets(photo_session_id, type, created_at DESC)'); } catch (e) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_photo_sessions_local_id ON photo_sessions(local_session_id)'); } catch (e) {}
 
   ensureStarterLandscapeTemplates();
   ensureStarterSalesProducts();

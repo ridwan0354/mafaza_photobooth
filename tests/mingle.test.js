@@ -3927,3 +3927,224 @@ test('Admin & Kiosk gallery deduplicate reframed sessions, record local Galeri K
     }
   }
 });
+
+test('Admin Foto performance: disk-cached thumbnails, indexed SQLite queries without SCAN pj, lazy boot & SW bypass', async () => {
+  const express = (await import('express')).default;
+  const jpeg = (await import('jpeg-js')).default;
+  const { apiRouter } = await import('../src/routes/api.js');
+  const { createToken } = await import('../src/services/auth.js');
+
+  const tenantId = 'tenant_studiokeren_01';
+  const suffix = String(Date.now()).slice(-6);
+  const evId = `ev_perf_${suffix}`;
+  const sessId = `sess_perf_${suffix}`;
+  const assetId = `asset_perf_${suffix}`;
+  const fileName = `test_perf_${suffix}.jpg`;
+  const uploadsDir = path.join(process.cwd(), 'public/uploads');
+  const origAbs = path.join(uploadsDir, fileName);
+  const thumbAbs = path.join(uploadsDir, '_thumbs', `${fileName}.thumb.jpg`);
+
+  // Create a real 1200x800 synthetic JPEG on disk
+  const srcW = 1200;
+  const srcH = 800;
+  const rawRgba = Buffer.alloc(srcW * srcH * 4);
+  for (let y = 0; y < srcH; y++) {
+    for (let x = 0; x < srcW; x++) {
+      const i = (y * srcW + x) * 4;
+      rawRgba[i] = (x * 255) / srcW;
+      rawRgba[i + 1] = (y * 255) / srcH;
+      rawRgba[i + 2] = 160;
+      rawRgba[i + 3] = 255;
+    }
+  }
+  const encodedBig = jpeg.encode({ width: srcW, height: srcH, data: rawRgba }, 92);
+  fs.mkdirSync(uploadsDir, { recursive: true });
+  fs.writeFileSync(origAbs, encodedBig.data);
+
+  const app = express();
+  app.use((req, res, next) => { req.cookies = {}; next(); });
+  app.use(express.json());
+  app.use('/api', apiRouter);
+  const srv = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const adminToken = createToken({ id: 'user_business_owner_01', userId: 'user_business_owner_01', tenantId, role: 'super_admin', name: 'Perf' });
+  const headers = { Authorization: `Bearer ${adminToken}` };
+
+  try {
+    db.prepare(`INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone, config_json) VALUES (?, ?, ?, '2026-12-01T00:00:00Z', '2026-12-30T00:00:00Z', 'active', 'Asia/Makassar', '{}')`)
+      .run(evId, tenantId, `Perf Event ${suffix}`);
+    db.prepare(`INSERT INTO photo_sessions (id, tenant_id, event_id, mode, status, requested_print_paper, requested_print_copies) VALUES (?, ?, ?, 'single', 'completed', '4x6', 1)`)
+      .run(sessId, tenantId, evId);
+    db.prepare(`INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path) VALUES (?, ?, ?, ?, 'final_photo', 'print_hires', ?)`)
+      .run(assetId, tenantId, evId, sessId, `/uploads/${fileName}`);
+
+    // 1. /api/photos/recent exposes thumb_url while preserving full-res file_path
+    const listRes = await fetch(`${baseUrl}/api/photos/recent?eventId=${encodeURIComponent(evId)}&page=1&limit=24`, { headers });
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.photos.length, 1);
+    assert.equal(listJson.photos[0].file_path, `/uploads/${fileName}`);
+    assert.equal(listJson.photos[0].thumb_url, `/api/photos/thumb/${fileName}`);
+
+    // 2. /api/photos/thumb/:filename generates a resized <= 360px JPEG cached on disk with immutable Cache-Control
+    const tRes1 = await fetch(`${baseUrl}${listJson.photos[0].thumb_url}`);
+    assert.equal(tRes1.status, 200);
+    assert.match(tRes1.headers.get('cache-control') || '', /immutable/);
+    const thumbBuf = Buffer.from(await tRes1.arrayBuffer());
+    const decodedThumb = jpeg.decode(thumbBuf, { useTArray: true });
+    assert.equal(decodedThumb.width, 360);
+    assert.equal(decodedThumb.height, 240);
+    assert.ok(fs.existsSync(thumbAbs), 'Thumbnail must be persisted to _thumbs disk cache');
+
+    // Second request hits disk cache cleanly
+    const tRes2 = await fetch(`${baseUrl}${listJson.photos[0].thumb_url}`);
+    assert.equal(tRes2.status, 200);
+
+    // Reject traversal attempts
+    const badRes = await fetch(`${baseUrl}/api/photos/thumb/..%2F..%2Fpackage.json`);
+    assert.ok(badRes.status === 400 || badRes.status === 404);
+
+    // 3. Verify EXPLAIN QUERY PLAN for stats has zero full-table SCAN on print_jobs
+    const plan = db.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT COUNT(*) as total,
+             SUM(CASE WHEN COALESCE(ps.requested_print_copies, 0) > 0
+                       AND NOT EXISTS (SELECT 1 FROM print_jobs pj WHERE pj.media_asset_id = ma.id)
+                       AND (ma.photo_session_id IS NULL OR NOT EXISTS (SELECT 1 FROM print_jobs pj WHERE pj.photo_session_id = ma.photo_session_id))
+                      THEN 1 ELSE 0 END) as pending_order_count
+      FROM media_assets ma
+      LEFT JOIN photo_sessions ps ON ma.photo_session_id = ps.id
+      WHERE ma.tenant_id = ? AND ma.event_id = ? AND (ma.type = 'final_photo' OR ma.variant = 'print_hires')
+    `).all(tenantId, evId);
+    const planText = plan.map(r => r.detail || '').join('\n');
+    assert.doesNotMatch(planText, /SCAN pj\b/, `Stats query must use print_jobs indexes instead of SCAN pj:\n${planText}`);
+
+    // 4. Deleting the photo cleans up both original file and cached thumbnail
+    const delRes = await fetch(`${baseUrl}/api/photos/${encodeURIComponent(assetId)}`, { method: 'DELETE', headers });
+    assert.equal(delRes.status, 200);
+    assert.equal(fs.existsSync(origAbs), false, 'Original photo deleted');
+    assert.equal(fs.existsSync(thumbAbs), false, 'Cached thumbnail cleaned up on delete');
+
+    // 5. Verify frontend & SW performance safeguards
+    const adminJs = fs.readFileSync(path.join(process.cwd(), 'public/js/admin.js'), 'utf8');
+    const swJs = fs.readFileSync(path.join(process.cwd(), 'public/sw.js'), 'utf8');
+    assert.match(adminJs, /const GALLERY_PAGE_SIZE = 24;/);
+    assert.match(adminJs, /function getAdminPhotoThumbUrl\(/);
+    assert.match(adminJs, /function buildPrintJobsRenderSignature\(/);
+    assert.match(adminJs, /loading="lazy" decoding="async"/);
+    assert.doesNotMatch(adminJs, /await loadTemplates\(\);\s*await loadQRFleets\(\);/);
+    assert.match(swJs, /url\.pathname\.startsWith\('\/api\/photos\/thumb\/'\)/);
+    assert.match(swJs, /url\.pathname\.startsWith\('\/uploads\/'\)/);
+  } finally {
+    srv.closeAllConnections?.();
+    srv.close();
+    db.prepare('DELETE FROM print_jobs WHERE event_id = ?').run(evId);
+    db.prepare('DELETE FROM media_assets WHERE event_id = ?').run(evId);
+    db.prepare('DELETE FROM photo_sessions WHERE event_id = ?').run(evId);
+    db.prepare('DELETE FROM events WHERE id = ?').run(evId);
+    db.prepare("DELETE FROM audit_logs WHERE action = 'DELETE_PHOTO' AND details_json LIKE ?").run(`%${assetId}%`);
+    try { if (fs.existsSync(origAbs)) fs.unlinkSync(origAbs); } catch (e) {}
+    try { if (fs.existsSync(thumbAbs)) fs.unlinkSync(thumbAbs); } catch (e) {}
+  }
+});
+
+test('Galeri Khusus photo editor (brightness, highlights, contrast, saturation, warmth) and Full-Screen Preview lightbox work cleanly', () => {
+  const filtersSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/photo-filters.js'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(process.cwd(), 'public/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(process.cwd(), 'public/js/admin.js'), 'utf8');
+
+  // 1. Run MafazaPhotoFilters in a mock canvas context and verify real pixel grading for overexposed/dark/warm/bw
+  const createMockCanvas = () => {
+    const c = {
+      width: 0,
+      height: 0,
+      _pixels: null,
+      getContext() {
+        return {
+          filter: 'none',
+          globalCompositeOperation: 'source-over',
+          globalAlpha: 1,
+          fillStyle: '#000',
+          save() {},
+          restore() {},
+          fillRect() {},
+          drawImage(img) {
+            c._pixels = new Uint8ClampedArray(img._pixels);
+          },
+          getImageData() {
+            return { data: c._pixels };
+          },
+          putImageData(imgData) {
+            c._pixels = new Uint8ClampedArray(imgData.data);
+          }
+        };
+      }
+    };
+    return c;
+  };
+
+  const mockWin = {};
+  const mockDoc = { createElement: () => createMockCanvas() };
+  new Function('window', 'document', filtersSrc)(mockWin, mockDoc);
+  const mf = mockWin.MafazaPhotoFilters;
+
+  assert.equal(typeof mf.getPresets, 'function');
+  assert.equal(mf.getPresets().length, 7);
+  assert.equal(mf.hasActiveAdjustments({ brightness: 0, highlights: 0, contrast: 0, saturation: 0, warmth: 0 }), false);
+  assert.equal(mf.hasActiveAdjustments({ brightness: -20 }), true);
+
+  // Mock 2x1 image: pixel 0 = overexposed bright face (245, 240, 235), pixel 1 = dark night subject (55, 50, 48)
+  const sampleImg = {
+    naturalWidth: 2,
+    naturalHeight: 1,
+    src: 'test_sample.jpg',
+    _pixels: new Uint8ClampedArray([245, 240, 235, 255, 55, 50, 48, 255])
+  };
+
+  // Darken overexposed + highlight recovery -> bright pixel drops significantly while staying non-zero
+  const darkened = mf.renderStyledCanvas(sampleImg, 'normal', {
+    adjust: { brightness: -25, highlights: -40, contrast: 8, saturation: 0, warmth: 0 },
+    skipCache: true
+  });
+  assert.ok(darkened._pixels[0] < 195 && darkened._pixels[0] > 70, `Expected darkened overexposed pixel, got R=${darkened._pixels[0]}`);
+
+  // Brighten dark photo -> dark pixel lifts cleanly (+45%+) without washing out night blacks
+  const brightened = mf.renderStyledCanvas(sampleImg, 'normal', {
+    adjust: { brightness: 30, highlights: 0, contrast: 4, saturation: 0, warmth: 0 },
+    skipCache: true
+  });
+  assert.ok(brightened._pixels[4] > 75 && brightened._pixels[4] < 130, `Expected lifted dark pixel, got R=${brightened._pixels[4]}`);
+
+  // Warmth shift -> R increases relative to B
+  const warmed = mf.renderStyledCanvas(sampleImg, 'normal', {
+    adjust: { warmth: 30 },
+    skipCache: true
+  });
+  assert.ok((warmed._pixels[4] - warmed._pixels[6]) > (55 - 48) + 20, 'Warmth +30 must raise R relative to B');
+
+  // Saturation -100 -> monochrome (R == G == B)
+  const bw = mf.renderStyledCanvas(sampleImg, 'normal', {
+    adjust: { saturation: -100 },
+    skipCache: true
+  });
+  assert.equal(bw._pixels[4], bw._pixels[5]);
+  assert.equal(bw._pixels[5], bw._pixels[6]);
+
+  // 2. Verify Galeri Khusus HTML & JS wiring for Edit Foto + Full-Screen Lightbox
+  assert.match(adminHtml, /id="specialGalleryEditPanel"/);
+  assert.match(adminHtml, /id="sgAdjBrightness"/);
+  assert.match(adminHtml, /id="sgAdjHighlights"/);
+  assert.match(adminHtml, /id="sgAdjContrast"/);
+  assert.match(adminHtml, /id="sgAdjSaturation"/);
+  assert.match(adminHtml, /id="sgAdjWarmth"/);
+  assert.match(adminHtml, /id="btnSgViewFullFramed"/);
+  assert.match(adminHtml, /id="specialGalleryFullPreviewModal"/);
+  assert.match(adminHtml, /id="sgFullPreviewStage"/);
+  assert.match(adminHtml, /id="sgFullPreviewUsePoseBtn"/);
+  assert.match(adminJs, /function setSpecialGalleryAdjustment\(/);
+  assert.match(adminJs, /function applySpecialGalleryEditPreset\(/);
+  assert.match(adminJs, /function applySpecialGalleryAdjustToAllSlots\(/);
+  assert.match(adminJs, /function setSpecialGalleryCompareOriginal\(/);
+  assert.match(adminJs, /async function openSpecialGalleryFullPreview\(/);
+  assert.match(adminJs, /function usePoseFromFullPreview\(/);
+});

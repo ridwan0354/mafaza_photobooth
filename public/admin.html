@@ -3853,10 +3853,17 @@
 
       <!-- 2-Column Spacious Studio Grid -->
       <div class="special-gallery-grid">
-        <!-- KOLOM KIRI (LEBAR): PREVIEW LIVE CANVAS & KONTROL SLOT/ZOOM/FILTER -->
+        <!-- KOLOM KIRI (LEBAR): PREVIEW LIVE CANVAS & KONTROL SLOT/ZOOM/EDIT/FILTER -->
         <div style="display: flex; flex-direction: column; gap: 10px; min-width: 0;">
-          <div id="specialGalleryCanvasWrap" style="background: #2C1D15; border-radius: 18px; padding: 12px; display: flex; align-items: center; justify-content: center; min-height: 340px; max-height: 465px; border: 2px solid var(--border-soft); position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;">
-            <canvas id="specialGalleryCanvas" style="max-width: 100%; max-height: 440px; border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,0.38); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;"></canvas>
+          <div id="specialGalleryCanvasWrap" style="background: #2C1D15; border-radius: 18px; padding: 12px; display: flex; align-items: center; justify-content: center; min-height: 320px; max-height: 445px; border: 2px solid var(--border-soft); position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;">
+            <canvas id="specialGalleryCanvas" style="max-width: 100%; max-height: 420px; border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,0.38); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;"></canvas>
+            <button type="button" id="btnSgViewFullFramed"
+              onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()"
+              onclick="event.stopPropagation(); openSpecialGalleryFullPreview('framed')"
+              title="Lihat foto hasil frame ukuran penuh layar"
+              style="position: absolute; top: 10px; right: 10px; z-index: 4; padding: 6px 12px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.35); background: rgba(30, 18, 12, 0.78); backdrop-filter: blur(6px); color: #FFFDF9; font-size: 12px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; box-shadow: 0 4px 14px rgba(0,0,0,0.35);">
+              🔍 Lihat Full Foto
+            </button>
           </div>
 
           <!-- Slot Selector + Pan/Zoom Toolbar -->
@@ -3865,13 +3872,73 @@
               <div id="specialGallerySlotTabs" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;"></div>
               <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
                 <button type="button" class="sg-slot-pill" onclick="adjustSpecialGalleryZoom(-0.15)" title="Perkecil foto dalam slot">➖</button>
-                <input type="range" id="specialGalleryZoomSlider" min="35" max="350" value="100" oninput="setSpecialGalleryZoomPercent(this.value)" aria-label="Zoom foto dalam slot" style="width: 78px; accent-color: var(--coral); cursor: pointer;">
-                <span id="specialGalleryZoomLabel" style="font-size: 12px; font-weight: 800; color: var(--caramel-brown); min-width: 40px; text-align: center;">1.0×</span>
+                <input type="range" id="specialGalleryZoomSlider" min="35" max="350" value="100" oninput="setSpecialGalleryZoomPercent(this.value)" aria-label="Zoom foto dalam slot" style="width: 74px; accent-color: var(--coral); cursor: pointer;">
+                <span id="specialGalleryZoomLabel" style="font-size: 12px; font-weight: 800; color: var(--caramel-brown); min-width: 38px; text-align: center;">1.0×</span>
                 <button type="button" class="sg-slot-pill" onclick="adjustSpecialGalleryZoom(0.15)" title="Perbesar foto dalam slot">➕</button>
                 <button type="button" class="sg-slot-pill" onclick="resetSpecialGalleryTransform()" title="Reset posisi & zoom">↺ Reset</button>
                 <button type="button" id="sgBtnApplyPoseAll" class="sg-slot-pill" onclick="applyActivePoseToAllSlots()" style="display: none; background: #fff; border-color: var(--dusty-teal); color: var(--dusty-teal);">🪄 Pakai Semua Slot</button>
+                <button type="button" class="sg-slot-pill" onclick="openSpecialGalleryFullPreview('framed')" style="background: #fff; border-color: var(--caramel-brown); color: var(--caramel-brown);" title="Perbesar layar penuh untuk cek hasil & fokus">🔍 Lihat Full</button>
               </div>
             </div>
+
+            <!-- Panel Edit Cahaya & Warna (Terang/Gelap, Redam Silau, Kontras, Saturasi, Suhu Warna) -->
+            <div id="specialGalleryEditPanel" style="background: #FFFDF9; border: 1.5px solid var(--border-soft); border-radius: 12px; padding: 9px 11px; display: flex; flex-direction: column; gap: 8px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  <span style="font-size: 12px; font-weight: 800; color: var(--caramel-brown);">🎛️ Edit Cahaya &amp; Warna</span>
+                  <span id="sgEditSlotBadge" style="font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; background: rgba(230, 120, 107, 0.14); color: var(--coral);">Slot #1</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                  <button type="button" id="sgBtnCompareOriginal" class="sg-slot-pill"
+                    onmousedown="setSpecialGalleryCompareOriginal(true)" onmouseup="setSpecialGalleryCompareOriginal(false)" onmouseleave="setSpecialGalleryCompareOriginal(false)"
+                    ontouchstart="setSpecialGalleryCompareOriginal(true)" ontouchend="setSpecialGalleryCompareOriginal(false)" ontouchcancel="setSpecialGalleryCompareOriginal(false)"
+                    style="display: none; font-size: 11px; padding: 3px 8px; background: #FFF8E6; border-color: #D4A754; color: #7A4B0E;" title="Tahan tombol untuk membandingkan foto asli sebelum diedit">
+                    👁️ Tahan: Asli
+                  </button>
+                  <button type="button" id="sgBtnApplyAdjustAll" class="sg-slot-pill" onclick="applySpecialGalleryAdjustToAllSlots()" style="display: none; font-size: 11px; padding: 3px 8px; background: #fff; border-color: var(--dusty-teal); color: var(--dusty-teal);" title="Terapkan setelan cahaya & warna ini ke semua slot frame">
+                    ✨ Samakan Semua Slot
+                  </button>
+                  <button type="button" id="sgBtnResetAdjust" class="sg-slot-pill" onclick="resetSpecialGalleryAdjustments()" style="font-size: 11px; padding: 3px 8px;" title="Kembalikan cahaya & warna ke normal">
+                    ↺ Reset Edit
+                  </button>
+                </div>
+              </div>
+
+              <!-- Preset Cepat 1-Klik untuk Foto Keterangan / Kegelapan -->
+              <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+                <button type="button" class="sg-slot-pill" style="font-size: 11px; padding: 3px 8px; background: #FFFDF9;" onclick="applySpecialGalleryEditPreset('fix_overexposed')" title="Turunkan kecerahan & redam silau untuk foto yang terlalu terang">🌑 Kurangi Terang</button>
+                <button type="button" class="sg-slot-pill" style="font-size: 11px; padding: 3px 8px; background: #FFFDF9;" onclick="applySpecialGalleryEditPreset('fix_dark')" title="Terangkan foto yang terlalu gelap">☀️ Terangkan</button>
+                <button type="button" class="sg-slot-pill" style="font-size: 11px; padding: 3px 8px; background: #FFFDF9;" onclick="applySpecialGalleryEditPreset('vivid_clean')" title="Buat foto lebih cerah, kontras & warna hidup">✨ Cerah &amp; Hidup</button>
+                <button type="button" class="sg-slot-pill" style="font-size: 11px; padding: 3px 8px; background: #FFFDF9;" onclick="applySpecialGalleryEditPreset('warm')" title="Nuansa warna lebih hangat">🧡 Hangat</button>
+                <button type="button" class="sg-slot-pill" style="font-size: 11px; padding: 3px 8px; background: #FFFDF9;" onclick="applySpecialGalleryEditPreset('cool')" title="Nuansa warna lebih sejuk & bersih">❄️ Sejuk</button>
+                <button type="button" class="sg-slot-pill" style="font-size: 11px; padding: 3px 8px; background: #FFFDF9;" onclick="applySpecialGalleryEditPreset('bw')" title="Ubah foto menjadi hitam putih">🖤 Hitam Putih</button>
+              </div>
+
+              <!-- 5 Slider Presisi -->
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 7px 14px;">
+                <label style="display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 700; color: var(--caramel-brown);">
+                  <span style="display: flex; justify-content: space-between;"><span>☀️ Terang / Gelap</span><strong id="sgAdjBrightnessVal">0</strong></span>
+                  <input type="range" id="sgAdjBrightness" min="-60" max="60" value="0" step="1" oninput="setSpecialGalleryAdjustment('brightness', this.value)" style="width: 100%; accent-color: var(--coral); cursor: pointer;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 700; color: var(--caramel-brown);">
+                  <span style="display: flex; justify-content: space-between;"><span>🔦 Redam Silau (Terang)</span><strong id="sgAdjHighlightsVal">0</strong></span>
+                  <input type="range" id="sgAdjHighlights" min="-60" max="40" value="0" step="1" oninput="setSpecialGalleryAdjustment('highlights', this.value)" style="width: 100%; accent-color: var(--coral); cursor: pointer;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 700; color: var(--caramel-brown);">
+                  <span style="display: flex; justify-content: space-between;"><span>🌓 Kontras</span><strong id="sgAdjContrastVal">0</strong></span>
+                  <input type="range" id="sgAdjContrast" min="-50" max="50" value="0" step="1" oninput="setSpecialGalleryAdjustment('contrast', this.value)" style="width: 100%; accent-color: var(--coral); cursor: pointer;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 700; color: var(--caramel-brown);">
+                  <span style="display: flex; justify-content: space-between;"><span>🎨 Warna (Saturasi)</span><strong id="sgAdjSaturationVal">0</strong></span>
+                  <input type="range" id="sgAdjSaturation" min="-100" max="60" value="0" step="1" oninput="setSpecialGalleryAdjustment('saturation', this.value)" style="width: 100%; accent-color: var(--coral); cursor: pointer;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 700; color: var(--caramel-brown);">
+                  <span style="display: flex; justify-content: space-between;"><span>🌡️ Suhu (Sejuk ↔ Hangat)</span><strong id="sgAdjWarmthVal">0</strong></span>
+                  <input type="range" id="sgAdjWarmth" min="-40" max="40" value="0" step="1" oninput="setSpecialGalleryAdjustment('warmth', this.value)" style="width: 100%; accent-color: var(--coral); cursor: pointer;">
+                </label>
+              </div>
+            </div>
+
             <!-- Filter Pills -->
             <div id="specialGalleryFilterBar" style="display: flex; gap: 6px; overflow-x: auto; max-width: 100%; padding-top: 4px; border-top: 1px dashed var(--border-soft);"></div>
           </div>
@@ -3953,10 +4020,42 @@
     </div>
   </div>
 
+  <!-- 6B. GALERI KHUSUS FULL-SCREEN PHOTO PREVIEW LIGHTBOX (ZOOM & CEK FOKUS) -->
+  <div id="specialGalleryFullPreviewModal" style="display: none; position: fixed; inset: 0; z-index: 10012; background: rgba(16, 10, 7, 0.94); backdrop-filter: blur(8px); flex-direction: column; padding: 14px 18px; gap: 10px;" onclick="if(event.target===this) closeSpecialGalleryFullPreview()">
+    <!-- Top Header & Switcher -->
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;" onclick="event.stopPropagation()">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <h4 id="sgFullPreviewTitle" style="margin: 0; font-size: 15px; font-weight: 800; color: #FFFDF9;">🔍 Pratinjau Full Foto</h4>
+        <div id="sgFullPreviewTabs" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+        <button type="button" onclick="adjustSgFullPreviewZoom(-0.5)" title="Perkecil" style="padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.12); color: #fff; font-weight: 800; font-size: 12px; cursor: pointer;">➖</button>
+        <button type="button" id="sgFullPreviewZoomLabel" onclick="resetSgFullPreviewZoom()" title="Reset zoom ke 1.0×" style="padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.16); color: #fff; font-weight: 800; font-size: 12px; cursor: pointer; min-width: 52px;">1.0×</button>
+        <button type="button" onclick="adjustSgFullPreviewZoom(0.5)" title="Perbesar" style="padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.12); color: #fff; font-weight: 800; font-size: 12px; cursor: pointer;">➕</button>
+        <button type="button" onclick="toggleSgFullPreviewFocusZoom()" title="Zoom cepat 2.5× untuk cek fokus wajah" style="padding: 6px 11px; border-radius: 999px; border: 1px solid rgba(242,176,77,0.65); background: rgba(242,176,77,0.22); color: #FFE3A8; font-weight: 800; font-size: 12px; cursor: pointer;">🎯 Cek Fokus</button>
+        <button type="button" onclick="closeSpecialGalleryFullPreview()" title="Tutup pratinjau full (Esc)" style="padding: 6px 13px; border-radius: 999px; border: none; background: var(--coral); color: #fff; font-weight: 800; font-size: 12.5px; cursor: pointer;">✕ Tutup</button>
+      </div>
+    </div>
+
+    <!-- Zoomable Full-Screen Image Stage -->
+    <div id="sgFullPreviewStage" style="flex: 1; min-height: 0; border-radius: 16px; background: #140D0A; border: 1.5px solid rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; touch-action: none; user-select: none; -webkit-user-select: none; cursor: zoom-in;" onclick="event.stopPropagation()">
+      <img id="sgFullPreviewImg" src="" alt="Preview Full Foto" style="max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: none; user-select: none; transform-origin: center center; will-change: transform;">
+    </div>
+
+    <!-- Bottom Action Bar -->
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;" onclick="event.stopPropagation()">
+      <span id="sgFullPreviewHint" style="font-size: 12px; color: rgba(255,253,249,0.75); font-weight: 600;">Scroll / cubit 2 jari untuk zoom · Geser untuk cek detail · Klik 2× untuk cek fokus</span>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <button type="button" id="sgFullPreviewUsePoseBtn" onclick="usePoseFromFullPreview()" style="display: none; padding: 8px 15px; border-radius: 999px; border: none; background: var(--dusty-teal); color: #fff; font-weight: 800; font-size: 12.5px; cursor: pointer;">✅ Pakai Pose Ini ke Slot Aktif</button>
+        <button type="button" onclick="closeSpecialGalleryFullPreview()" style="padding: 8px 15px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.1); color: #fff; font-weight: 800; font-size: 12.5px; cursor: pointer;">← Kembali ke Editor</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/js/notify.js?v=warm-retro-v3.4"></script>
   <script src="/js/offline-store.js?v=1.8"></script>
   <script src="/js/print-client.js?v=1.9"></script>
-  <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/admin.js?v=responsive-v8.9"></script>
+  <script src="/js/photo-filters.js?v=1.1"></script>
+  <script src="/js/admin.js?v=responsive-v9.1"></script>
 </body>
 </html>

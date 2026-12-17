@@ -18,7 +18,7 @@ import * as auditService from '../services/audit.js';
 import * as appBuilder from '../services/appBuilder.js';
 import * as cameraService from '../services/camera.js';
 import * as salesService from '../services/sales.js';
-import { optimizePhotoFile } from '../services/imageOptimizer.js';
+import { optimizePhotoFile, generateThumbnailFile } from '../services/imageOptimizer.js';
 import QRCode from 'qrcode';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,6 +28,137 @@ const __dirname = path.dirname(__filename);
 const uploadDir = path.join(__dirname, '../../public/uploads');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
+}
+const thumbDir = path.join(uploadDir, '_thumbs');
+if (!fs.existsSync(thumbDir)) {
+  fs.mkdirSync(thumbDir, { recursive: true });
+}
+
+const THUMB_SAFE_NAME_RE = /^[A-Za-z0-9._-]+$/;
+const THUMB_GENERATABLE_EXT_RE = /\.(jpe?g|png)$/i;
+const thumbInFlight = new Map();
+let thumbQueueTail = Promise.resolve();
+
+function getThumbAbsPathForUpload(fileName) {
+  const base = path.basename(String(fileName || ''));
+  if (!base || base.startsWith('.') || !THUMB_SAFE_NAME_RE.test(base)) return null;
+  const resolved = path.resolve(thumbDir, `${base}.thumb.jpg`);
+  if (!resolved.startsWith(thumbDir + path.sep)) return null;
+  return resolved;
+}
+
+function buildThumbUrl(filePath) {
+  if (!filePath || typeof filePath !== 'string') return filePath || null;
+  if (!filePath.startsWith('/uploads/')) return filePath;
+  const base = path.basename(filePath);
+  if (!base || base.startsWith('.') || !THUMB_SAFE_NAME_RE.test(base)) return filePath;
+  if (!THUMB_GENERATABLE_EXT_RE.test(base)) return filePath;
+  return `/api/photos/thumb/${encodeURIComponent(base)}`;
+}
+
+// Antrean serial concurrency-1 agar decode thumbnail di VPS 512MB RAM tidak pernah memicu lonjakan memori
+function enqueueThumbnailGeneration(absSourcePath, absThumbPath) {
+  if (!absSourcePath || !absThumbPath) return Promise.resolve(null);
+  if (fs.existsSync(absThumbPath)) return Promise.resolve({ path: absThumbPath, cached: true });
+  if (thumbInFlight.has(absThumbPath)) return thumbInFlight.get(absThumbPath);
+
+  const jobPromise = thumbQueueTail.then(() => new Promise((resolve) => {
+    setImmediate(() => {
+      try {
+        if (fs.existsSync(absThumbPath)) {
+          resolve({ path: absThumbPath, cached: true });
+          return;
+        }
+        resolve(generateThumbnailFile(absSourcePath, absThumbPath, { maxDimension: 360, quality: 74 }));
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }));
+
+  thumbQueueTail = jobPromise.catch(() => {});
+  thumbInFlight.set(absThumbPath, jobPromise);
+  jobPromise.finally(() => {
+    if (thumbInFlight.get(absThumbPath) === jobPromise) {
+      thumbInFlight.delete(absThumbPath);
+    }
+  });
+  return jobPromise;
+}
+
+function scheduleUploadThumbnailPrewarm(fileName) {
+  if (!fileName || !THUMB_GENERATABLE_EXT_RE.test(fileName)) return;
+  const safeName = path.basename(fileName);
+  const absSource = path.resolve(uploadDir, safeName);
+  const absThumb = getThumbAbsPathForUpload(safeName);
+  if (!absThumb || !absSource.startsWith(uploadDir + path.sep)) return;
+  setImmediate(() => {
+    enqueueThumbnailGeneration(absSource, absThumb).catch(() => {});
+  });
+}
+
+function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows || [];
+  const assetIds = Array.from(new Set(rows.map(r => r.asset_id).filter(Boolean)));
+  const sessionIds = Array.from(new Set(rows.map(r => r.session_id).filter(Boolean)));
+
+  const jobByAsset = new Map();
+  const jobBySession = new Map();
+  const isNewerJob = (cand, cur) => {
+    if (!cur) return true;
+    const cTime = String(cand.created_at || '');
+    const curTime = String(cur.created_at || '');
+    if (cTime !== curTime) return cTime > curTime;
+    return Number(cand.rowid || 0) > Number(cur.rowid || 0);
+  };
+
+  if (assetIds.length > 0) {
+    const ph = assetIds.map(() => '?').join(',');
+    const byAssetRows = db.prepare(`
+      SELECT id, state, spooler_job_id, copies, media_asset_id, photo_session_id, created_at, rowid
+      FROM print_jobs
+      WHERE media_asset_id IN (${ph})
+    `).all(...assetIds);
+    for (const pj of byAssetRows) {
+      if (isNewerJob(pj, jobByAsset.get(pj.media_asset_id))) {
+        jobByAsset.set(pj.media_asset_id, pj);
+      }
+    }
+  }
+
+  if (sessionIds.length > 0) {
+    const ph = sessionIds.map(() => '?').join(',');
+    const bySessionRows = db.prepare(`
+      SELECT id, state, spooler_job_id, copies, media_asset_id, photo_session_id, created_at, rowid
+      FROM print_jobs
+      WHERE photo_session_id IN (${ph})
+    `).all(...sessionIds);
+    for (const pj of bySessionRows) {
+      if (isNewerJob(pj, jobBySession.get(pj.photo_session_id))) {
+        jobBySession.set(pj.photo_session_id, pj);
+      }
+    }
+  }
+
+  return rows.map((row) => {
+    const aJob = row.asset_id ? jobByAsset.get(row.asset_id) : null;
+    const sJob = row.session_id ? jobBySession.get(row.session_id) : null;
+    let chosen = aJob || sJob || null;
+    if (aJob && sJob) {
+      chosen = isNewerJob(sJob, aJob) ? sJob : aJob;
+    }
+    const base = {
+      ...row,
+      thumb_url: buildThumbUrl(row.file_path),
+      print_job_id: chosen ? chosen.id : null,
+      print_copies: chosen ? chosen.copies : null
+    };
+    if (includeFullPrintFields) {
+      base.print_state = chosen ? chosen.state : null;
+      base.spooler_job_id = chosen ? chosen.spooler_job_id : null;
+    }
+    return base;
+  });
 }
 
 const ALLOWED_UPLOAD_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.webm', '.mov']);
@@ -1438,6 +1569,7 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
           VALUES (?, ?, ?, ?, 'final_photo', 'print_hires', ?, ?, 'ready')
         `).run(finalAssetId, session.tenant_id, session.event_id, sessionId, finalUrl, finalFileSize);
       }
+      scheduleUploadThumbnailPrewarm(finalFileName);
     }
 
     // SIMPAN SEMUA FOTO ASLI TANPA FRAME (RAW CAPTURES)
@@ -2196,6 +2328,7 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
       INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
       VALUES (?, ?, ?, ?, 'final_photo', 'custom_reframe', ?, ?, 'ready')
     `).run(customAssetId, tenantId, session.event_id, sessionId, finalUrl, finalFileSize);
+    scheduleUploadThumbnailPrewarm(finalFileName);
 
     const requestedTemplateId = req.body && req.body.templateId ? String(req.body.templateId).trim() : null;
     const resolvedTpl = requestedTemplateId ? templateService.getTemplateById(requestedTemplateId, tenantId) : null;
@@ -2292,6 +2425,39 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
   }
 });
 
+// Thumbnail JPEG ringan (~15-25KB, 360px) ber-cache disk agar Admin -> Foto & galeri Kiosk/Mingle terbuka instan
+apiRouter.get('/photos/thumb/:filename', async (req, res) => {
+  try {
+    const rawName = String(req.params.filename || '');
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName || safeName.startsWith('.') || !THUMB_SAFE_NAME_RE.test(safeName)) {
+      return res.status(400).json({ error: 'Nama file thumbnail tidak valid' });
+    }
+    const absSource = path.resolve(uploadDir, safeName);
+    if (!absSource.startsWith(uploadDir + path.sep) || !fs.existsSync(absSource)) {
+      return res.status(404).json({ error: 'File foto tidak ditemukan' });
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    if (!THUMB_GENERATABLE_EXT_RE.test(safeName)) {
+      return res.sendFile(absSource);
+    }
+
+    const absThumb = getThumbAbsPathForUpload(safeName);
+    if (absThumb && fs.existsSync(absThumb)) {
+      return res.sendFile(absThumb);
+    }
+
+    const generated = absThumb ? await enqueueThumbnailGeneration(absSource, absThumb) : null;
+    if (generated && generated.path && fs.existsSync(generated.path)) {
+      return res.sendFile(generated.path);
+    }
+    return res.sendFile(absSource);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId;
@@ -2344,30 +2510,24 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
              gp.token_plain as guest_token,
              gp.issued_via as qr_flow_type,
              (SELECT COUNT(*) FROM photo_sessions ps2 WHERE ps2.guest_pass_id = gp.id) as gp_session_count,
-             e.id as event_id, e.name as event_name, e.timezone as event_timezone,
-             (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_job_id,
-             (SELECT pj.state FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_state,
-             (SELECT pj.spooler_job_id FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as spooler_job_id,
-             (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_copies
+             e.id as event_id, e.name as event_name, e.timezone as event_timezone
     `;
 
     if (!isPaginated) {
-      const photos = db.prepare(`
+      const rawPhotos = db.prepare(`
         ${selectColumns}
         ${baseFromWhere}
         ${eventFilterSql}
         ORDER BY ma.created_at DESC LIMIT ?
       `).all(...params, limit);
-      return res.json(photos);
+      return res.json(attachLatestPrintJobsAndThumbs(rawPhotos, true));
     }
 
     const stats = db.prepare(`
       SELECT COUNT(*) as total,
-             SUM(CASE WHEN NOT EXISTS (
-                        SELECT 1 FROM print_jobs pj
-                        WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id)
-                      )
-                       AND COALESCE(ps.requested_print_copies, 0) > 0
+             SUM(CASE WHEN COALESCE(ps.requested_print_copies, 0) > 0
+                       AND NOT EXISTS (SELECT 1 FROM print_jobs pj WHERE pj.media_asset_id = ma.id)
+                       AND (ma.photo_session_id IS NULL OR NOT EXISTS (SELECT 1 FROM print_jobs pj WHERE pj.photo_session_id = ma.photo_session_id))
                       THEN 1 ELSE 0 END) as pending_order_count
       ${baseFromWhere}
       ${eventFilterSql}
@@ -2378,12 +2538,13 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
     const safePage = Math.min(requestedPage, totalPages);
     const offset = (safePage - 1) * limit;
 
-    const photos = db.prepare(`
+    const rawPhotos = db.prepare(`
       ${selectColumns}
       ${baseFromWhere}
       ${eventFilterSql}
       ORDER BY ma.created_at DESC LIMIT ? OFFSET ?
     `).all(...params, limit, offset);
+    const photos = attachLatestPrintJobsAndThumbs(rawPhotos, true);
 
     return res.json({
       photos,
@@ -2423,9 +2584,7 @@ apiRouter.get('/kiosk/gallery/recent', (req, res) => {
              (SELECT t.name FROM templates t WHERE t.id = ps.template_id LIMIT 1) as template_name,
              (SELECT t.paper_size FROM templates t WHERE t.id = ps.template_id LIMIT 1) as template_paper_size,
              gp.token_plain as guest_token,
-             e.id as event_id, e.name as event_name, e.timezone as event_timezone,
-             (SELECT pj.id FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_job_id,
-             (SELECT pj.copies FROM print_jobs pj WHERE pj.media_asset_id = ma.id OR (ma.photo_session_id IS NOT NULL AND pj.photo_session_id = ma.photo_session_id) ORDER BY pj.created_at DESC, pj.rowid DESC LIMIT 1) as print_copies
+             e.id as event_id, e.name as event_name, e.timezone as event_timezone
       FROM media_assets ma
       LEFT JOIN photo_sessions ps ON ma.photo_session_id = ps.id
       LEFT JOIN guest_passes gp ON ps.guest_pass_id = gp.id
@@ -2456,7 +2615,8 @@ apiRouter.get('/kiosk/gallery/recent', (req, res) => {
       params.push(eventId);
     }
     query += ' ORDER BY ma.created_at DESC LIMIT 60';
-    const rows = db.prepare(query).all(...params).map(r => ({
+    const rawRows = db.prepare(query).all(...params);
+    const rows = attachLatestPrintJobsAndThumbs(rawRows, false).map(r => ({
       ...r,
       galleryUrl: r.guest_token ? `/gallery/g/${r.guest_token}` : (r.session_id ? `/gallery/s/${r.session_id}` : null)
     }));
@@ -2667,6 +2827,10 @@ function safelyDeleteUploadedFile(relPath) {
     const pubUploads = path.join(process.cwd(), 'public', 'uploads');
     if (absPath.startsWith(pubUploads) && fs.existsSync(absPath)) {
       fs.unlinkSync(absPath);
+    }
+    const thumbPath = getThumbAbsPathForUpload(path.basename(clean));
+    if (thumbPath && fs.existsSync(thumbPath)) {
+      try { fs.unlinkSync(thumbPath); } catch (_) {}
     }
   } catch (err) {
     console.warn('[DELETE_PHOTO] Gagal hapus file fisik:', relPath, err.message);

@@ -614,6 +614,7 @@
               assetId: r.asset_id || null,
               sessionId: r.session_id,
               src: r.file_path,
+              thumbSrc: r.thumb_url || r.file_path,
               createdAt: r.created_at || Date.now(),
               templateName: r.template_name || r.event_name || 'Foto Berframe',
               galleryUrl: r.galleryUrl || null,
@@ -677,7 +678,7 @@
         return `
           <div style="${cardStyle}border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:7px;box-shadow:0 4px 12px rgba(123,72,46,0.06);">
             <div data-evphoto-zoom="${idx}" style="height:190px;background:#1B1614;border-radius:11px;overflow:hidden;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;">
-              <img src="${escHtml(p.src)}" loading="lazy" style="max-width:100%;max-height:100%;object-fit:contain;" alt="Foto Berframe">
+              <img src="${escHtml(p.thumbSrc || p.src)}" data-fullsrc="${escHtml(p.src)}" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackTried!=='1'&&this.dataset.fullsrc&&this.src!==this.dataset.fullsrc){this.dataset.fallbackTried='1';this.src=this.dataset.fullsrc;}else{this.onerror=null;}" style="max-width:100%;max-height:100%;object-fit:contain;" alt="Foto Berframe">
               ${p.isLocalPending ? `<span style="position:absolute;top:6px;left:6px;background:rgba(212,167,84,0.95);color:#381E11;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;">⚡ Lokal</span>` : ''}
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">

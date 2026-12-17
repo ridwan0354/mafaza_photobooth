@@ -143,6 +143,40 @@
     return FILTER_PRESETS[normalizeFilterKey(key)];
   }
 
+  function getPresets() {
+    return PRESET_ORDER.map(k => FILTER_PRESETS[k]);
+  }
+
+  function clampNum(val, min, max, fallback = 0) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+  }
+
+  function normalizeAdjustments(adj) {
+    if (!adj || typeof adj !== 'object') {
+      return { brightness: 0, highlights: 0, contrast: 0, saturation: 0, warmth: 0 };
+    }
+    return {
+      brightness: clampNum(adj.brightness, -60, 60, 0),
+      highlights: clampNum(adj.highlights, -60, 40, 0),
+      contrast: clampNum(adj.contrast, -50, 50, 0),
+      saturation: clampNum(adj.saturation, -100, 60, 0),
+      warmth: clampNum(adj.warmth, -40, 40, 0)
+    };
+  }
+
+  function hasActiveAdjustments(adj) {
+    const a = normalizeAdjustments(adj);
+    return a.brightness !== 0 || a.highlights !== 0 || a.contrast !== 0 || a.saturation !== 0 || a.warmth !== 0;
+  }
+
+  function formatAdjustCacheKey(adj) {
+    if (!hasActiveAdjustments(adj)) return 'adj0';
+    const a = normalizeAdjustments(adj);
+    return `b${a.brightness}_h${a.highlights}_c${a.contrast}_s${a.saturation}_w${a.warmth}`;
+  }
+
   function getLabel(key, short = false) {
     const p = getPreset(key);
     return short ? p.shortLabel : (p.key === 'normal' ? p.shortLabel : `${p.shortLabel.split(' ')[0]} ${p.label}`);
@@ -196,29 +230,71 @@
     return _ctxFilterSupport;
   }
 
-  function applyPixelGrading(imageData, preset, t, extraAdjust = null) {
+  function applyPixelGrading(imageData, preset, t, extraAdjust = null, manualAdjust = null) {
     const data = imageData.data;
-    const br = (1 + (preset.brightness - 1) * t) * (extraAdjust ? extraAdjust.brightness : 1);
-    const ct = (1 + (preset.contrast - 1) * t) * (extraAdjust ? extraAdjust.contrast : 1);
-    const sat = (1 + (preset.saturate - 1) * t) * (extraAdjust ? extraAdjust.saturation : 1);
+    const m = normalizeAdjustments(manualAdjust);
+    const hasManual = hasActiveAdjustments(m);
+
+    const brBase = (1 + (preset.brightness - 1) * t) * (extraAdjust ? extraAdjust.brightness : 1);
+    const ct = (1 + (preset.contrast - 1) * t) * (extraAdjust ? extraAdjust.contrast : 1) * (1 + m.contrast / 100);
+    const sat = Math.max(0, (1 + (preset.saturate - 1) * t) * (extraAdjust ? extraAdjust.saturation : 1) * (1 + m.saturation / 100));
     const sep = preset.sepia * t;
     const gray = preset.grayscale * t;
-    const warmth = (preset.warmth || 0) * t;
+    const warmth = (preset.warmth || 0) * t + (m.warmth * 1.15);
+    const hiVal = m.highlights;
+
+    // Precompute 256-entry photographic exposure+gamma LUT when manual brightness is active
+    // (menggelapkan foto keterangan tetap alami tanpa jadi abu-abu kusam, dan menerangkan foto gelap tidak membakar sorotan)
+    let expLut = null;
+    if (m.brightness !== 0) {
+      expLut = new Float32Array(256);
+      const bNorm = m.brightness / 100;
+      const gain = 1 + bNorm * 0.72;
+      const gamma = bNorm < 0
+        ? (1 + (-bNorm) * 0.58)
+        : (1 / (1 + bNorm * 0.55));
+      for (let v = 0; v < 256; v++) {
+        expLut[v] = Math.pow(v / 255, gamma) * 255 * gain;
+      }
+    }
 
     for (let i = 0; i < data.length; i += 4) {
       let r = data[i];
       let g = data[i + 1];
       let b = data[i + 2];
 
-      // Brightness
-      r *= br;
-      g *= br;
-      b *= br;
+      // Manual photographic exposure/brightness curve first
+      if (expLut) {
+        r = expLut[r];
+        g = expLut[g];
+        b = expLut[b];
+      }
+
+      // Selective Highlight recovery / boost (redam area terlalu terang/silau tanpa menggelapkan area gelap)
+      if (hiVal !== 0) {
+        const lum0 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (lum0 > 120) {
+          const hm = Math.min(1, (lum0 - 120) / 135);
+          const hf = 1 + (hiVal / 100) * 0.68 * (hm * hm);
+          r *= hf;
+          g *= hf;
+          b *= hf;
+        }
+      }
+
+      // Preset + extra CSS brightness
+      if (Math.abs(brBase - 1) > 0.001) {
+        r *= brBase;
+        g *= brBase;
+        b *= brBase;
+      }
 
       // Contrast around mid-grey 128
-      r = (r - 128) * ct + 128;
-      g = (g - 128) * ct + 128;
-      b = (b - 128) * ct + 128;
+      if (Math.abs(ct - 1) > 0.001) {
+        r = (r - 128) * ct + 128;
+        g = (g - 128) * ct + 128;
+        b = (b - 128) * ct + 128;
+      }
 
       // Grayscale blend
       if (gray > 0.001) {
@@ -246,10 +322,10 @@
         b = lum + (b - lum) * sat;
       }
 
-      // Subtle print-friendly warmth bias
+      // Subtle print-friendly warmth bias (+ preset warmth + manual warmth)
       if (warmth !== 0) {
-        r += warmth * 0.65;
-        b -= warmth * 0.55;
+        r += warmth * (hasManual ? 0.85 : 0.65);
+        b -= warmth * (hasManual ? 0.80 : 0.55);
       }
 
       data[i] = r < 0 ? 0 : (r > 255 ? 255 : (r + 0.5) | 0);
@@ -299,9 +375,11 @@
     const key = normalizeFilterKey(filterKey);
     const t = normalizeIntensity(options.intensity !== undefined ? options.intensity : 1.0);
     const extraCss = String(options.extraCssFilter || '').trim();
+    const manualAdj = normalizeAdjustments(options.adjust);
+    const hasManualAdj = hasActiveAdjustments(manualAdj);
     const maxDim = Number(options.maxDim) || 0;
 
-    if (key === 'normal' && (!extraCss || extraCss === 'none') && maxDim === 0) {
+    if (key === 'normal' && (!extraCss || extraCss === 'none') && !hasManualAdj && maxDim === 0) {
       return img;
     }
 
@@ -314,7 +392,8 @@
     }
 
     const srcTag = options.cacheKey || (typeof img.src === 'string' ? img.src.slice(0, 120) : '') || `${srcW}x${srcH}`;
-    const fullCacheKey = `${srcTag}::${key}::${Math.round(t * 100)}::${extraCss}::${outW}x${outH}`;
+    const adjKey = formatAdjustCacheKey(manualAdj);
+    const fullCacheKey = `${srcTag}::${key}::${Math.round(t * 100)}::${extraCss}::${adjKey}::${outW}x${outH}`;
     if (!options.skipCache && _filteredCache.has(fullCacheKey)) {
       return _filteredCache.get(fullCacheKey);
     }
@@ -326,7 +405,7 @@
     if (!ctx) return img;
 
     const preset = getPreset(key);
-    const useNativeCtxFilter = supportsCanvasFilter();
+    const useNativeCtxFilter = !hasManualAdj && supportsCanvasFilter();
 
     if (useNativeCtxFilter) {
       const cssStr = getScaledCssFilter(key, t, extraCss);
@@ -337,10 +416,10 @@
     } else {
       ctx.drawImage(img, 0, 0, outW, outH);
       const extraAdj = parseExtraCssAdjust(extraCss);
-      if (key !== 'normal' || extraAdj) {
+      if (key !== 'normal' || extraAdj || hasManualAdj) {
         try {
           const imgData = ctx.getImageData(0, 0, outW, outH);
-          applyPixelGrading(imgData, preset, t, extraAdj);
+          applyPixelGrading(imgData, preset, t, extraAdj, manualAdj);
           ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
       }
@@ -492,6 +571,9 @@
     normalizeFilterKey,
     normalizeIntensity,
     getPreset,
+    getPresets,
+    normalizeAdjustments,
+    hasActiveAdjustments,
     getLabel,
     getScaledCssFilter,
     supportsCanvasFilter,
