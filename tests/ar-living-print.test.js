@@ -8,7 +8,7 @@ import express from 'express';
 
 import { initDatabase, db } from '../src/db/database.js';
 import { apiRouter } from '../src/routes/api.js';
-import { getGuestGalleryData, getEventGalleryData, createGuestPassRecordSync } from '../src/services/qr.js';
+import { getGuestGalleryData, getEventGalleryData, getEventAvailableTemplates, createGuestPassRecordSync } from '../src/services/qr.js';
 
 initDatabase();
 
@@ -171,4 +171,70 @@ test('AR Living Print frontend modules, Customer-Friendly Gallery UX, Kiosk QR &
 
   // Service Worker pre-caches AR module
   assert.match(swJs, /\/js\/ar-living-print\.js/);
+  assert.match(swJs, /\/js\/gallery-frame-editor\.js/);
+
+  // Gallery Frame & Photo Customizer Studio wiring
+  const gfeJs = fs.readFileSync(path.join(root, 'public/js/gallery-frame-editor.js'), 'utf8');
+  assert.match(gfeJs, /window\.MafazaGalleryFrameEditor\s*=/);
+  assert.match(gfeJs, /prepareTemplateCanvas/);
+  assert.match(gfeJs, /gfeBtnPickLocal/);
+  assert.match(gfeJs, /gfeBtnShare/);
+  assert.match(gfeJs, /gfeBtnDownload/);
+  assert.match(galleryHtml, /gallery-frame-editor\.js/);
+  assert.match(galleryHtml, /openSessionFrameEditor/);
+  assert.match(galleryHtml, /applyCustomFrameToSessionCard/);
+  assert.match(galleryHtml, /resetCustomSessionFrame/);
+  assert.match(galleryHtml, /btn-frame-customizer/);
+});
+
+test('Guest Gallery eventTemplates strictly scopes frames per event without cross-event leakage', () => {
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const evA = `event_gfe_a_${suffix}`;
+  const evB = `event_gfe_b_${suffix}`;
+  const tplA1 = `tpl_gfe_a1_${suffix}`;
+  const tplA2 = `tpl_gfe_a2_${suffix}`;
+  const tplB1 = `tpl_gfe_b1_${suffix}`;
+  const tvA1 = `tv_gfe_a1_${suffix}`;
+  const tvA2 = `tv_gfe_a2_${suffix}`;
+  const tvB1 = `tv_gfe_b1_${suffix}`;
+  const tenant = db.prepare('SELECT id FROM tenants LIMIT 1').get();
+  assert.ok(tenant, 'Seed tenant should exist');
+
+  try {
+    db.prepare(`
+      INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status)
+      VALUES (?, ?, 'Event Frame A', datetime('now'), datetime('now', '+1 day'), 'active'),
+             (?, ?, 'Event Frame B', datetime('now'), datetime('now', '+1 day'), 'active')
+    `).run(evA, tenant.id, evB, tenant.id);
+
+    db.prepare(`
+      INSERT INTO templates (id, tenant_id, event_id, name, status, width, height, orientation, paper_size, chroma_key, current_version_id)
+      VALUES (?, ?, ?, 'Wedding Gold Portrait', 'published', 1200, 1800, 'portrait', '4R', 1, ?),
+             (?, ?, ?, 'Wedding Classic Strip', 'published', 600, 1800, 'strip', '2x6', 1, ?),
+             (?, ?, ?, 'Private Event B Frame', 'published', 1200, 1800, 'portrait', '4R', 1, ?)
+    `).run(tplA1, tenant.id, evA, tvA1, tplA2, tenant.id, evA, tvA2, tplB1, tenant.id, evB, tvB1);
+
+    db.prepare(`
+      INSERT INTO template_versions (id, template_id, image_storage_key, slots_json)
+      VALUES (?, ?, '/assets/templates/single-green-template.svg', '[{"id":"s1","pose_index":1,"x":100,"y":200,"width":1000,"height":1200}]'),
+             (?, ?, '/assets/templates/strip-green-template.svg', '[{"id":"s1","pose_index":1,"x":40,"y":60,"width":520,"height":480},{"id":"s2","pose_index":2,"x":40,"y":580,"width":520,"height":480}]'),
+             (?, ?, '/assets/templates/single-green-template.svg', '[{"id":"s1","pose_index":1,"x":100,"y":200,"width":1000,"height":1200}]')
+    `).run(tvA1, tplA1, tvA2, tplA2, tvB1, tplB1);
+
+    const passA = createGuestPassRecordSync(tenant.id, evA, 'booth_test');
+    const dataA = getGuestGalleryData(passA.token_plain);
+    assert.ok(dataA, 'Guest gallery for Event A should resolve');
+    const idsA = (dataA.eventTemplates || []).map((t) => t.id);
+    assert.ok(idsA.includes(tplA1), 'Event A gallery should include Event A frame 1');
+    assert.ok(idsA.includes(tplA2), 'Event A gallery should include Event A frame 2');
+    assert.equal(idsA.includes(tplB1), false, 'Event A gallery MUST NOT leak Event B frames');
+
+    const tplsB = getEventAvailableTemplates(evB, tenant.id);
+    assert.deepEqual(tplsB.map((t) => t.id), [tplB1]);
+  } finally {
+    db.prepare('DELETE FROM guest_passes WHERE event_id IN (?, ?)').run(evA, evB);
+    db.prepare('DELETE FROM template_versions WHERE template_id IN (?, ?, ?)').run(tplA1, tplA2, tplB1);
+    db.prepare('DELETE FROM templates WHERE id IN (?, ?, ?)').run(tplA1, tplA2, tplB1);
+    db.prepare('DELETE FROM events WHERE id IN (?, ?)').run(evA, evB);
+  }
 });

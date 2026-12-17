@@ -834,6 +834,111 @@
     .top-bar-guide-btn:hover {
       background: rgba(255, 214, 112, 0.3);
     }
+
+    /* Warm Gold CTA Button for Ganti Frame & Atur Foto (Sosmed Studio) */
+    .btn-frame-customizer {
+      width: 100%;
+      margin-top: 9px;
+      padding: 12px 15px;
+      border-radius: 18px;
+      border: 2px solid #D4A754;
+      background: linear-gradient(135deg, #FFF7E6 0%, #FDECC8 100%);
+      color: #5C3419;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(212, 167, 84, 0.22);
+      transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.18s, border-color 0.18s;
+    }
+    .btn-frame-customizer:hover {
+      transform: translateY(-2px);
+      border-color: #B8862E;
+      box-shadow: 0 10px 22px rgba(212, 167, 84, 0.34);
+    }
+    .btn-frame-customizer:active {
+      transform: scale(0.985);
+    }
+    .frame-cust-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+      background: #ffffff;
+      border: 1.5px solid #E8C784;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 19px;
+      flex-shrink: 0;
+    }
+    .frame-cust-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .frame-cust-text strong {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #5C3419;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .frame-cust-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #7B482E;
+      color: #FFFBF5;
+    }
+    .frame-cust-text small {
+      font-size: 11.5px;
+      color: #7B5A44;
+      font-weight: 500;
+      line-height: 1.3;
+    }
+    .frame-cust-arrow {
+      font-size: 15px;
+      flex-shrink: 0;
+      background: #ffffff;
+      border: 1.5px solid #E8C784;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .custom-frame-applied-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 8px;
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: rgba(95, 143, 138, 0.14);
+      border: 1.5px solid var(--dusty-teal);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #2D5A55;
+    }
+    .custom-frame-reset-btn {
+      background: #fff;
+      border: 1.5px solid var(--dusty-teal);
+      color: #2D5A55;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -903,10 +1008,10 @@
           </div>
         </div>
         <div class="quick-guide-step">
-          <span class="quick-guide-step-ico">📲</span>
+          <span class="quick-guide-step-ico">🎨</span>
           <div>
-            <strong>Rekam &amp; Share ke Sosmed</strong>
-            <span>Tekan tombol rekam 🔴 di layar AR untuk langsung bagikan ke IG Story / TikTok.</span>
+            <strong>Ganti Frame &amp; Pose Sosmed</strong>
+            <span>Ketuk Ganti Frame untuk coba desain acara lain &amp; tukar pose buat IG/TikTok!</span>
           </div>
         </div>
       </div>
@@ -1037,6 +1142,10 @@
     const boomerangControllers = {};
     const frameSessionControllers = {};
     const sessionArDataMap = {};
+    const sessionEditorDataMap = {};
+    const sessionCustomPreviewMap = {};
+    let currentEventTemplates = [];
+    let allGuestGalleryPhotos = [];
     let currentGalleryPage = 1;
     let galleryPagination = null;
     let currentEventTimezone = 'Asia/Makassar';
@@ -1088,6 +1197,148 @@
           }
         }
       });
+    }
+
+    async function shareBlobToSocial(blob, filename, mimeType, shareText) {
+      try {
+        if (currentGuestToken) {
+          fetch(`/api/gallery/g/${encodeURIComponent(currentGuestToken)}/share-click`, { method: 'POST' }).catch(() => {});
+        }
+        if (typeof navigator !== 'undefined' && navigator.canShare && typeof navigator.share === 'function') {
+          const file = new File([blob], filename, { type: mimeType || 'image/jpeg' });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: currentEventName || 'Mafaza Photobooth',
+              text: shareText || `Lihat foto seru kita di ${currentEventName || 'Photobooth'}! ✨📸`
+            });
+            return;
+          }
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+      showToast('📥 Menyimpan foto HD — siap di-upload ke IG Story / TikTok / WA!');
+      await downloadMediaFile(blob, filename, mimeType || 'image/jpeg');
+    }
+
+    function openSessionFrameEditor(sessionId) {
+      const edCfg = sessionEditorDataMap[sessionId];
+      if (!edCfg) {
+        showToast('Data foto belum siap untuk diganti frame.');
+        return;
+      }
+      if (!window.MafazaGalleryFrameEditor || typeof window.MafazaGalleryFrameEditor.open !== 'function') {
+        showToast('Sedang memuat studio ganti frame, coba beberapa detik lagi...');
+        return;
+      }
+
+      // Kumpulkan daftar frame khusus event ini (+ template asli sesi jika belum ada)
+      const templatesList = Array.isArray(currentEventTemplates) ? [...currentEventTemplates] : [];
+      if (edCfg.template && edCfg.template.imageUrl && !templatesList.some(t => t.id === edCfg.template.id)) {
+        templatesList.unshift(edCfg.template);
+      }
+      if (templatesList.length === 0) {
+        showToast('Belum ada daftar frame untuk acara ini.');
+        return;
+      }
+
+      // Foto dari sesi lain milik tamu ini (hanya di mode galeri pribadi, bukan galeri event umum)
+      const extraPhotos = !isEventGalleryMode
+        ? allGuestGalleryPhotos.filter(p => p.sessionId !== sessionId)
+        : [];
+
+      const ctrl = frameSessionControllers[sessionId];
+      if (ctrl && typeof ctrl.stopAllMotion === 'function') {
+        ctrl.stopAllMotion();
+      }
+
+      window.MafazaGalleryFrameEditor.open({
+        sessionId,
+        eventName: currentEventName || 'Mafaza Photobooth',
+        templates: templatesList,
+        initialTemplateId: (sessionCustomPreviewMap[sessionId] && sessionCustomPreviewMap[sessionId].template && sessionCustomPreviewMap[sessionId].template.id) || (edCfg.template && edCfg.template.id) || null,
+        sessionPhotos: edCfg.sessionPhotos,
+        extraGalleryPhotos: extraPhotos,
+        fallbackPhotoSrc: edCfg.originalFinalSrc,
+        onDownloadFile: (blob, filename, mime) => downloadMediaFile(blob, filename, mime),
+        onShareBlob: (blob, filename, mime, text) => shareBlobToSocial(blob, filename, mime, text),
+        onToast: (msg) => showToast(msg),
+        onApplyToGallery: (result) => applyCustomFrameToSessionCard(sessionId, result)
+      });
+    }
+
+    function applyCustomFrameToSessionCard(sessionId, result) {
+      const edCfg = sessionEditorDataMap[sessionId];
+      if (!edCfg || !result || !result.dataUrl) return;
+
+      sessionCustomPreviewMap[sessionId] = result;
+      const stillImg = document.getElementById(`stillImg_${sessionId}`);
+      if (stillImg && stillImg.tagName === 'IMG') {
+        stillImg.src = result.dataUrl;
+        stillImg.onclick = () => handleMainPhotoClick(sessionId, result.dataUrl);
+      }
+
+      const appliedBar = document.getElementById(`customFrameAppliedBar_${sessionId}`);
+      const appliedLabel = document.getElementById(`customFrameAppliedLabel_${sessionId}`);
+      if (appliedBar) appliedBar.style.display = 'flex';
+      if (appliedLabel) {
+        appliedLabel.textContent = `✨ Frame aktif: ${(result.template && result.template.name) || 'Custom Sosmed'}`;
+      }
+
+      const btnDownload = document.getElementById(`btnDownloadMain_${sessionId}`);
+      const btnShare = document.getElementById(`btnShareMain_${sessionId}`);
+      if (btnDownload) {
+        btnDownload.innerHTML = '⬇️ Simpan Frame Baru';
+        btnDownload.onclick = () => {
+          const tplName = String((result.template && result.template.name) || 'Custom').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 24);
+          downloadMediaFile(result.blob || result.dataUrl, `Mafaza_${tplName}_${sessionId}.jpg`, 'image/jpeg');
+        };
+      }
+      if (btnShare) {
+        btnShare.onclick = () => {
+          if (result.blob) {
+            shareBlobToSocial(result.blob, `Mafaza_Custom_${sessionId}.jpg`, 'image/jpeg', `Foto seru di ${currentEventName || 'Photobooth'}! ✨📸`);
+          } else {
+            shareMedia(result.dataUrl, 'Foto Custom Frame');
+          }
+        };
+      }
+
+      // Perbarui controller Boomerang & Live agar ikut memakai desain frame baru ini
+      const poseUrls = (Array.isArray(result.photoUrls) && result.photoUrls.length > 0) ? result.photoUrls : edCfg.poseImages;
+      initFramedSessionController(sessionId, result.dataUrl, poseUrls, result.template, edCfg.mainLiveVideoSrc, null, edCfg.liveClips);
+      setSessionViewMode(sessionId, 'still');
+      // Pastikan tombol download di mode still tetap memakai blob custom hasil edit
+      if (btnDownload) {
+        btnDownload.innerHTML = '⬇️ Simpan Frame Baru';
+        btnDownload.onclick = () => {
+          const tplName = String((result.template && result.template.name) || 'Custom').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 24);
+          downloadMediaFile(result.blob || result.dataUrl, `Mafaza_${tplName}_${sessionId}.jpg`, 'image/jpeg');
+        };
+      }
+      if (btnShare && result.blob) {
+        btnShare.onclick = () => shareBlobToSocial(result.blob, `Mafaza_Custom_${sessionId}.jpg`, 'image/jpeg', `Foto seru di ${currentEventName || 'Photobooth'}! ✨📸`);
+      }
+    }
+
+    function resetCustomSessionFrame(sessionId) {
+      const edCfg = sessionEditorDataMap[sessionId];
+      if (!edCfg) return;
+      delete sessionCustomPreviewMap[sessionId];
+
+      const stillImg = document.getElementById(`stillImg_${sessionId}`);
+      if (stillImg && stillImg.tagName === 'IMG') {
+        stillImg.src = edCfg.originalFinalSrc;
+        stillImg.onclick = () => handleMainPhotoClick(sessionId, edCfg.originalFinalSrc);
+      }
+
+      const appliedBar = document.getElementById(`customFrameAppliedBar_${sessionId}`);
+      if (appliedBar) appliedBar.style.display = 'none';
+
+      initFramedSessionController(sessionId, edCfg.originalFinalSrc, edCfg.poseImages, edCfg.template, edCfg.mainLiveVideoSrc, edCfg.boomerangAsset, edCfg.liveClips);
+      setSessionViewMode(sessionId, 'still');
+      showToast('↺ Kembali ke frame cetak asli.');
     }
 
     function renderSingleSessionCard(s, sIndex, totalCount, container) {
@@ -1218,6 +1469,43 @@
         template: sessionTemplate
       };
 
+      const sessionPhotoItems = rawCaptures.length > 0
+        ? rawCaptures.map((r, idx) => ({ src: r.filePath, label: `Pose #${idx + 1}`, sessionId: s.id }))
+        : [{ src: finalSrc, label: 'Foto Utama', sessionId: s.id }];
+
+      sessionEditorDataMap[s.id] = {
+        sessionId: s.id,
+        originalFinalSrc: finalSrc,
+        poseImages,
+        sessionPhotos: sessionPhotoItems,
+        liveClips,
+        mainLiveVideoSrc,
+        boomerangAsset,
+        template: sessionTemplate
+      };
+
+      // Daftarkan foto pose ke pool tamu agar tamu multi-sesi bisa campur pose antar sesi
+      if (!isEventGalleryMode) {
+        sessionPhotoItems.forEach((item, idx) => {
+          if (!allGuestGalleryPhotos.some(p => p.src === item.src)) {
+            allGuestGalleryPhotos.push({
+              src: item.src,
+              label: `Sesi #${sIndex} P${idx + 1}`,
+              sessionId: s.id
+            });
+          }
+        });
+      }
+
+      const availableEventFrameCount = Math.max(
+        Array.isArray(currentEventTemplates) ? currentEventTemplates.length : 0,
+        sessionTemplate && sessionTemplate.imageUrl ? 1 : 0
+      );
+      const canCustomizeFrame = !isMainVideo && availableEventFrameCount > 0;
+      const frameCountPill = availableEventFrameCount > 1
+        ? `${availableEventFrameCount} Frame Acara`
+        : 'Atur Foto & Frame';
+
       const arBadgeHint = hasRealLivePhoto
         ? 'Live Video AR'
         : (hasRealBoomerang ? 'Boomerang AR' : 'Magic AR');
@@ -1295,6 +1583,11 @@
             </div>
 
             ${!isMainVideo ? `
+              <div class="custom-frame-applied-bar" id="customFrameAppliedBar_${safeSid}">
+                <span id="customFrameAppliedLabel_${safeSid}">✨ Frame custom aktif</span>
+                <button type="button" class="custom-frame-reset-btn" onclick="resetCustomSessionFrame('${safeSid}')">↺ Frame Asli</button>
+              </div>
+
               <button type="button" class="btn-ar-magic" id="btnLaunchAr_${safeSid}" onclick="launchSessionAr('${safeSid}')">
                 <span class="ar-magic-icon">✨</span>
                 <span class="ar-magic-text">
@@ -1302,6 +1595,17 @@
                   <small>Arahkan kamera ke kertas foto — langsung bergerak &amp; bisa direkam!</small>
                 </span>
                 <span class="ar-magic-arrow">📷</span>
+              </button>
+            ` : ''}
+
+            ${canCustomizeFrame ? `
+              <button type="button" class="btn-frame-customizer" id="btnCustomizeFrame_${safeSid}" onclick="openSessionFrameEditor('${safeSid}')">
+                <span class="frame-cust-icon">🎨</span>
+                <span class="frame-cust-text">
+                  <strong>Ganti Frame &amp; Atur Foto <span class="frame-cust-pill">${frameCountPill}</span></strong>
+                  <small>Bebas ganti desain frame acara &amp; pilih pose favorit untuk upload sosmed!</small>
+                </span>
+                <span class="frame-cust-arrow">✏️</span>
               </button>
             ` : ''}
 
@@ -1424,6 +1728,9 @@
           if (data.guestPass) {
             currentEventTimezone = data.guestPass.timezone || 'Asia/Makassar';
             currentEventTemplate = data.guestPass.template || null;
+            currentEventTemplates = Array.isArray(data.eventTemplates)
+              ? data.eventTemplates
+              : (Array.isArray(data.guestPass.eventTemplates) ? data.guestPass.eventTemplates : []);
 
             if (data.guestPass.eventName) {
               currentEventName = data.guestPass.eventName;
@@ -2420,7 +2727,7 @@
       if (!toast) {
         toast = document.createElement('div');
         toast.id = 'galleryToast';
-        toast.style.cssText = 'position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: rgba(30,15,10,0.92); color: #fff; padding: 12px 22px; border-radius: 999px; font-size: 13.5px; font-weight: 600; z-index: 10009; box-shadow: 0 8px 24px rgba(0,0,0,0.3); text-align: center; max-width: 90vw; pointer-events: none; transition: opacity 0.3s ease;';
+        toast.style.cssText = 'position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: rgba(30,15,10,0.94); color: #fff; padding: 11px 18px; border-radius: 16px; font-size: 13px; font-weight: 600; line-height: 1.4; z-index: 10060; box-shadow: 0 10px 28px rgba(0,0,0,0.34); text-align: center; width: max-content; max-width: min(360px, 90vw); pointer-events: none; transition: opacity 0.3s ease;';
         document.body.appendChild(toast);
       }
       toast.innerText = message;
@@ -3041,6 +3348,7 @@
     })();
   </script>
   <script src="/js/ar-living-print.js?v=ar-v1.0"></script>
+  <script src="/js/gallery-frame-editor.js?v=gfe-v1.0"></script>
   <script src="/js/notify.js?v=warm-retro-v3.2"></script>
 </body>
 </html>

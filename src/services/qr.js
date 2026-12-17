@@ -418,12 +418,98 @@ function getEventTemplate(eventId, sessionMode = 'portrait', templateId = null, 
       width: tpl.width || 1200,
       height: tpl.height || 1800,
       orientation: tpl.orientation || 'portrait',
-      chromaKey: Boolean(tpl.chroma_key),
+      chromaKey: Boolean(tpl.chroma_key || /^\/assets\/templates\/.*\.svg$/i.test(tpl.image_storage_key || '')),
       imageUrl: tpl.image_storage_key || '/assets/templates/single-green-template.svg',
       slots: slots
     };
   } catch (e) {
     return null;
+  }
+}
+
+/**
+ * Ambil seluruh frame/template yang tersedia khusus untuk event ini (terisolasi per event & tenant).
+ * Jika event belum memiliki frame khusus sendiri, fallback ke template global milik tenant yang sama.
+ */
+export function getEventAvailableTemplates(eventId, tenantId = null, extraTemplates = []) {
+  try {
+    let resolvedTenantId = tenantId;
+    if (!resolvedTenantId && eventId) {
+      const evRow = db.prepare('SELECT tenant_id FROM events WHERE id = ?').get(eventId);
+      if (evRow) resolvedTenantId = evRow.tenant_id;
+    }
+
+    let rows = [];
+    if (eventId) {
+      const tenantSql = resolvedTenantId ? 'AND t.tenant_id = ?' : '';
+      const params = resolvedTenantId ? [eventId, resolvedTenantId] : [eventId];
+      rows = db.prepare(`
+        SELECT t.id, t.name, t.width, t.height, t.orientation, t.paper_size, t.booth_mode, t.chroma_key,
+               tv.image_storage_key, tv.slots_json
+        FROM templates t
+        LEFT JOIN template_versions tv ON t.current_version_id = tv.id
+        WHERE t.event_id = ? ${tenantSql}
+          AND t.status != 'archived'
+          AND tv.image_storage_key IS NOT NULL
+        ORDER BY t.created_at DESC
+        LIMIT 40
+      `).all(...params);
+    }
+
+    // Fallback ke template global milik tenant yang sama hanya jika event belum punya frame sendiri
+    if (rows.length === 0 && resolvedTenantId) {
+      rows = db.prepare(`
+        SELECT t.id, t.name, t.width, t.height, t.orientation, t.paper_size, t.booth_mode, t.chroma_key,
+               tv.image_storage_key, tv.slots_json
+        FROM templates t
+        LEFT JOIN template_versions tv ON t.current_version_id = tv.id
+        WHERE t.event_id IS NULL AND t.tenant_id = ?
+          AND t.status != 'archived'
+          AND tv.image_storage_key IS NOT NULL
+        ORDER BY t.created_at DESC
+        LIMIT 20
+      `).all(resolvedTenantId);
+    }
+
+    const mapped = rows.map(r => {
+      let slots = [];
+      try { slots = JSON.parse(r.slots_json || '[]'); } catch (e) {}
+      return {
+        id: r.id,
+        name: r.name,
+        width: r.width || 1200,
+        height: r.height || 1800,
+        orientation: r.orientation || 'portrait',
+        paperSize: r.paper_size || '4R',
+        boothMode: r.booth_mode || 'kiosk',
+        chromaKey: Boolean(r.chroma_key || /^\/assets\/templates\/.*\.svg$/i.test(r.image_storage_key || '')),
+        imageUrl: r.image_storage_key || '/assets/templates/single-green-template.svg',
+        slots: Array.isArray(slots) ? slots : []
+      };
+    });
+
+    // Pastikan template aktif sesi juga ikut terdaftar jika belum ada di list
+    const seen = new Set(mapped.map(t => t.id));
+    for (const extra of (Array.isArray(extraTemplates) ? extraTemplates : [])) {
+      if (extra && extra.id && !seen.has(extra.id) && extra.imageUrl) {
+        seen.add(extra.id);
+        mapped.unshift({
+          id: extra.id,
+          name: extra.name || 'Frame Acara',
+          width: extra.width || 1200,
+          height: extra.height || 1800,
+          orientation: extra.orientation || 'portrait',
+          paperSize: extra.paperSize || '4R',
+          chromaKey: Boolean(extra.chromaKey),
+          imageUrl: extra.imageUrl,
+          slots: Array.isArray(extra.slots) ? extra.slots : []
+        });
+      }
+    }
+
+    return mapped;
+  } catch (e) {
+    return [];
   }
 }
 
@@ -479,18 +565,22 @@ export function getGuestGalleryData(token) {
         `).get(session.id);
 
         const tpl = getEventTemplate(session.event_id, session.mode, session.template_id);
+        const eventTemplates = getEventAvailableTemplates(session.event_id, session.tenant_id, [tpl]);
 
         return {
           guestPass: {
             id: session.id,
             token: session.id,
+            eventId: session.event_id,
             eventName: session.event_name,
             tenantName: session.tenant_name,
             timezone: session.event_timezone || 'Asia/Makassar',
             startsAt: session.event_starts_at,
             expiresAt: null,
-            template: tpl
+            template: tpl,
+            eventTemplates
           },
+          eventTemplates,
           sessions: [{
             ...session,
             template: tpl,
@@ -546,17 +636,26 @@ export function getGuestGalleryData(token) {
     };
   });
 
+  const eventTemplates = getEventAvailableTemplates(
+    pass.event_id,
+    pass.tenant_id,
+    [tpl, ...sessions.map(s => s.template).filter(Boolean)]
+  );
+
   return {
     guestPass: {
       id: pass.id,
       token: pass.token_plain,
+      eventId: pass.event_id,
       eventName: pass.event_name,
       tenantName: pass.tenant_name,
       timezone: pass.event_timezone || 'Asia/Makassar',
       startsAt: pass.event_starts_at,
       expiresAt: pass.expires_at,
-      template: tpl
+      template: tpl,
+      eventTemplates
     },
+    eventTemplates,
     sessions
   };
 }
@@ -655,6 +754,12 @@ export function getEventGalleryData(eventId, options = {}) {
     };
   });
 
+  const eventTemplates = getEventAvailableTemplates(
+    ev.id,
+    ev.tenant_id,
+    [defaultTpl, ...sessions.map(s => s.template).filter(Boolean)]
+  );
+
   return {
     isEventGallery: true,
     galleryThumbnail: {
@@ -664,13 +769,16 @@ export function getEventGalleryData(eventId, options = {}) {
     guestPass: {
       id: ev.id,
       token: ev.id,
+      eventId: ev.id,
       eventName: ev.name,
       tenantName: ev.tenant_name || 'Mafaza Moments',
       timezone: ev.timezone || 'Asia/Makassar',
       startsAt: ev.starts_at,
       expiresAt: expiresAt,
-      template: defaultTpl
+      template: defaultTpl,
+      eventTemplates
     },
+    eventTemplates,
     pagination: {
       page,
       limit,
