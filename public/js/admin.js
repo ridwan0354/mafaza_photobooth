@@ -8488,17 +8488,46 @@ function syncSpecialGalleryEditControls() {
   if (slotBadge) {
     slotBadge.textContent = `Slot #${sgState.activeSlotIdx + 1}`;
   }
-  const compareBtn = document.getElementById('sgBtnCompareOriginal');
+  const compareGroup = document.getElementById('sgCompareToggleGroup');
+  const canvasCompareToggle = document.getElementById('sgCanvasCompareToggle');
   const spots = Array.isArray(assign.spotPoints) ? assign.spotPoints : [];
   const anyEdited = hasSgAdjust(adj) || hasSgSpotPoints(spots) || (sgState.filterKey && sgState.filterKey !== 'normal');
-  if (compareBtn) {
-    compareBtn.style.display = anyEdited ? 'inline-flex' : 'none';
+  if (compareGroup) {
+    compareGroup.style.display = anyEdited ? 'inline-flex' : 'none';
   }
+  if (canvasCompareToggle) {
+    canvasCompareToggle.style.display = anyEdited ? 'inline-flex' : 'none';
+  }
+  if (!anyEdited && sgState.compareOriginal) {
+    sgState.compareOriginal = false;
+  }
+  syncSpecialGalleryCompareToggleUI();
   const applyAdjAllBtn = document.getElementById('sgBtnApplyAdjustAll');
   if (applyAdjAllBtn) {
     applyAdjAllBtn.style.display = (sgState.slotAssignments || []).length > 1 ? 'inline-flex' : 'none';
   }
   syncSpecialGallerySpotControls();
+}
+
+function syncSpecialGalleryCompareToggleUI() {
+  const isBefore = Boolean(sgState.compareOriginal);
+  const btnBefore = document.getElementById('sgBtnCompareBefore');
+  const btnAfter = document.getElementById('sgBtnCompareAfter');
+  const cBefore = document.getElementById('sgCanvasBtnBefore');
+  const cAfter = document.getElementById('sgCanvasBtnAfter');
+
+  if (btnBefore && btnAfter) {
+    btnBefore.style.background = isBefore ? '#7A4B0E' : 'transparent';
+    btnBefore.style.color = isBefore ? '#fff' : '#7A4B0E';
+    btnAfter.style.background = !isBefore ? 'var(--coral)' : 'transparent';
+    btnAfter.style.color = !isBefore ? '#fff' : '#7A4B0E';
+  }
+  if (cBefore && cAfter) {
+    cBefore.style.background = isBefore ? '#D4A754' : 'transparent';
+    cBefore.style.color = isBefore ? '#2C1D15' : 'rgba(255,253,249,0.82)';
+    cAfter.style.background = !isBefore ? 'var(--coral)' : 'transparent';
+    cAfter.style.color = !isBefore ? '#fff' : 'rgba(255,253,249,0.82)';
+  }
 }
 
 function getActiveSpecialSlotSpots() {
@@ -8765,8 +8794,12 @@ window.applySpecialGalleryAdjustToAllSlots = applySpecialGalleryAdjustToAllSlots
 
 function setSpecialGalleryCompareOriginal(active) {
   const next = Boolean(active);
-  if (sgState.compareOriginal === next) return;
+  if (sgState.compareOriginal === next) {
+    syncSpecialGalleryCompareToggleUI();
+    return;
+  }
   sgState.compareOriginal = next;
+  syncSpecialGalleryCompareToggleUI();
   scheduleSpecialGalleryRender();
 }
 window.setSpecialGalleryCompareOriginal = setSpecialGalleryCompareOriginal;
@@ -9099,7 +9132,8 @@ async function renderSpecialGalleryCanvas(forExport = false) {
     if (activeBox && spots.length > 0) {
       const s = activeBox.slot;
       const minPhotoSide = Math.min(activeBox.dw, activeBox.dh);
-      const badgeR = Math.max(14, Math.round(tplW * 0.015));
+      const badgeR = Math.max(10, Math.round(tplW * 0.010));
+      const crossSize = Math.max(5, Math.round(tplW * 0.0055));
       ctx.save();
       ctx.beginPath();
       ctx.rect(s.x, s.y, s.width, s.height);
@@ -9110,30 +9144,44 @@ async function renderSpecialGalleryCanvas(forExport = false) {
         const py = activeBox.dy + sp.y * activeBox.dh;
         const rad = Math.max(18, (sp.radius || 0.13) * minPhotoSide);
 
-        // Lingkaran area pengaruh (halus)
+        // Lingkaran area pengaruh yang tipis & tidak menghalangi wajah
         ctx.save();
         ctx.beginPath();
         ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.strokeStyle = isSel ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.45)';
-        ctx.lineWidth = isSel ? Math.max(2.5, tplW * 0.0022) : Math.max(1.5, tplW * 0.0014);
-        ctx.setLineDash(isSel ? [10, 7] : [6, 8]);
+        ctx.strokeStyle = isSel ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.32)';
+        ctx.lineWidth = isSel ? Math.max(1.8, tplW * 0.0016) : Math.max(1.2, tplW * 0.001);
+        ctx.setLineDash(isSel ? [8, 7] : [5, 8]);
         ctx.stroke();
         ctx.restore();
 
-        // Pin nomor titik di tengah (#1, #2, ...)
+        // Titik bidik mikro transparan di pusat (TIDAK menutupi wajah/hidung/mata)
+        ctx.save();
+        ctx.strokeStyle = isSel ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.5)';
+        ctx.lineWidth = Math.max(1.2, tplW * 0.0012);
+        ctx.beginPath();
+        ctx.moveTo(px - crossSize, py);
+        ctx.lineTo(px + crossSize, py);
+        ctx.moveTo(px, py - crossSize);
+        ctx.lineTo(px, py + crossSize);
+        ctx.stroke();
+        ctx.restore();
+
+        // Pin nomor kecil ditaruh DI LUAR lingkaran (di tepi atas, jauh dari wajah!)
+        const tagX = px;
+        const tagY = Math.max(s.y + badgeR + 4, py - rad);
         ctx.save();
         ctx.beginPath();
-        ctx.arc(px, py, badgeR, 0, Math.PI * 2);
-        ctx.fillStyle = isSel ? '#E6786B' : 'rgba(30, 18, 12, 0.78)';
+        ctx.arc(tagX, tagY, badgeR, 0, Math.PI * 2);
+        ctx.fillStyle = isSel ? '#E6786B' : 'rgba(30, 18, 12, 0.72)';
         ctx.fill();
-        ctx.lineWidth = Math.max(2, tplW * 0.002);
+        ctx.lineWidth = Math.max(1.5, tplW * 0.0014);
         ctx.strokeStyle = '#FFFFFF';
         ctx.stroke();
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = `900 ${Math.max(13, Math.round(badgeR * 1.05))}px sans-serif`;
+        ctx.font = `800 ${Math.max(11, Math.round(badgeR * 1.1))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(idx + 1), px, py + 1);
+        ctx.fillText(String(idx + 1), tagX, tagY + 0.5);
         ctx.restore();
       });
       ctx.restore();
@@ -9200,12 +9248,16 @@ function bindSpecialGalleryCanvasDrag() {
     const assign = sgState.slotAssignments[sgState.activeSlotIdx];
     const spots = assign && Array.isArray(assign.spotPoints) ? assign.spotPoints : [];
     if (!box || !spots.length) return null;
-    const hitRad = Math.max(30, Math.round((meta.tplW || 1200) * 0.028));
+    const hitRad = Math.max(28, Math.round((meta.tplW || 1200) * 0.025));
+    const minPhotoSide = Math.min(box.dw, box.dh);
+    const badgeR = Math.max(10, Math.round((meta.tplW || 1200) * 0.010));
     for (let i = spots.length - 1; i >= 0; i--) {
       const sp = spots[i];
       const px = box.dx + sp.x * box.dw;
       const py = box.dy + sp.y * box.dh;
-      if (Math.hypot(cx - px, cy - py) <= hitRad) {
+      const rad = Math.max(18, (sp.radius || 0.13) * minPhotoSide);
+      const tagY = Math.max(box.slot.y + badgeR + 4, py - rad);
+      if (Math.hypot(cx - px, cy - py) <= hitRad || Math.hypot(cx - px, cy - tagY) <= hitRad) {
         return { slotIdx: sgState.activeSlotIdx, spot: sp, box };
       }
     }

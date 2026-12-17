@@ -4194,7 +4194,11 @@ test('Galeri Khusus photo editor (brightness, highlights, contrast, saturation, 
   assert.match(adminHtml, /id="sgSpotBrightness"/);
   assert.match(adminHtml, /id="sgSpotRadius"/);
   assert.match(adminHtml, /id="sgSpotSmartMask"/);
+  assert.match(adminHtml, /id="sgCanvasCompareToggle"/);
+  assert.match(adminHtml, /id="sgBtnCompareBefore"/);
+  assert.match(adminHtml, /id="sgBtnCompareAfter"/);
   assert.match(adminJs, /function toggleSpecialGallerySpotAddMode\(/);
+  assert.match(adminJs, /function syncSpecialGalleryCompareToggleUI\(/);
   assert.match(adminJs, /function addSpecialGallerySpotAtNormalized\(/);
   assert.match(adminJs, /function updateActiveSpecialGallerySpot\(/);
 });
