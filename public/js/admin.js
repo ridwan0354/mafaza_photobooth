@@ -7914,12 +7914,12 @@ const sgState = {
 };
 
 const SG_EDIT_PRESETS = {
-  fix_overexposed: { brightness: -20, highlights: -35, contrast: 8, saturation: 4, warmth: 0 },
-  fix_dark: { brightness: 24, highlights: 5, contrast: 6, saturation: 6, warmth: 4 },
-  vivid_clean: { brightness: 8, highlights: -8, contrast: 14, saturation: 18, warmth: 5 },
-  warm: { brightness: 4, highlights: 0, contrast: 4, saturation: 8, warmth: 24 },
-  cool: { brightness: 2, highlights: -5, contrast: 6, saturation: 2, warmth: -20 },
-  bw: { brightness: 4, highlights: -5, contrast: 16, saturation: -100, warmth: 0 }
+  fix_overexposed: { brightness: -22, highlights: -42, contrast: 10, saturation: 12, warmth: 6 },
+  fix_dark: { brightness: 24, highlights: 4, contrast: 6, saturation: 8, warmth: 4 },
+  vivid_clean: { brightness: 8, highlights: -10, contrast: 14, saturation: 18, warmth: 5 },
+  warm: { brightness: 4, highlights: 0, contrast: 4, saturation: 8, warmth: 22 },
+  cool: { brightness: 2, highlights: -6, contrast: 6, saturation: 2, warmth: -18 },
+  bw: { brightness: 4, highlights: -6, contrast: 16, saturation: -100, warmth: 0 }
 };
 
 function createDefaultSgAdjust() {

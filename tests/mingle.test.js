@@ -4093,42 +4093,44 @@ test('Galeri Khusus photo editor (brightness, highlights, contrast, saturation, 
   assert.equal(mf.hasActiveAdjustments({ brightness: 0, highlights: 0, contrast: 0, saturation: 0, warmth: 0 }), false);
   assert.equal(mf.hasActiveAdjustments({ brightness: -20 }), true);
 
-  // Mock 2x1 image: pixel 0 = overexposed bright face (245, 240, 235), pixel 1 = dark night subject (55, 50, 48)
+  // Mock 3x1 image: pixel 0 = pure white shirt (255,255,255), pixel 1 = overexposed skin (215,205,198), pixel 2 = dark night (55,50,48)
   const sampleImg = {
-    naturalWidth: 2,
+    naturalWidth: 3,
     naturalHeight: 1,
     src: 'test_sample.jpg',
-    _pixels: new Uint8ClampedArray([245, 240, 235, 255, 55, 50, 48, 255])
+    _pixels: new Uint8ClampedArray([255, 255, 255, 255, 215, 205, 198, 255, 55, 50, 48, 255])
   };
 
-  // Darken overexposed + highlight recovery -> bright pixel drops significantly while staying non-zero
+  // Darken overexposed + highlight recovery -> skin tones darken cleanly while pure white stays crisp white (no grey mud, strictly monotonic!)
   const darkened = mf.renderStyledCanvas(sampleImg, 'normal', {
-    adjust: { brightness: -25, highlights: -40, contrast: 8, saturation: 0, warmth: 0 },
+    adjust: { brightness: -25, highlights: -40, contrast: 8, saturation: 10, warmth: 5 },
     skipCache: true
   });
-  assert.ok(darkened._pixels[0] < 195 && darkened._pixels[0] > 70, `Expected darkened overexposed pixel, got R=${darkened._pixels[0]}`);
+  assert.ok(darkened._pixels[4] < 205 && darkened._pixels[4] > 140, `Expected natural darkened skin pixel (from 215), got R=${darkened._pixels[4]}`);
+  assert.ok(darkened._pixels[0] >= 225, `Pure white must stay clean white (not muddy grey), got R=${darkened._pixels[0]}`);
+  assert.ok(darkened._pixels[0] > darkened._pixels[4] && darkened._pixels[4] > darkened._pixels[8], 'Tone curve must remain strictly monotonic with zero highlight inversion');
 
   // Brighten dark photo -> dark pixel lifts cleanly (+45%+) without washing out night blacks
   const brightened = mf.renderStyledCanvas(sampleImg, 'normal', {
     adjust: { brightness: 30, highlights: 0, contrast: 4, saturation: 0, warmth: 0 },
     skipCache: true
   });
-  assert.ok(brightened._pixels[4] > 75 && brightened._pixels[4] < 130, `Expected lifted dark pixel, got R=${brightened._pixels[4]}`);
+  assert.ok(brightened._pixels[8] > 75 && brightened._pixels[8] < 130, `Expected lifted dark pixel, got R=${brightened._pixels[8]}`);
 
   // Warmth shift -> R increases relative to B
   const warmed = mf.renderStyledCanvas(sampleImg, 'normal', {
     adjust: { warmth: 30 },
     skipCache: true
   });
-  assert.ok((warmed._pixels[4] - warmed._pixels[6]) > (55 - 48) + 20, 'Warmth +30 must raise R relative to B');
+  assert.ok((warmed._pixels[8] - warmed._pixels[10]) > (55 - 48) + 20, 'Warmth +30 must raise R relative to B');
 
   // Saturation -100 -> monochrome (R == G == B)
   const bw = mf.renderStyledCanvas(sampleImg, 'normal', {
     adjust: { saturation: -100 },
     skipCache: true
   });
-  assert.equal(bw._pixels[4], bw._pixels[5]);
-  assert.equal(bw._pixels[5], bw._pixels[6]);
+  assert.equal(bw._pixels[8], bw._pixels[9]);
+  assert.equal(bw._pixels[9], bw._pixels[10]);
 
   // 2. Verify Galeri Khusus HTML & JS wiring for Edit Foto + Full-Screen Lightbox
   assert.match(adminHtml, /id="specialGalleryEditPanel"/);

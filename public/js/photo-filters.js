@@ -240,21 +240,46 @@
     const sat = Math.max(0, (1 + (preset.saturate - 1) * t) * (extraAdjust ? extraAdjust.saturation : 1) * (1 + m.saturation / 100));
     const sep = preset.sepia * t;
     const gray = preset.grayscale * t;
-    const warmth = (preset.warmth || 0) * t + (m.warmth * 1.15);
+    const warmth = (preset.warmth || 0) * t + (m.warmth * 1.05);
     const hiVal = m.highlights;
 
-    // Precompute 256-entry photographic exposure+gamma LUT when manual brightness is active
-    // (menggelapkan foto keterangan tetap alami tanpa jadi abu-abu kusam, dan menerangkan foto gelap tidak membakar sorotan)
+    // 1. Precompute 256-entry photographic Gamma/Midtone LUT for manual brightness.
+    // Kurva gamma menjaga warna putih bersih (255 tetap cerah, tidak berubah jadi abu-abu kusam)
+    // sambil menurunkan/mengangkat midtone & warna kulit secara alami seperti Lightroom.
     let expLut = null;
     if (m.brightness !== 0) {
       expLut = new Float32Array(256);
-      const bNorm = m.brightness / 100;
-      const gain = 1 + bNorm * 0.72;
-      const gamma = bNorm < 0
-        ? (1 + (-bNorm) * 0.58)
-        : (1 / (1 + bNorm * 0.55));
+      const gamma = Math.pow(2, -m.brightness / 55);
+      // Hanya sedikit menurunkan puncak putih di angka sangat gelap agar foto ekstrem tetap seimbang tanpa abu-abu
+      const ceiling = m.brightness < -25 ? (255 - ((-m.brightness - 25) * 0.28)) : 255;
       for (let v = 0; v < 256; v++) {
-        expLut[v] = Math.pow(v / 255, gamma) * 255 * gain;
+        expLut[v] = Math.pow(v / 255, gamma) * ceiling;
+      }
+    }
+
+    // 2. Precompute 256-entry monotonic Highlight Recovery curve (Lightroom-style).
+    // Menarik turun area keterangan/wajah kena flash (level 160-240) dengan mulus tanpa membalik nada (zero grey-mud).
+    let hiRatioLut = null;
+    let hiSatBoostLut = null;
+    if (hiVal !== 0) {
+      hiRatioLut = new Float32Array(256);
+      hiSatBoostLut = new Float32Array(256);
+      const h = hiVal / 100; // -0.60 .. +0.40
+      hiRatioLut[0] = 1;
+      hiSatBoostLut[0] = 1;
+      let prevTarget = 0;
+      for (let v = 1; v < 256; v++) {
+        const x = v / 255;
+        // Bell-curve berbobot puncak di upper-midtones/highlights (0.70-0.90) sambil tetap menjaga putih bersih di 1.0
+        const w = Math.pow(x, 1.8) * (1 - 0.65 * Math.pow(x, 3.0));
+        let y = x + h * 0.38 * w;
+        // Pastikan kurva 100% monotonik naik agar tidak pernah terjadi inversi/solarization abu-abu
+        if (y < prevTarget) y = prevTarget;
+        if (y > 1) y = 1;
+        prevTarget = y;
+        hiRatioLut[v] = (y * 255) / v;
+        // Saat redam silau (h < 0), pulihkan sedikit warna kulit agar wajah keterangan tidak pucat/abu-abu
+        hiSatBoostLut[v] = h < 0 ? (1 + (-h) * 0.35 * w) : 1;
       }
     }
 
@@ -263,22 +288,29 @@
       let g = data[i + 1];
       let b = data[i + 2];
 
-      // Manual photographic exposure/brightness curve first
+      // Photographic exposure/gamma curve
       if (expLut) {
         r = expLut[r];
         g = expLut[g];
         b = expLut[b];
       }
 
-      // Selective Highlight recovery / boost (redam area terlalu terang/silau tanpa menggelapkan area gelap)
-      if (hiVal !== 0) {
-        const lum0 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        if (lum0 > 120) {
-          const hm = Math.min(1, (lum0 - 120) / 135);
-          const hf = 1 + (hiVal / 100) * 0.68 * (hm * hm);
-          r *= hf;
-          g *= hf;
-          b *= hf;
+      // Monotonic Highlight recovery / boost (dengan pemulihan saturasi warna kulit)
+      if (hiRatioLut) {
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const lumIdx = lum <= 0 ? 0 : (lum >= 255 ? 255 : (lum + 0.5) | 0);
+        const ratio = hiRatioLut[lumIdx];
+        if (Math.abs(ratio - 1) > 0.0005) {
+          r *= ratio;
+          g *= ratio;
+          b *= ratio;
+          const sBoost = hiSatBoostLut[lumIdx];
+          if (sBoost > 1.005) {
+            const newLum = lum * ratio;
+            r = newLum + (r - newLum) * sBoost;
+            g = newLum + (g - newLum) * sBoost;
+            b = newLum + (b - newLum) * sBoost;
+          }
         }
       }
 
