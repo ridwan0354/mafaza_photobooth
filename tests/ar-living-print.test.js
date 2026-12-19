@@ -169,6 +169,10 @@ test('AR Living Print frontend modules, Customer-Friendly Gallery UX, Kiosk QR &
   assert.match(arJs, /startCrossEventQrScanner/);
   assert.match(arJs, /startMindArWithHdCamera/);
   assert.match(arJs, /@undecaf\/zbar-wasm/);
+  assert.match(arJs, /destination-out/);
+  assert.match(arJs, /applyFrameCutoutMask/);
+  assert.match(arJs, /function prewarm\(/);
+  assert.match(arJs, /activateSessionVideos/);
   assert.doesNotMatch(arJs, /arBtnSwitchTarget|arSwitchSheet|Scan Foto Cetak Lain/);
 
   // Gallery UX: importmap, prominent labeled AR CTA, 3-step quick guide, 1-tap Live Video autoplay
@@ -272,12 +276,11 @@ test('AR cross-event QR auto-detector parses Mafaza print QRs accurately and bui
 
   // HD Camera constraint cascade targets MindAR's 720p sweet spot (minSide<=720 keeps cropSize=256 fast!)
   const hdList = buildHdCameraConstraints({ audio: false, video: { facingMode: 'environment' } });
-  assert.equal(hdList.length, 3);
+  assert.equal(hdList.length, 2);
   assert.equal(hdList[0].video.width.ideal, 1280);
-  assert.equal(hdList[0].video.width.max, 1280);
   assert.equal(hdList[0].video.height.ideal, 720);
-  assert.equal(hdList[0].video.height.max, 1280);
   assert.equal(hdList[0].video.width.min, undefined, 'Must not use min to prevent OverconstrainedError on portrait phones');
+  assert.equal(hdList[0].video.width.max, undefined, 'Must not use max to prevent OverconstrainedError retry delay on Android');
 
   assert.equal(typeof parseMafazaGalleryTokenFromQr, 'function');
   assert.equal(typeof buildArOptionsFromGalleryPayload, 'function');

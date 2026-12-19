@@ -459,10 +459,10 @@
     const minDim = Math.min(w, h);
     const aspect = maxDim / Math.max(1, minDim);
     // Target optimal multi-ukuran (4R, 5R, 4x4, Strip 2x6):
-    // - 4R/5R: 420x280 / 420x300 sehingga minSide >= 256px (A4 tracking MindAR tajam tanpa upscale blur,
-    //   dan piramida P4 mampu mendeteksi kertas besar 5R dari jarak dekat-normal!)
-    // - 4x4 Square: 340x340 | Strip 2x6: 160x480
-    let targetMax = aspect < 1.15 ? 340 : (aspect > 1.7 ? 480 : 420);
+    // - 4R/5R: 384x256 / 384x274 sehingga minSide tetap >= 256px (A4 tracking MindAR tajam tanpa upscale blur,
+    //   piramida P4 mengenali 5R jarak dekat, sekaligus file .mind ~30% lebih kecil & lebih cepat di HP baru!)
+    // - 4x4 Square: 320x320 | Strip 2x6: 160x480
+    let targetMax = aspect < 1.15 ? 320 : (aspect > 1.7 ? 480 : 384);
     if (typeof maxSide === 'number' && maxSide > 0) targetMax = maxSide;
     let scale = Math.min(1, targetMax / maxDim);
     const minFloor = aspect > 1.7 ? 160 : 256;
@@ -523,17 +523,9 @@
         audio: false,
         video: {
           ...baseVideo,
-          width: { ideal: 1280, max: 1280 },
-          height: { ideal: 720, max: 1280 },
-          frameRate: { ideal: 30 }
-        }
-      },
-      {
-        audio: false,
-        video: {
-          ...baseVideo,
           width: { ideal: 1280 },
-          height: { ideal: 720 }
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 }
         }
       },
       origConstraints || { audio: false, video: { facingMode: 'environment' } }
@@ -541,11 +533,16 @@
   }
 
   /**
-   * Jalankan mindarThree.start() dengan stream kamera HD tajam & continuous autofocus,
-   * lalu segera kembalikan navigator.mediaDevices.getUserMedia ke fungsi aslinya.
+   * Jalankan mindarThree.start() dengan stream kamera HD 720p & continuous autofocus,
+   * sekaligus laporkan progres tahap kamera vs mesin AR agar indikator tidak terlihat macet di 92%.
    */
-  async function startMindArWithHdCamera(mindarThreeInstance) {
+  async function startMindArWithHdCamera(mindarThreeInstance, onPhaseProgress) {
     const md = (typeof navigator !== 'undefined') ? navigator.mediaDevices : null;
+    const report = (pct, msg) => {
+      if (typeof onPhaseProgress === 'function') {
+        try { onPhaseProgress(pct, msg); } catch (e) {}
+      }
+    };
     if (!md || typeof md.getUserMedia !== 'function') {
       return mindarThreeInstance.start();
     }
@@ -588,6 +585,8 @@
         }
       } catch (e) {}
 
+      // Kamera sudah aktif -> lanjut inisialisasi WebGL & target .mind
+      report(94, 'Menyiapkan mesin pelacak AR...');
       return stream;
     };
 
@@ -609,7 +608,10 @@
     }
 
     try {
-      return await mindarThreeInstance.start();
+      report(88, 'Meminta izin & menyalakan kamera...');
+      const res = await mindarThreeInstance.start();
+      report(99, 'Siap! Membuka kamera AR...');
+      return res;
     } finally {
       if (patched) {
         try {
@@ -622,6 +624,30 @@
           try { md.getUserMedia = origGetUserMedia; } catch (e2) {}
         }
       }
+    }
+  }
+
+  /**
+   * Pre-warm modul AR (Three.js + MindAR) dan unduh .mind ke RAM secara senyap di latar belakang
+   * saat tamu membuka halaman galeri, sehingga di HP baru sekalipun tombol AR langsung terbuka cepat!
+   */
+  let prewarmStarted = false;
+  function prewarm(arTargetUrl, sessionId) {
+    if (typeof window === 'undefined') return;
+    if (!prewarmStarted) {
+      prewarmStarted = true;
+      loadArRuntimeModules().catch(() => {});
+    }
+    if (arTargetUrl && sessionId && !sessionMemoryTargetBlobCache.has(sessionId)) {
+      fetch(arTargetUrl)
+        .then((res) => (res && res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (blob && blob.size >= 64) {
+            sessionMemoryTargetBlobCache.set(sessionId, blob);
+            sessionMemoryTargetCache.set(sessionId, arTargetUrl);
+          }
+        })
+        .catch(() => {});
     }
   }
 
@@ -936,6 +962,26 @@
               }
             }
           }
+          // Validasi: pastikan lubang slot foto benar-benar transparan (>=15%) sebelum dipakai sebagai mask destination-out
+          // agar template JPG solid yang gagal dilubangi tidak menghapus video menjadi tak terlihat!
+          let totalSlotSamples = 0;
+          let totalSlotTransparent = 0;
+          for (const slot of normSlots) {
+            const sx0 = Math.max(0, Math.floor(slot.x));
+            const ex0 = Math.min(cW, Math.ceil(slot.x + slot.width));
+            const sy0 = Math.max(0, Math.floor(slot.y));
+            const ey0 = Math.min(cH, Math.ceil(slot.y + slot.height));
+            for (let y = sy0; y < ey0; y += 4) {
+              for (let x = sx0; x < ex0; x += 4) {
+                totalSlotSamples++;
+                if (d[(y * cW + x) * 4 + 3] < 128) totalSlotTransparent++;
+              }
+            }
+          }
+          if (totalSlotSamples > 0 && (totalSlotTransparent / totalSlotSamples) < 0.15) {
+            return resolve(null);
+          }
+
           ctx.putImageData(imgData, 0, 0);
           resolve(c);
         } catch (e) {
@@ -1159,10 +1205,12 @@
     let createdTargetBlobUrl = null;
     const ownedVideos = [];
 
-    // Prime session <video> elements synchronously inside user gesture so iOS Safari unlocks playback!
-    function createPrimedVideo(src) {
+    // Buat elemen <video> ringan TANPA mengunduh 4-8 MB MP4 sebelum kamera menyala!
+    // Video baru mulai diunduh & diputar begitu kamera AR selesai menyala agar startup di HP baru tetap instan!
+    let videosActivated = false;
+    function createDeferredVideo(src) {
       const v = document.createElement('video');
-      v.src = src;
+      v.dataset.deferredSrc = src;
       v.crossOrigin = 'anonymous';
       v.playsInline = true;
       v.setAttribute('playsinline', '');
@@ -1172,7 +1220,7 @@
       v.defaultMuted = true;
       v.muted = true;
       v.loop = true;
-      v.preload = 'auto';
+      v.preload = 'none';
       v.style.position = 'fixed';
       v.style.width = '1px';
       v.style.height = '1px';
@@ -1180,12 +1228,22 @@
       v.style.pointerEvents = 'none';
       document.body.appendChild(v);
       ownedVideos.push(v);
-      // Attempt silent prime inside user click gesture
-      try {
-        const p = v.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      } catch (e) {}
       return v;
+    }
+
+    function activateSessionVideos() {
+      if (destroyed) return;
+      videosActivated = true;
+      ownedVideos.forEach((v) => {
+        try {
+          if (!v.getAttribute('src') && v.dataset.deferredSrc) {
+            v.preload = 'auto';
+            v.src = v.dataset.deferredSrc;
+          }
+          const p = v.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (e) {}
+      });
     }
 
     const slotVideoMap = new Map(); // poseNum -> video
@@ -1194,12 +1252,12 @@
         if (c && c.filePath) {
           const m = String(c.variant || '').match(/(\d+)/);
           const pNum = m ? parseInt(m[1], 10) : (idx + 1);
-          slotVideoMap.set(pNum, createPrimedVideo(c.filePath));
+          slotVideoMap.set(pNum, createDeferredVideo(c.filePath));
         }
       });
     }
-    const fallbackMainVideo = mainLiveVideoSrc ? createPrimedVideo(mainLiveVideoSrc) : null;
-    const preRenderedBoomerangVideo = boomerangSrc ? createPrimedVideo(boomerangSrc) : null;
+    const fallbackMainVideo = mainLiveVideoSrc ? createDeferredVideo(mainLiveVideoSrc) : null;
+    const preRenderedBoomerangVideo = boomerangSrc ? createDeferredVideo(boomerangSrc) : null;
 
     // UI references
     const stageEl = overlay.querySelector('#mafazaArStage');
@@ -1357,12 +1415,11 @@
       return;
     }
 
-    // Mulai unduh modul Three.js + MindAR Three & QR scanner (non-blocking) secara paralel sejak awal
+    // Mulai unduh modul Three.js + MindAR Three secara paralel sejak awal (JANGAN unduh zbar.wasm/jsQR sebelum kamera menyala!)
     const runtimeModsPromise = loadArRuntimeModules();
-    const qrEnginePromise = loadQrScannerEngine().catch(() => ({ barcodeDetector: null, jsQR: null }));
 
-    // Load still photo + pose images + frame overlay in parallel while resolving .mind target
-    setLoadingProgress(15, switchedFromQr ? `Memuat foto & video dari ${eventName}...` : 'Memuat foto cetak & bingkai...');
+    // Load still photo + frame overlay in parallel while resolving .mind target into RAM Blob!
+    setLoadingProgress(18, switchedFromQr ? `Memuat foto dari ${eventName}...` : 'Memuat foto cetak & mesin AR...');
     let stillImg;
     try {
       stillImg = await loadImageElement(stillSrc);
@@ -1374,36 +1431,52 @@
 
     const targetAspect = (stillImg.naturalHeight || 1500) / Math.max(1, stillImg.naturalWidth || 1000);
 
-    const poseImgsPromise = Promise.all(
-      (Array.isArray(poseImages) && poseImages.length > 0 ? poseImages : [stillSrc]).map((src) =>
-        loadImageElement(src).catch(() => stillImg)
-      )
-    );
+    // Pose satuan dimuat NON-BLOCKING di latar belakang agar tidak memperlambat pembukaan kamera!
+    let loadedPoseImgs = [stillImg];
+    let bmSteps = [0];
+    const rebuildBmSteps = () => {
+      const next = [];
+      if (loadedPoseImgs.length >= 2) {
+        for (let i = 0; i < loadedPoseImgs.length; i++) next.push(i);
+        for (let i = loadedPoseImgs.length - 2; i > 0; i--) next.push(i);
+      } else {
+        next.push(0);
+      }
+      bmSteps = next;
+    };
+
     const keyedFramePromise = buildKeyedFrameCanvas(template, stillImg);
 
-    // Resolve .mind target (1. server URL cache -> 2. compiled Blob memory cache -> 3. server URL -> 4. compile on-demand)
+    // Resolve .mind target langsung sebagai Blob RAM (GET, bukan HEAD!) agar addImageTargets di 92% berlangsung 1ms!
     let resolvedTargetSrc = null;
-    if (sessionId && sessionMemoryTargetCache.has(sessionId)) {
-      resolvedTargetSrc = sessionMemoryTargetCache.get(sessionId);
-    } else if (sessionId && sessionMemoryTargetBlobCache.has(sessionId)) {
+    const candidateTargetUrl = arTargetUrl || (sessionId && sessionMemoryTargetCache.get(sessionId)) || null;
+    if (sessionId && sessionMemoryTargetBlobCache.has(sessionId)) {
       createdTargetBlobUrl = URL.createObjectURL(sessionMemoryTargetBlobCache.get(sessionId));
       resolvedTargetSrc = createdTargetBlobUrl;
-    } else if (arTargetUrl) {
+    } else if (candidateTargetUrl) {
       try {
-        const headRes = await fetch(arTargetUrl, { method: 'HEAD' });
-        if (headRes.ok) {
-          resolvedTargetSrc = arTargetUrl;
-          if (sessionId) sessionMemoryTargetCache.set(sessionId, arTargetUrl);
+        setLoadingProgress(45, 'Mengunduh pola AR foto cetak...');
+        const getRes = await fetch(candidateTargetUrl);
+        if (getRes.ok) {
+          const blob = await getRes.blob();
+          if (blob && blob.size >= 64) {
+            if (sessionId) {
+              sessionMemoryTargetBlobCache.set(sessionId, blob);
+              sessionMemoryTargetCache.set(sessionId, candidateTargetUrl);
+            }
+            createdTargetBlobUrl = URL.createObjectURL(blob);
+            resolvedTargetSrc = createdTargetBlobUrl;
+          }
         }
       } catch (e) {}
     }
 
     if (!resolvedTargetSrc) {
-      setLoadingProgress(25, 'Menyiapkan pola foto cetak (hanya sekali ~3–5 detik, setelah ini langsung instan ⚡)...');
+      setLoadingProgress(28, 'Menyiapkan pola foto cetak (hanya sekali ~2–4 detik, setelah ini langsung instan ⚡)...');
       try {
         const compiled = await compileTargetFromImageSource(stillImg, (p) => {
           if (!destroyed) {
-            setLoadingProgress(25 + p * 0.55, 'Menyiapkan pola foto cetak (hanya sekali saja, selanjutnya instan ⚡)...');
+            setLoadingProgress(28 + p * 0.52, 'Menyiapkan pola foto cetak (hanya sekali saja, selanjutnya instan ⚡)...');
           }
         });
         if (destroyed) return;
@@ -1429,10 +1502,9 @@
     }
 
     if (destroyed) return;
-    setLoadingProgress(85, 'Menyalakan kamera AR...');
+    setLoadingProgress(84, 'Menyiapkan tampilan AR...');
 
-    const [loadedPoseImgs, keyedFrameCanvas, runtimeMods] = await Promise.all([
-      poseImgsPromise,
+    const [keyedFrameCanvas, runtimeMods] = await Promise.all([
       keyedFramePromise,
       runtimeModsPromise
     ]);
@@ -1452,25 +1524,27 @@
     motionCanvas.width = texW;
     motionCanvas.height = texH;
     const mCtx = motionCanvas.getContext('2d');
-    mCtx.drawImage(stillImg, 0, 0, texW, texH);
+    mCtx.clearRect(0, 0, texW, texH);
 
     const activeSlots = normalizeSlotsForCanvas(template, texW, texH);
 
-    // Ping-pong sequence for boomerang mode
-    const bmSteps = [];
-    if (loadedPoseImgs.length >= 2) {
-      for (let i = 0; i < loadedPoseImgs.length; i++) bmSteps.push(i);
-      for (let i = loadedPoseImgs.length - 2; i > 0; i--) bmSteps.push(i);
-    } else {
-      bmSteps.push(0);
+    function applyFrameCutoutMask() {
+      // Hapus (destination-out) seluruh piksel bingkai & ornamen frame dari canvas AR sehingga:
+      //  - Bingkai cetak fisik, karakter/logo frame, dan jari pemegang kertas tetap 100% ASLI dari kamera!
+      //  - AR HANYA merender bagian foto/video yang bergerak di dalam lubang jendela frame!
+      if (keyedFrameCanvas) {
+        mCtx.save();
+        mCtx.globalCompositeOperation = 'destination-out';
+        mCtx.drawImage(keyedFrameCanvas, 0, 0, texW, texH);
+        mCtx.restore();
+      }
     }
 
     function drawMotionTextureFrame(nowMs) {
-      // Gambar base foto cetak penuh agar seluruh bingkai, karakter (panda/owl/logo), dan tepi
-      // tampil 100% utuh, penuh, tajam, dan tidak terpotong di tepi slot!
-      mCtx.drawImage(stillImg, 0, 0, texW, texH);
+      // Mulai dengan canvas 100% transparan agar area luar slot (bingkai fisik kertas) TIDAK ikut ditimpa AR!
+      mCtx.clearRect(0, 0, texW, texH);
 
-      // Gunakan video boomerang pra-render jika tidak punya foto pose satuan
+      // Gunakan video boomerang pra-render jika tidak punya foto pose satuan (tetap dipotong khusus area lubang foto!)
       const useRawBoomerangVideo = (
         activeArMode === 'boomerang' &&
         loadedPoseImgs.length < 2 &&
@@ -1479,13 +1553,27 @@
         preRenderedBoomerangVideo.videoWidth > 0
       );
       if (useRawBoomerangVideo) {
+        const bleedRaw = keyedFrameCanvas ? 4 : 0;
+        mCtx.save();
+        mCtx.beginPath();
+        for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
+          const slot = activeSlots[sIdx];
+          const cx = Math.max(0, slot.x - bleedRaw);
+          const cy = Math.max(0, slot.y - bleedRaw);
+          const cw = Math.min(texW - cx, slot.width + bleedRaw * 2);
+          const ch = Math.min(texH - cy, slot.height + bleedRaw * 2);
+          mCtx.rect(cx, cy, cw, ch);
+        }
+        mCtx.clip();
         mCtx.drawImage(preRenderedBoomerangVideo, 0, 0, texW, texH);
+        mCtx.restore();
+        applyFrameCutoutMask();
         return;
       }
 
+      const bleed = keyedFrameCanvas ? 4 : 0;
       for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
         const slot = activeSlots[sIdx];
-        const bleed = 3;
         const clipX = Math.max(0, slot.x - bleed);
         const clipY = Math.max(0, slot.y - bleed);
         const clipW = Math.min(texW - clipX, slot.width + bleed * 2);
@@ -1559,10 +1647,8 @@
         mCtx.restore();
       }
 
-      // Tempel bingkai frame acara SECARA FULL/UTUH di atas foto agar semua ornamen, logo, dan sudut rapi penuh!
-      if (keyedFrameCanvas) {
-        mCtx.drawImage(keyedFrameCanvas, 0, 0, texW, texH);
-      }
+      // Hapus seluruh area bingkai/karakter frame agar hanya foto/video bergerak saja yang tampil di AR!
+      applyFrameCutoutMask();
     }
 
     // Initialize MindARThree:
@@ -1591,8 +1677,8 @@
       canvasTexture.minFilter = THREE.LinearFilter;
       canvasTexture.magFilter = THREE.LinearFilter;
 
-      // Dimensi full edge-to-edge menutup seluruh bidang kertas cetak secara pas & rapi
-      const planeGeo = new THREE.PlaneGeometry(1.01, 1.01 * targetAspect);
+      // Skala presisi 1:1 tepat di lubang foto fisik (bingkai kertas luar dibiarkan 100% asli dari kamera!)
+      const planeGeo = new THREE.PlaneGeometry(1.0, 1.0 * targetAspect);
       const planeMat = new THREE.MeshBasicMaterial({
         map: canvasTexture,
         transparent: true,
@@ -1620,9 +1706,7 @@
         if (navigator.vibrate) {
           try { navigator.vibrate(25); } catch (e) {}
         }
-        ownedVideos.forEach((v) => {
-          try { v.play().catch(() => {}); } catch (e) {}
-        });
+        activateSessionVideos();
         if (scannerGuide) scannerGuide.classList.add('hidden');
         if (!isRecording && statusPill && statusText) {
           statusPill.classList.remove('switching');
@@ -1642,7 +1726,7 @@
           if (scannerGuide) scannerGuide.classList.remove('hidden');
           if (statusPill && statusText) {
             statusPill.classList.remove('detected', 'switching');
-            statusText.textContent = 'Arahkan kamera ke foto cetak Anda';
+            statusText.textContent = 'Arahkan ke foto cetak • QR foto lain untuk pindah';
           }
           startGlareTimer();
         }
@@ -1654,11 +1738,24 @@
         if (destroyed) return;
       }
 
-      setLoadingProgress(92, switchedFromQr ? 'Menyalakan kembali kamera HD...' : 'Menyalakan kamera HD...');
-      await startMindArWithHdCamera(mindarThree);
+      setLoadingProgress(88, switchedFromQr ? 'Menyalakan kembali kamera...' : 'Meminta izin kamera...');
+      await startMindArWithHdCamera(mindarThree, (pct, msg) => {
+        if (!destroyed) setLoadingProgress(pct, msg);
+      });
       if (destroyed) {
         try { mindarThree.stop(); } catch (e) {}
         return;
+      }
+
+      // Kamera sudah hidup -> sekarang baru unduh & putar video live + pose satuan di latar belakang (zero lag startup!)
+      activateSessionVideos();
+      if (Array.isArray(poseImages) && poseImages.length > 0) {
+        Promise.all(poseImages.map((src) => loadImageElement(src).catch(() => stillImg))).then((imgs) => {
+          if (!destroyed && Array.isArray(imgs) && imgs.length > 0) {
+            loadedPoseImgs = imgs;
+            rebuildBmSteps();
+          }
+        });
       }
 
       // WAJIB untuk iOS Safari / Chrome iOS:
@@ -1732,7 +1829,7 @@
       hudBottom.style.display = 'flex';
       statusText.textContent = switchedFromQr
         ? `✨ ${eventName} siap! Arahkan ke foto cetak`
-        : 'Arahkan kamera ke foto cetak Anda';
+        : 'Arahkan ke foto cetak • QR foto lain untuk pindah';
       startGlareTimer();
 
       // Auto-Deteksi QR Lintas Event di latar belakang (Dual-Engine: BarcodeDetector + ZBar WASM + jsQR!)
@@ -1815,41 +1912,43 @@
       function startCrossEventQrScanner() {
         const qrCanvas = document.createElement('canvas');
         const qrCtx = qrCanvas.getContext('2d', { willReadFrequently: true });
+        // Prioritaskan zona tengah (pass 0) 2x lebih sering agar saat QR foto cetak B didekatkan langsung terbaca <0.5 dtk!
+        const qrPassCycle = [0, 1, 0, 2, 3, 4];
         let qrPassIdx = 0;
         let lastLockedScanAt = 0;
 
-        qrEnginePromise.then((engine) => {
-          if (destroyed || !engine || (!engine.barcodeDetector && !engine.zbar && !engine.jsQR)) return;
+        // Tunda muat mesin ZBar WASM / jsQR 1.2 detik SETELAH kamera hidup agar tidak memperlambat pembukaan kamera!
+        qrScanStartTimer = setTimeout(() => {
+          if (destroyed) return;
+          loadQrScannerEngine().catch(() => null).then((engine) => {
+            if (destroyed || !engine || (!engine.barcodeDetector && !engine.zbar && !engine.jsQR)) return;
 
-          async function decodeTileImageData(imgData, allowJsQrFallback) {
-            if (engine.zbar) {
-              try {
-                const syms = await engine.zbar.scanRGBABuffer(
-                  imgData.data.buffer,
-                  imgData.width,
-                  imgData.height,
-                  engine.zbar.scanner
-                );
-                if (Array.isArray(syms) && syms.length > 0) {
-                  for (const sym of syms) {
-                    const txt = sym && typeof sym.decode === 'function' ? sym.decode() : '';
-                    if (txt && parseMafazaGalleryTokenFromQr(txt)) return txt;
+            async function decodeTileImageData(imgData, allowJsQrFallback) {
+              if (engine.zbar) {
+                try {
+                  const syms = await engine.zbar.scanRGBABuffer(
+                    imgData.data.buffer,
+                    imgData.width,
+                    imgData.height,
+                    engine.zbar.scanner
+                  );
+                  if (Array.isArray(syms) && syms.length > 0) {
+                    for (const sym of syms) {
+                      const txt = sym && typeof sym.decode === 'function' ? sym.decode() : '';
+                      if (txt && parseMafazaGalleryTokenFromQr(txt)) return txt;
+                    }
                   }
-                }
-              } catch (e) {}
+                } catch (e) {}
+              }
+              if (allowJsQrFallback && engine.jsQR) {
+                try {
+                  const dec = engine.jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+                  if (dec && dec.data && parseMafazaGalleryTokenFromQr(dec.data)) return dec.data;
+                } catch (e) {}
+              }
+              return '';
             }
-            if (allowJsQrFallback && engine.jsQR) {
-              try {
-                const dec = engine.jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
-                if (dec && dec.data && parseMafazaGalleryTokenFromQr(dec.data)) return dec.data;
-              } catch (e) {}
-            }
-            return '';
-          }
 
-          // Tunda 1.2 detik setelah kamera menyala agar MindAR mendapat 100% CPU/GPU untuk langsung mengunci Foto A!
-          qrScanStartTimer = setTimeout(() => {
-            if (destroyed) return;
             qrScanInterval = setInterval(async () => {
               if (destroyed || qrScanBusy || isRecording || isSwitchingQr) return;
               if (guideSheet && guideSheet.style.display === 'flex') return;
@@ -1868,8 +1967,8 @@
               qrScanBusy = true;
               try {
                 let detectedRaw = '';
-                const pass = qrPassIdx;
-                qrPassIdx = (qrPassIdx + 1) % 5;
+                const pass = qrPassCycle[qrPassIdx % qrPassCycle.length];
+                qrPassIdx = (qrPassIdx + 1) % qrPassCycle.length;
 
                 // 1. Native BarcodeDetector (Android Chrome / Desktop) pada full HD video
                 if (engine.barcodeDetector && (pass === 0 || pass === 2)) {
@@ -1886,7 +1985,7 @@
                   } catch (e) {}
                 }
 
-                // 2. Native-resolution 1:1 crop tiles dengan ZBar WASM (~1ms) + jsQR bergantian (zero lag pada MindAR!)
+                // 2. Native-resolution 1:1 crop tiles dengan ZBar WASM (~1ms) + jsQR backup
                 if (!detectedRaw && (engine.zbar || engine.jsQR) && qrCtx) {
                   const vw = camVid.videoWidth;
                   const vh = camVid.videoHeight;
@@ -1895,12 +1994,12 @@
 
                   if (pass === 0) {
                     // Zona tengah 1:1 native tanpa pengecilan (instan saat sudut QR didekatkan ke tengah lensa)
-                    const cropSize = Math.min(vw, vh, 520);
+                    const cropSize = Math.min(vw, vh, 500);
                     sw = cropSize;
                     sh = cropSize;
                     sx = Math.max(0, Math.round((vw - sw) / 2));
                     sy = Math.max(0, Math.round((vh - sh) / 2));
-                    maxDim = 520;
+                    maxDim = 500;
                   } else if (pass === 1) {
                     // Zona kanan-bawah 1:1 native (posisi standar QR cetak Mafaza pada foto 4R/2x6!)
                     sx = Math.round(vw * 0.40);
@@ -1952,9 +2051,9 @@
               } finally {
                 qrScanBusy = false;
               }
-            }, 450);
-          }, 1200);
-        });
+            }, 420);
+          });
+        }, 1200);
       }
 
       startCrossEventQrScanner();
@@ -2255,6 +2354,7 @@
   window.MafazaArLivingPrint = {
     openSessionAr,
     close: closeActiveAr,
+    prewarm,
     compileTargetFromImageSource,
     uploadCompiledTargetToServer,
     parseMafazaGalleryTokenFromQr,

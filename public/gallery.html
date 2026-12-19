@@ -1819,6 +1819,18 @@
             });
 
             updateLoadMoreButton();
+
+            // Pre-warm mesin AR (Three.js + MindAR + file .mind) secara senyap setelah galeri tampil
+            // agar di HP baru sekalipun saat tamu klik "Hidupkan Foto Cetak (AR)" langsung menyala cepat!
+            const primaryArSession = data.sessions[0];
+            setTimeout(() => {
+              if (window.MafazaArLivingPrint && typeof window.MafazaArLivingPrint.prewarm === 'function') {
+                window.MafazaArLivingPrint.prewarm(
+                  primaryArSession && primaryArSession.arTargetUrl ? primaryArSession.arTargetUrl : null,
+                  primaryArSession && primaryArSession.id ? primaryArSession.id : ''
+                );
+              }
+            }, 900);
           } else {
             // EMPTY STATE JIKA BELUM ADA FOTO
             container.innerHTML = `
@@ -3386,7 +3398,7 @@
     })();
   </script>
   <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/ar-living-print.js?v=ar-v1.8"></script>
+  <script src="/js/ar-living-print.js?v=ar-v2.0"></script>
   <script src="/js/gallery-frame-editor.js?v=gfe-v1.2"></script>
   <script src="/js/notify.js?v=warm-retro-v3.2"></script>
 </body>
