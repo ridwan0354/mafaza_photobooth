@@ -540,17 +540,24 @@ export function getGuestGalleryData(token) {
       }
       if (!pass) {
         const media = db.prepare(`
-          SELECT * FROM media_assets 
-          WHERE photo_session_id = ? AND type != 'ar_target'
-          GROUP BY type, variant
+          SELECT m1.* FROM media_assets m1
+          WHERE m1.photo_session_id = ? AND m1.type != 'ar_target'
+            AND m1.rowid = (
+              SELECT MAX(m2.rowid) FROM media_assets m2
+              WHERE m2.photo_session_id = m1.photo_session_id
+                AND m2.type = m1.type
+                AND COALESCE(m2.variant, '') = COALESCE(m1.variant, '')
+            )
           ORDER BY CASE 
-            WHEN type = 'final_photo' THEN 1 
-            WHEN type = 'boomerang' THEN 2 
-            WHEN type = 'live_clip' THEN 3
-            WHEN type = 'live_photo' THEN 4 
-            WHEN type = 'raw_capture' THEN 5 
+            WHEN m1.type = 'final_photo' THEN 1 
+            WHEN m1.type = 'boomerang' THEN 2 
+            WHEN m1.type = 'live_clip' THEN 3
+            WHEN m1.type = 'live_photo' THEN 4 
+            WHEN m1.type = 'raw_capture' THEN 5 
             ELSE 6 
-          END ASC, LENGTH(variant) ASC, variant ASC
+          END ASC,
+          CASE WHEN m1.type = 'final_photo' THEN -m1.rowid ELSE 0 END ASC,
+          LENGTH(m1.variant) ASC, m1.variant ASC
         `).all(session.id).map(ma => ({
           id: ma.id,
           type: ma.type,
@@ -600,17 +607,24 @@ export function getGuestGalleryData(token) {
            (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' AND variant = 'mind_v2' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
            (SELECT json_group_array(json_object('id', ma.id, 'type', ma.type, 'variant', ma.variant, 'filePath', ma.file_path, 'createdAt', ma.created_at))
             FROM (
-              SELECT * FROM media_assets 
-              WHERE photo_session_id = ps.id AND type != 'ar_target'
-              GROUP BY type, variant
+              SELECT m1.* FROM media_assets m1
+              WHERE m1.photo_session_id = ps.id AND m1.type != 'ar_target'
+                AND m1.rowid = (
+                  SELECT MAX(m2.rowid) FROM media_assets m2
+                  WHERE m2.photo_session_id = m1.photo_session_id
+                    AND m2.type = m1.type
+                    AND COALESCE(m2.variant, '') = COALESCE(m1.variant, '')
+                )
               ORDER BY CASE 
-                WHEN type = 'final_photo' THEN 1 
-                WHEN type = 'boomerang' THEN 2 
-                WHEN type = 'live_clip' THEN 3
-                WHEN type = 'live_photo' THEN 4 
-                WHEN type = 'raw_capture' THEN 5 
+                WHEN m1.type = 'final_photo' THEN 1 
+                WHEN m1.type = 'boomerang' THEN 2 
+                WHEN m1.type = 'live_clip' THEN 3
+                WHEN m1.type = 'live_photo' THEN 4 
+                WHEN m1.type = 'raw_capture' THEN 5 
                 ELSE 6 
-              END ASC, LENGTH(variant) ASC, variant ASC
+              END ASC,
+              CASE WHEN m1.type = 'final_photo' THEN -m1.rowid ELSE 0 END ASC,
+              LENGTH(m1.variant) ASC, m1.variant ASC
             ) ma) as media_json
     FROM photo_sessions ps
     WHERE ps.guest_pass_id = ?
@@ -717,17 +731,24 @@ export function getEventGalleryData(eventId, options = {}) {
            (SELECT file_path FROM media_assets WHERE photo_session_id = ps.id AND type = 'ar_target' AND variant = 'mind_v2' ORDER BY created_at DESC LIMIT 1) as ar_target_url,
            (SELECT json_group_array(json_object('id', ma.id, 'type', ma.type, 'variant', ma.variant, 'filePath', ma.file_path, 'createdAt', ma.created_at))
             FROM (
-              SELECT * FROM media_assets 
-              WHERE photo_session_id = ps.id AND type != 'ar_target'
-              GROUP BY type, variant
+              SELECT m1.* FROM media_assets m1
+              WHERE m1.photo_session_id = ps.id AND m1.type != 'ar_target'
+                AND m1.rowid = (
+                  SELECT MAX(m2.rowid) FROM media_assets m2
+                  WHERE m2.photo_session_id = m1.photo_session_id
+                    AND m2.type = m1.type
+                    AND COALESCE(m2.variant, '') = COALESCE(m1.variant, '')
+                )
               ORDER BY CASE 
-                WHEN type = 'final_photo' THEN 1 
-                WHEN type = 'boomerang' THEN 2 
-                WHEN type = 'live_clip' THEN 3
-                WHEN type = 'live_photo' THEN 4 
-                WHEN type = 'raw_capture' THEN 5 
+                WHEN m1.type = 'final_photo' THEN 1 
+                WHEN m1.type = 'boomerang' THEN 2 
+                WHEN m1.type = 'live_clip' THEN 3
+                WHEN m1.type = 'live_photo' THEN 4 
+                WHEN m1.type = 'raw_capture' THEN 5 
                 ELSE 6 
-              END ASC, LENGTH(variant) ASC, variant ASC
+              END ASC,
+              CASE WHEN m1.type = 'final_photo' THEN -m1.rowid ELSE 0 END ASC,
+              LENGTH(m1.variant) ASC, m1.variant ASC
             ) ma) as media_json
     FROM photo_sessions ps
     WHERE ps.event_id = ?

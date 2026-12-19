@@ -6119,11 +6119,19 @@ class KioskEngine {
       if (!window.MafazaArLivingPrint || typeof window.MafazaArLivingPrint.compileTargetFromImageSource !== 'function') return;
       if (this._arPrecompilingSessionId === sessionId) return;
 
-      // Ambil snapshot ringkas dari finalCanvas agar tetap aman meski tamu langsung mulai sesi berikutnya
+      // Ambil snapshot ringkas dari finalCanvas (384px, minSide >= 256px untuk 4R/5R) agar cocok dengan mind_v2
       const w = sourceCanvas.width || 0;
       const h = sourceCanvas.height || 0;
       if (!w || !h) return;
-      const scale = Math.min(1, 280 / Math.max(w, h));
+      const maxDim = Math.max(w, h);
+      const minDim = Math.min(w, h);
+      const aspect = maxDim / Math.max(1, minDim);
+      const targetMax = aspect < 1.15 ? 320 : (aspect > 1.7 ? 480 : 384);
+      let scale = Math.min(1, targetMax / maxDim);
+      const minFloor = aspect > 1.7 ? 160 : 256;
+      if (minDim * scale < minFloor && minDim >= minFloor) {
+        scale = Math.min(1, Math.min(512 / maxDim, minFloor / minDim));
+      }
       const snapCanvas = document.createElement('canvas');
       snapCanvas.width = Math.max(120, Math.round(w * scale));
       snapCanvas.height = Math.max(120, Math.round(h * scale));

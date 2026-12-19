@@ -2455,6 +2455,25 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
     const requestedTemplateId = req.body && req.body.templateId ? String(req.body.templateId).trim() : null;
     const resolvedTpl = requestedTemplateId ? templateService.getTemplateById(requestedTemplateId, tenantId) : null;
 
+    // Sinkronkan template sesi & hapus cache AR target (.mind) lama saat foto di-reframe (mis. Lanskap -> Potret)
+    // agar Galeri QR & kamera AR langsung mengikuti orientasi & bingkai cetakan terbaru!
+    if (resolvedTpl && resolvedTpl.id) {
+      const nextMode = resolvedTpl.orientation === 'strip'
+        ? 'strip'
+        : (resolvedTpl.orientation === 'landscape' ? 'landscape' : 'portrait');
+      db.prepare('UPDATE photo_sessions SET template_id = ?, mode = ? WHERE id = ?')
+        .run(resolvedTpl.id, nextMode, sessionId);
+    }
+    const staleArTargets = db.prepare("SELECT id, file_path FROM media_assets WHERE photo_session_id = ? AND type = 'ar_target'").all(sessionId);
+    for (const staleAr of staleArTargets) {
+      if (staleAr && staleAr.file_path) {
+        safelyDeleteUploadedFile(staleAr.file_path);
+      }
+      if (staleAr && staleAr.id) {
+        db.prepare('DELETE FROM media_assets WHERE id = ?').run(staleAr.id);
+      }
+    }
+
     const rawPaper = String((req.body && req.body.paperSize) || '4x6').trim();
     const upPaper = rawPaper.toUpperCase();
     const normalizedPaperSize = upPaper === '5R' ? '5x7' : (upPaper === '4R' ? '4x6' : rawPaper);

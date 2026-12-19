@@ -818,6 +818,9 @@
     const gp = (data && data.guestPass) || {};
     const nextEventName = gp.eventName || (baseOptions && baseOptions.eventName) || 'Mafaza Photobooth';
     const nextTemplate = chosen.template || gp.template || null;
+    const nextEventTemplates = Array.isArray(data && data.eventTemplates)
+      ? data.eventTemplates
+      : (Array.isArray(gp.eventTemplates) ? gp.eventTemplates : []);
 
     return {
       sessionId: chosen.id || '',
@@ -828,6 +831,7 @@
       mainLiveVideoSrc,
       boomerangSrc: (boomerangAsset && boomerangAsset.filePath) || null,
       template: nextTemplate,
+      eventTemplates: nextEventTemplates,
       eventName: nextEventName,
       activeQrToken: qrToken || gp.token || '',
       switchedFromQr: true,
@@ -863,12 +867,13 @@
     return { blob, width: origWidth, height: origHeight };
   }
 
-  async function uploadCompiledTargetToServer(sessionId, blob) {
+  async function uploadCompiledTargetToServer(sessionId, blob, force = false) {
     if (!sessionId || !blob || blob.size < 64) return null;
     try {
       const fd = new FormData();
       fd.append('arTarget', blob, `target_${sessionId}.mind`);
-      const res = await fetch(`/api/gallery/s/${encodeURIComponent(sessionId)}/ar-target`, {
+      const qs = force ? '?force=1' : '';
+      const res = await fetch(`/api/gallery/s/${encodeURIComponent(sessionId)}/ar-target${qs}`, {
         method: 'POST',
         body: fd
       });
@@ -878,6 +883,46 @@
     } catch (e) {
       return null;
     }
+  }
+
+  /**
+   * Pastikan template frame yang dipakai untuk mask/slot AR SELALU cocok orientasinya dengan foto cetak (Potret vs Lanskap).
+   * Jika template sesi tidak cocok (mis. sesi di-reframe dari Lanskap ke Potret atau template_id kosong),
+   * otomatis cari template berorientasi sama dari daftar template acara!
+   */
+  function resolveOrientationMatchedTemplate(template, eventTemplates, stillW, stillH) {
+    const sAspect = (stillW || 1000) / Math.max(1, stillH || 1500);
+    const isSameOrientation = (tpl) => {
+      if (!tpl) return false;
+      const tw = Number(tpl.width) || 0;
+      const th = Number(tpl.height) || 0;
+      const orient = String(tpl.orientation || '').toLowerCase();
+      if (tw > 0 && th > 0) {
+        const tAspect = tw / th;
+        if ((sAspect < 0.95 && tAspect > 1.05) || (sAspect > 1.05 && tAspect < 0.95)) return false;
+        return true;
+      }
+      if (sAspect < 0.95 && orient === 'landscape') return false;
+      if (sAspect > 1.05 && (orient === 'portrait' || orient === 'strip')) return false;
+      return true;
+    };
+
+    if (template && isSameOrientation(template)) {
+      return template;
+    }
+
+    if (Array.isArray(eventTemplates) && eventTemplates.length > 0) {
+      const matching = eventTemplates.filter((t) => t && t.imageUrl && isSameOrientation(t));
+      if (matching.length > 0) {
+        matching.sort((a, b) => {
+          const aAsp = (Number(a.width) || 1200) / Math.max(1, Number(a.height) || 1800);
+          const bAsp = (Number(b.width) || 1200) / Math.max(1, Number(b.height) || 1800);
+          return Math.abs(aAsp - sAspect) - Math.abs(bAsp - sAspect);
+        });
+        return matching[0];
+      }
+    }
+    return null;
   }
 
   function buildKeyedFrameCanvas(template, stillImg) {
@@ -1048,9 +1093,12 @@
       mainLiveVideoSrc = null,
       boomerangSrc = null,
       template = null,
+      eventTemplates = [],
       eventName = 'Mafaza Photobooth',
       activeQrToken = '',
       switchedFromQr = false,
+      forceRecompileTarget = false,
+      _retriedOrientation = false,
       onDownloadFile = null,
       onShareBlob = null,
       onToast = null,
@@ -1429,7 +1477,10 @@
     }
     if (destroyed) return;
 
-    const targetAspect = (stillImg.naturalHeight || 1500) / Math.max(1, stillImg.naturalWidth || 1000);
+    const natW = stillImg.naturalWidth || 1000;
+    const natH = stillImg.naturalHeight || 1500;
+    const targetAspect = natH / Math.max(1, natW);
+    const activeTemplate = resolveOrientationMatchedTemplate(template, eventTemplates, natW, natH);
 
     // Pose satuan dimuat NON-BLOCKING di latar belakang agar tidak memperlambat pembukaan kamera!
     let loadedPoseImgs = [stillImg];
@@ -1445,12 +1496,14 @@
       bmSteps = next;
     };
 
-    const keyedFramePromise = buildKeyedFrameCanvas(template, stillImg);
+    const keyedFramePromise = buildKeyedFrameCanvas(activeTemplate, stillImg);
 
     // Resolve .mind target langsung sebagai Blob RAM (GET, bukan HEAD!) agar addImageTargets di 92% berlangsung 1ms!
     let resolvedTargetSrc = null;
-    const candidateTargetUrl = arTargetUrl || (sessionId && sessionMemoryTargetCache.get(sessionId)) || null;
-    if (sessionId && sessionMemoryTargetBlobCache.has(sessionId)) {
+    const candidateTargetUrl = (!forceRecompileTarget)
+      ? (arTargetUrl || (sessionId && sessionMemoryTargetCache.get(sessionId)) || null)
+      : null;
+    if (!forceRecompileTarget && sessionId && sessionMemoryTargetBlobCache.has(sessionId)) {
       createdTargetBlobUrl = URL.createObjectURL(sessionMemoryTargetBlobCache.get(sessionId));
       resolvedTargetSrc = createdTargetBlobUrl;
     } else if (candidateTargetUrl) {
@@ -1487,7 +1540,7 @@
         resolvedTargetSrc = createdTargetBlobUrl;
         // Cache to server in background so future scans are instant!
         if (sessionId) {
-          uploadCompiledTargetToServer(sessionId, compiled.blob).then((serverUrl) => {
+          uploadCompiledTargetToServer(sessionId, compiled.blob, Boolean(forceRecompileTarget)).then((serverUrl) => {
             if (serverUrl) {
               sessionMemoryTargetCache.set(sessionId, serverUrl);
               if (typeof onTargetCached === 'function') onTargetCached(serverUrl);
@@ -1514,8 +1567,6 @@
 
     // Prepare dynamic motion canvas (768px optimal untuk 60fps WebGL upload tajam di HP)
     const maxTexDim = 768;
-    const natW = stillImg.naturalWidth || 1000;
-    const natH = stillImg.naturalHeight || 1500;
     const texScale = Math.min(1, maxTexDim / Math.max(natW, natH));
     const texW = Math.max(256, Math.round(natW * texScale));
     const texH = Math.max(256, Math.round(natH * texScale));
@@ -1526,7 +1577,7 @@
     const mCtx = motionCanvas.getContext('2d');
     mCtx.clearRect(0, 0, texW, texH);
 
-    const activeSlots = normalizeSlotsForCanvas(template, texW, texH);
+    const activeSlots = normalizeSlotsForCanvas(activeTemplate, texW, texH);
 
     function applyFrameCutoutMask() {
       // Hapus (destination-out) seluruh piksel bingkai & ornamen frame dari canvas AR sehingga:
@@ -1554,19 +1605,25 @@
       );
       if (useRawBoomerangVideo) {
         const bleedRaw = keyedFrameCanvas ? 4 : 0;
-        mCtx.save();
-        mCtx.beginPath();
+        const vW = preRenderedBoomerangVideo.videoWidth;
+        const vH = preRenderedBoomerangVideo.videoHeight;
         for (let sIdx = 0; sIdx < activeSlots.length; sIdx++) {
           const slot = activeSlots[sIdx];
           const cx = Math.max(0, slot.x - bleedRaw);
           const cy = Math.max(0, slot.y - bleedRaw);
           const cw = Math.min(texW - cx, slot.width + bleedRaw * 2);
           const ch = Math.min(texH - cy, slot.height + bleedRaw * 2);
+          mCtx.save();
+          mCtx.beginPath();
           mCtx.rect(cx, cy, cw, ch);
+          mCtx.clip();
+          // Object-fit cover per slot agar video boomerang lanskap tidak terdistorsi/gepeng pada frame potret!
+          const sc = Math.max(cw / vW, ch / vH);
+          const dw = vW * sc;
+          const dh = vH * sc;
+          mCtx.drawImage(preRenderedBoomerangVideo, cx + (cw - dw) / 2, cy + (ch - dh) / 2, dw, dh);
+          mCtx.restore();
         }
-        mCtx.clip();
-        mCtx.drawImage(preRenderedBoomerangVideo, 0, 0, texW, texH);
-        mCtx.restore();
         applyFrameCutoutMask();
         return;
       }
@@ -1746,6 +1803,45 @@
         try { mindarThree.stop(); } catch (e) {}
         return;
       }
+
+      // VALIDASI ORIENTASI TARGET .MIND vs FOTO CETAK:
+      // Jika cache .mind di server ternyata berorientasi terbalik (mis. bekas frame Lanskap untuk cetakan Potret),
+      // langsung compile ulang otomatis dari stillImg agar AR tidak keluar dari kertas cetak!
+      try {
+        const dims = mindarThree && mindarThree.controller && Array.isArray(mindarThree.controller.markerDimensions)
+          ? mindarThree.controller.markerDimensions[0]
+          : null;
+        if (Array.isArray(dims) && dims[0] > 0 && dims[1] > 0) {
+          const mindW = dims[0];
+          const mindH = dims[1];
+          const mindLandscape = mindW > mindH * 1.05;
+          const mindPortrait = mindH > mindW * 1.05;
+          const stillLandscape = natW > natH * 1.05;
+          const stillPortrait = natH > natW * 1.05;
+
+          if (((mindLandscape && stillPortrait) || (mindPortrait && stillLandscape)) && !_retriedOrientation) {
+            if (sessionId) {
+              sessionMemoryTargetBlobCache.delete(sessionId);
+              sessionMemoryTargetCache.delete(sessionId);
+            }
+            openSessionAr({
+              ...options,
+              arTargetUrl: null,
+              forceRecompileTarget: true,
+              _retriedOrientation: true
+            });
+            return;
+          }
+
+          // Pastikan rasio bidang 3D selalu sinkron 1:1 dengan dimensi target .mind aktual
+          const mindAspect = mindH / mindW;
+          if (Number.isFinite(mindAspect) && mindAspect > 0.2 && mindAspect < 5 && Math.abs(mindAspect - targetAspect) > 0.015) {
+            const oldGeo = planeMesh.geometry;
+            planeMesh.geometry = new THREE.PlaneGeometry(1.0, mindAspect);
+            if (oldGeo && typeof oldGeo.dispose === 'function') oldGeo.dispose();
+          }
+        }
+      } catch (e) {}
 
       // Kamera sudah hidup -> sekarang baru unduh & putar video live + pose satuan di latar belakang (zero lag startup!)
       activateSessionVideos();
@@ -2359,6 +2455,7 @@
     uploadCompiledTargetToServer,
     parseMafazaGalleryTokenFromQr,
     buildArOptionsFromGalleryPayload,
-    buildHdCameraConstraints
+    buildHdCameraConstraints,
+    resolveOrientationMatchedTemplate
   };
 })();

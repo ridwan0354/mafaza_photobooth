@@ -1224,6 +1224,7 @@
 
       window.MafazaArLivingPrint.openSessionAr({
         ...cfg,
+        eventTemplates: currentEventTemplates,
         eventName: currentEventName || 'Mafaza Photobooth',
         activeQrToken: currentGuestToken || '',
         onDownloadFile: (blob, filename, mime) => downloadMediaFile(blob, filename, mime),
@@ -3398,7 +3399,7 @@
     })();
   </script>
   <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/ar-living-print.js?v=ar-v2.0"></script>
+  <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
   <script src="/js/gallery-frame-editor.js?v=gfe-v1.2"></script>
   <script src="/js/notify.js?v=warm-retro-v3.2"></script>
 </body>

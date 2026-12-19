@@ -272,7 +272,15 @@ test('AR cross-event QR auto-detector parses Mafaza print QRs accurately and bui
     console
   };
   vm.runInNewContext(arJs, sandbox);
-  const { parseMafazaGalleryTokenFromQr, buildArOptionsFromGalleryPayload, buildHdCameraConstraints } = sandbox.window.MafazaArLivingPrint;
+  const { parseMafazaGalleryTokenFromQr, buildArOptionsFromGalleryPayload, buildHdCameraConstraints, resolveOrientationMatchedTemplate } = sandbox.window.MafazaArLivingPrint;
+
+  // Portrait photo with mismatched landscape session template must auto-select portrait event template
+  const tplLandscape = { id: 'tpl_ls', name: 'Funderland Landscape', width: 1800, height: 1200, orientation: 'landscape', imageUrl: '/uploads/ls.png', slots: [] };
+  const tplPortrait = { id: 'tpl_pt', name: 'Funderland Portrait', width: 1200, height: 1800, orientation: 'portrait', imageUrl: '/uploads/pt.png', slots: [] };
+  const matchedPortrait = resolveOrientationMatchedTemplate(tplLandscape, [tplLandscape, tplPortrait], 1200, 1800);
+  assert.equal(matchedPortrait && matchedPortrait.id, 'tpl_pt', 'Portrait stillImg must pick portrait frame instead of landscape frame');
+  const matchedLandscape = resolveOrientationMatchedTemplate(tplPortrait, [tplLandscape, tplPortrait], 1800, 1200);
+  assert.equal(matchedLandscape && matchedLandscape.id, 'tpl_ls', 'Landscape stillImg must pick landscape frame instead of portrait frame');
 
   // HD Camera constraint cascade targets MindAR's 720p sweet spot (minSide<=720 keeps cropSize=256 fast!)
   const hdList = buildHdCameraConstraints({ audio: false, video: { facingMode: 'environment' } });
@@ -335,4 +343,57 @@ test('AR cross-event QR auto-detector parses Mafaza print QRs accurately and bui
   assert.equal(nextOpts.poseImages[0], '/uploads/funderland_pose1.jpg');
   assert.equal(nextOpts.activeQrToken, 'gst_event_b_1234');
   assert.equal(nextOpts.switchedFromQr, true);
+});
+
+test('Gallery returns latest reframed Portrait final_photo ahead of older Landscape print_hires while keeping numeric pose order', () => {
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const sessionId = `sess_reframe_orient_${suffix}`;
+  const ev = db.prepare('SELECT id, tenant_id FROM events ORDER BY created_at DESC LIMIT 1').get();
+  assert.ok(ev, 'Seed event should exist');
+  const pass = createGuestPassRecordSync(ev.tenant_id, ev.id, 'booth_test');
+
+  try {
+    db.prepare(`
+      INSERT INTO photo_sessions (id, tenant_id, event_id, guest_pass_id, mode, status)
+      VALUES (?, ?, ?, ?, 'portrait', 'completed')
+    `).run(sessionId, ev.tenant_id, ev.id, pass.id);
+
+    // 1. Original landscape print_hires
+    db.prepare(`
+      INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+      VALUES (?, ?, ?, ?, 'final_photo', 'print_hires', '/uploads/old_landscape.jpg', 1000, 'ready')
+    `).run(`ma_ls_${suffix}`, ev.tenant_id, ev.id, sessionId);
+
+    // 2. First custom_reframe (landscape)
+    db.prepare(`
+      INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+      VALUES (?, ?, ?, ?, 'final_photo', 'custom_reframe', '/uploads/reframe_1_landscape.jpg', 1000, 'ready')
+    `).run(`ma_rf1_${suffix}`, ev.tenant_id, ev.id, sessionId);
+
+    // 3. Latest custom_reframe (portrait!)
+    db.prepare(`
+      INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+      VALUES (?, ?, ?, ?, 'final_photo', 'custom_reframe', '/uploads/reframe_2_portrait.jpg', 1000, 'ready')
+    `).run(`ma_rf2_${suffix}`, ev.tenant_id, ev.id, sessionId);
+
+    // 4. Raw poses including pose_10 to verify numeric ordering remains intact
+    for (const v of ['pose_10', 'pose_2', 'pose_1']) {
+      db.prepare(`
+        INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+        VALUES (?, ?, ?, ?, 'raw_capture', ?, ?, 1000, 'ready')
+      `).run(`ma_${v}_${suffix}`, ev.tenant_id, ev.id, sessionId, v, `/uploads/${v}.jpg`);
+    }
+
+    const guestData = getGuestGalleryData(pass.token_plain);
+    assert.ok(guestData && guestData.sessions.length === 1);
+    const media = guestData.sessions[0].media;
+    const firstFinal = media.find((m) => m.type === 'final_photo');
+    assert.equal(firstFinal.filePath, '/uploads/reframe_2_portrait.jpg', 'Latest custom_reframe portrait must be primary final_photo');
+    const rawVariants = media.filter((m) => m.type === 'raw_capture').map((m) => m.variant);
+    assert.deepEqual(rawVariants, ['pose_1', 'pose_2', 'pose_10'], 'Raw capture numeric pose ordering must stay intact');
+  } finally {
+    db.prepare('DELETE FROM media_assets WHERE photo_session_id = ?').run(sessionId);
+    db.prepare('DELETE FROM photo_sessions WHERE id = ?').run(sessionId);
+    db.prepare('DELETE FROM guest_passes WHERE id = ?').run(pass.id);
+  }
 });
