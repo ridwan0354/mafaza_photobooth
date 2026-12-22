@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
     }
 
     private void showUsbDiagnosticsDialog() {
-        final String report = "MAFAZA 2.5.8\n" + canonEngine.getUsbDiagnosticsReport();
+        final String report = "MAFAZA 2.6.0\n" + canonEngine.getUsbDiagnosticsReport();
         new AlertDialog.Builder(this)
                 .setTitle("Diagnostik Kamera USB")
                 .setMessage(report)
@@ -226,7 +226,7 @@ public class MainActivity extends Activity {
         // Set Desktop User-Agent so public/js/kiosk.js automatically enables Canon USB 127.0.0.1:19898 polling
         // without modifying a single line of public/js/kiosk.js!
         settings.setUserAgentString(
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 MafazaKioskAPK/2.5.8");
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 MafazaKioskAPK/2.6.0");
 
         wv.addJavascriptInterface(new MafazaAndroidBridge(), "MafazaAndroidBridge");
 
@@ -322,7 +322,7 @@ public class MainActivity extends Activity {
         String js = "(function() {\n"
                 + "  if (window.__mafazaApkBridgeInjected) return;\n"
                 + "  window.__mafazaApkBridgeInjected = true;\n"
-                + "  console.log('[MafazaKioskAPK v2.5.9] Native USB PTP & Direct Canvas LiveView Bridge Active');\n"
+                + "  console.log('[MafazaKioskAPK v2.6.0] Native USB PTP & Direct Canvas LiveView Bridge Active');\n"
                 + "  const TRANSPARENT_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';\n"
                 + "  const origFetch = window.fetch.bind(window);\n"
                 + "  window.fetch = async function(input, init) {\n"
@@ -514,7 +514,7 @@ public class MainActivity extends Activity {
         input.setText(getSavedKioskUrl());
 
         new AlertDialog.Builder(this)
-                .setTitle("MAFAZA 2.5.9 · Pengaturan Kamera & USB")
+                .setTitle("MAFAZA 2.6.0 · Pengaturan Kamera & USB")
                 .setMessage(canonEngine.getUsbDiagnosticsReport() + "\n\nURL Server Kiosk Photobooth:")
                 .setView(input)
                 .setPositiveButton("Simpan & Muat Ulang", (dialog, which) -> {
