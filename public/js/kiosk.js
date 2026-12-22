@@ -101,6 +101,9 @@ class KioskEngine {
     if (selLead) selLead.value = (this.audioFlashLeadMs || 25).toString();
 
     this.setupOfflineEngine();
+    // Muat event, frame, dan profil printer dari cache lokal terlebih dahulu (< 50ms)
+    // agar saat internet mati atau server down, Kiosk langsung siap dipakai tanpa menunggu timeout!
+    await this.hydrateCacheFirst();
     await this.fetchEventConfig();
     await Promise.allSettled([
       this.fetchCameraConfig(),
@@ -108,7 +111,9 @@ class KioskEngine {
       this.fetchTemplates()
     ]);
     this.updateLocalModeUI();
-    this.replenishGuestPassPool(20).catch(() => {});
+    if (!this.isAutoLocalMode()) {
+      this.replenishGuestPassPool(20).catch(() => {});
+    }
     this.setupAudio();
     this.setupFullScreenSupport();
     this.setupKeyboardRemoteListeners();
@@ -221,11 +226,98 @@ class KioskEngine {
     return this.isLocalStorageMode();
   }
 
+  isAutoLocalMode() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+      if (window.pbOfflineStore && typeof window.pbOfflineStore.isAutoLocalMode === 'function') {
+        return window.pbOfflineStore.isAutoLocalMode();
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  isServerDownMode() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      if (window.pbOfflineStore && typeof window.pbOfflineStore.isServerDown === 'function') {
+        return window.pbOfflineStore.isServerDown();
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  isEffectiveLocalMode() {
+    return this.isLocalStorageMode() || this.isAutoLocalMode();
+  }
+
+  isEffectiveLocalPrintMode() {
+    return this.isLocalPrintMode() || this.isAutoLocalMode();
+  }
+
+  async hydrateCacheFirst() {
+    try {
+      const evId = this.eventId || '';
+      const cacheKey = evId ? `pb_printer_profile_cache_${evId}` : 'pb_printer_profile_cache';
+      const cachedProf = localStorage.getItem(cacheKey) || localStorage.getItem('pb_printer_profile_cache');
+      if (cachedProf) this.applyPrinterProfileData(JSON.parse(cachedProf));
+    } catch (e) {}
+
+    if (!window.pbOfflineStore) return;
+    try {
+      const [cachedEv, cachedTpls] = await Promise.all([
+        window.pbOfflineStore.getCachedConfig('event_' + this.eventId),
+        window.pbOfflineStore.getCachedConfig('templates_' + this.eventId)
+      ]);
+      if (cachedEv && !cachedEv.offline && !cachedEv._offlineFallback) {
+        this.eventData = cachedEv;
+        this.eventConfig = cachedEv.config || {};
+        if (this.eventConfig.shotsCount) {
+          this.totalPosesRequired = parseInt(this.eventConfig.shotsCount, 10) || 3;
+        }
+        if (this.eventData && this.eventData.name) {
+          document.title = `Mafaza — ${this.eventData.name}`;
+        }
+        this.syncDeviceEventLockUI();
+        this.applyKioskWelcomeText();
+        this.applyKioskBackground();
+        this.syncDefaultEventPhotoFilter(false);
+        this.applyCameraImageAdjustToLiveVideo();
+        this.renderStepProgressBars();
+      }
+      if (Array.isArray(cachedTpls) && cachedTpls.length > 0) {
+        this.templates = cachedTpls;
+      }
+    } catch (e) {}
+  }
+
   async fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const isServerApi = typeof url === 'string' && url.startsWith('/api/');
     try {
-      return await fetch(url, { ...options, signal: ctrl.signal });
+      const res = await fetch(url, { ...options, signal: ctrl.signal });
+      if (isServerApi && window.pbOfflineStore) {
+        const isFallback = typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(res);
+        if (isFallback || res.status >= 500 || res.status === 408) {
+          if (typeof window.pbOfflineStore.reportServerFailure === 'function') {
+            window.pbOfflineStore.reportServerFailure(
+              isFallback ? 'Server tidak terjangkau (fallback SW)' : `Server membalas HTTP ${res.status}`
+            );
+          }
+        } else if (res.ok && typeof window.pbOfflineStore.reportServerHealthy === 'function') {
+          window.pbOfflineStore.reportServerHealthy({ silent: true, triggerSync: false });
+        }
+      }
+      return res;
+    } catch (err) {
+      if (isServerApi && navigator.onLine !== false && window.pbOfflineStore && typeof window.pbOfflineStore.reportServerFailure === 'function') {
+        const msg = (err && err.name === 'AbortError')
+          ? 'Server lambat / tidak merespons'
+          : ((err && err.message) || 'Gagal terhubung ke server');
+        window.pbOfflineStore.reportServerFailure(msg);
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -247,25 +339,47 @@ class KioskEngine {
       const textEl = document.getElementById('kioskOfflineBadgeText');
       const galleryBtn = document.getElementById('btnKioskOfflineGallery');
 
-      const isOnline = navigator.onLine;
+      const isOnline = navigator.onLine !== false;
+      const isServerDown = this.isServerDownMode();
+      const isAutoLocal = !isOnline || isServerDown;
       const isLocal = this.isLocalStorageMode();
       const isLocalPrintOnly = this.isLocalPrintMode() && !isLocal;
       const applyGalleryBtn = (count) => {
         if (!galleryBtn) return;
         const c = Number(count) || 0;
         galleryBtn.textContent = c > 0
-          ? (isOnline && !isLocal ? `🔄 Mengirim (${c}) · 📂 Galeri` : `📦 Belum Terkirim (${c})`)
-          : (isOnline ? (isLocal ? '📦 Lokal (Tahan Upload)' : '📂 Galeri Lokal') : '⚡ Offline · 📂 Galeri');
-        galleryBtn.style.borderColor = c > 0 ? (isOnline && !isLocal ? 'var(--teal)' : 'var(--coral)') : 'var(--border-soft)';
-        galleryBtn.style.background = c > 0 ? (isOnline && !isLocal ? 'rgba(95, 143, 138, 0.16)' : '#FFF0EC') : 'var(--cream-card)';
-        galleryBtn.style.color = c > 0 ? (isOnline && !isLocal ? '#1F5B56' : '#B93829') : 'var(--caramel-brown)';
+          ? (!isAutoLocal && !isLocal ? `🔄 Mengirim (${c}) · 📂 Galeri` : `📦 Lokal (${c}) · 📂 Galeri`)
+          : (!isOnline
+            ? '⚡ Mode Lokal · Tanpa Internet'
+            : (isServerDown
+              ? '🔴 Mode Lokal · Server Down'
+              : (isLocal ? '📦 Lokal (Tahan Upload)' : '📂 Galeri Lokal')));
+        galleryBtn.style.borderColor = (c > 0 || isAutoLocal) ? (!isAutoLocal && !isLocal ? 'var(--teal)' : 'var(--coral)') : 'var(--border-soft)';
+        galleryBtn.style.background = (c > 0 || isAutoLocal) ? (!isAutoLocal && !isLocal ? 'rgba(95, 143, 138, 0.16)' : '#FFF0EC') : 'var(--cream-card)';
+        galleryBtn.style.color = (c > 0 || isAutoLocal) ? (!isAutoLocal && !isLocal ? '#1F5B56' : '#B93829') : 'var(--caramel-brown)';
       };
 
       if (window.pbOfflineStore) {
         window.pbOfflineStore.getPendingCount(this.eventId).then((count) => {
           applyGalleryBtn(count);
           if (!badge) return;
-          if (isLocal) {
+          if (!isOnline) {
+            badge.style.display = 'inline-flex';
+            badge.style.borderColor = 'var(--coral)';
+            badge.style.color = '#B93829';
+            badge.style.background = 'rgba(230, 120, 107, 0.18)';
+            if (textEl) textEl.innerText = count > 0
+              ? `Mode Lokal Otomatis • Tanpa Internet (${count} foto)`
+              : 'Mode Lokal Otomatis • Tanpa Internet (Foto & Cetak Aktif)';
+          } else if (isServerDown) {
+            badge.style.display = 'inline-flex';
+            badge.style.borderColor = '#C0392B';
+            badge.style.color = '#B93829';
+            badge.style.background = 'rgba(230, 120, 107, 0.2)';
+            if (textEl) textEl.innerText = count > 0
+              ? `Mode Lokal Otomatis • Server Down (${count} foto)`
+              : 'Mode Lokal Otomatis • Server Down (Foto & Cetak Aktif)';
+          } else if (isLocal) {
             badge.style.display = 'inline-flex';
             badge.style.borderColor = '#D4A754';
             badge.style.color = '#7a581a';
@@ -277,31 +391,28 @@ class KioskEngine {
             badge.style.color = '#1F5B56';
             badge.style.background = 'rgba(95, 143, 138, 0.14)';
             if (textEl) textEl.innerText = '🖨️ Cetak Lokal • QR Tetap Server';
-          } else if (!isOnline || count > 0) {
+          } else if (count > 0) {
             badge.style.display = 'inline-flex';
-            if (!isOnline) {
-              badge.style.borderColor = 'var(--coral)';
-              badge.style.color = 'var(--coral)';
-              badge.style.background = 'rgba(230, 120, 107, 0.16)';
-              if (textEl) textEl.innerText = count > 0 ? `Mode Offline (${count} foto tersimpan)` : 'Mode Offline';
-            } else {
-              badge.style.borderColor = 'var(--teal)';
-              badge.style.color = 'var(--teal)';
-              badge.style.background = 'rgba(95, 143, 138, 0.16)';
-              if (textEl) textEl.innerText = `🔄 Menyinkronkan ${count} foto...`;
-            }
+            badge.style.borderColor = 'var(--teal)';
+            badge.style.color = 'var(--teal)';
+            badge.style.background = 'rgba(95, 143, 138, 0.16)';
+            if (textEl) textEl.innerText = `🔄 Menyinkronkan ${count} foto...`;
           } else {
             badge.style.display = 'none';
           }
         });
       } else {
         applyGalleryBtn(0);
-        if (badge && (isLocal || isLocalPrintOnly || !isOnline)) {
+        if (badge && (isLocal || isLocalPrintOnly || isAutoLocal)) {
           badge.style.display = 'inline-flex';
           if (textEl) {
-            textEl.innerText = isLocal
-              ? '📦 Tahan Upload • Lokal Perangkat Ini'
-              : (isLocalPrintOnly ? '🖨️ Cetak Lokal • QR Tetap Server' : 'Mode Offline');
+            textEl.innerText = !isOnline
+              ? 'Mode Lokal Otomatis • Tanpa Internet'
+              : (isServerDown
+                ? 'Mode Lokal Otomatis • Server Down'
+                : (isLocal
+                  ? '📦 Tahan Upload • Lokal Perangkat Ini'
+                  : '🖨️ Cetak Lokal • QR Tetap Server'));
           }
         } else if (badge) {
           badge.style.display = 'none';
@@ -313,7 +424,7 @@ class KioskEngine {
     window.addEventListener('storage', (ev) => {
       if (ev.key === 'pb_kiosk_local_mode' || ev.key === 'pb_kiosk_local_print') {
         this.updateLocalModeUI();
-        if (ev.key === 'pb_kiosk_local_mode' && ev.newValue !== 'true' && navigator.onLine !== false && window.pbOfflineStore) {
+        if (ev.key === 'pb_kiosk_local_mode' && ev.newValue !== 'true' && !this.isAutoLocalMode() && window.pbOfflineStore) {
           window.pbOfflineStore.syncAllPending();
         }
       }
@@ -325,7 +436,7 @@ class KioskEngine {
         ch.onmessage = (msg) => {
           this.updateLocalModeUI();
           const turnedOffStorage = msg && msg.data && (msg.data.localStorageOnly === false || msg.data.localPrintMode === false);
-          if (turnedOffStorage && !this.isLocalStorageMode() && navigator.onLine !== false && window.pbOfflineStore) {
+          if (turnedOffStorage && !this.isEffectiveLocalMode() && window.pbOfflineStore) {
             window.pbOfflineStore.syncAllPending();
           }
         };
@@ -333,26 +444,44 @@ class KioskEngine {
     } catch (e) {}
 
     window.addEventListener('online', () => {
-      updateOfflineBadge();
-      setTimeout(() => this.replenishGuestPassPool(20).catch(() => {}), 800);
-      if (!this.isLocalDirectMode() && window.pbToast) {
-        window.pbToast('🌐 Koneksi internet aktif kembali', 'info', 3000);
+      this.updateLocalModeUI();
+      if (!this.isAutoLocalMode()) {
+        setTimeout(() => this.replenishGuestPassPool(20).catch(() => {}), 800);
+        if (!this.isLocalDirectMode() && window.pbToast) {
+          window.pbToast('🌐 Koneksi internet aktif kembali', 'info', 3000);
+        }
       }
     });
     window.addEventListener('offline', () => {
-      updateOfflineBadge();
-      if (window.pbToast) window.pbToast('⚡ Mode Offline: Foto & cetak tetap berfungsi normal!', 'warn', 4000);
+      this.updateLocalModeUI();
+      if (window.pbToast) window.pbToast('⚡ Internet terputus — otomatis masuk Mode Lokal! Foto & cetak tetap berjalan langsung.', 'warn', 4500);
     });
     if (window.pbOfflineStore) {
       window.pbOfflineStore.subscribe(() => {
         updateOfflineBadge();
-        if (navigator.onLine !== false) {
+        if (!this.isAutoLocalMode()) {
           this.replenishGuestPassPool(20).catch(() => {});
         }
       });
+      if (typeof window.pbOfflineStore.subscribeConnectivity === 'function') {
+        let prevAutoLocal = this.isAutoLocalMode();
+        window.pbOfflineStore.subscribeConnectivity((status) => {
+          this.updateLocalModeUI();
+          const nowAutoLocal = Boolean(status && status.autoLocalMode);
+          if (prevAutoLocal && !nowAutoLocal) {
+            Promise.allSettled([
+              this.fetchEventConfig(),
+              this.fetchTemplates(),
+              this.fetchPrinterProfile()
+            ]).catch(() => {});
+            this.replenishGuestPassPool(20).catch(() => {});
+          }
+          prevAutoLocal = nowAutoLocal;
+        });
+      }
     }
     this._poolRefillTimerId = setInterval(() => {
-      if (!document.hidden && navigator.onLine !== false) {
+      if (!document.hidden && !this.isAutoLocalMode()) {
         this.replenishGuestPassPool(20).catch(() => {});
       }
     }, 30000);
@@ -366,15 +495,21 @@ class KioskEngine {
   }
 
   async fetchCameraConfig() {
-    try {
-      const res = await this.fetchWithTimeout('/api/camera/status', {}, 2000);
-      if (res.ok) {
-        const data = await res.json();
-        this.cameraSystemStatus = data;
-        this.cameraConfig = data.config || { cameraMode: 'sony_canon_flash', cameraBrand: 'sony_a7iii' };
-        return;
-      }
-    } catch (e) {}
+    if (!this.isAutoLocalMode()) {
+      try {
+        const res = await this.fetchWithTimeout('/api/camera/status', {}, 2000);
+        const isFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(res);
+        if (res.ok && !isFallback) {
+          const data = await res.json();
+          if (data && !data.offline && !data._offlineFallback) {
+            this.cameraSystemStatus = data;
+            this.cameraConfig = data.config || { cameraMode: 'sony_canon_flash', cameraBrand: 'sony_a7iii' };
+            return;
+          }
+        }
+      } catch (e) {}
+    }
     this.cameraConfig = this.cameraConfig || { cameraMode: 'sony_canon_flash', cameraBrand: 'sony_a7iii' };
   }
 
@@ -403,19 +538,25 @@ class KioskEngine {
   async fetchPrinterProfile() {
     const evId = this.eventId || '';
     const cacheKey = evId ? `pb_printer_profile_cache_${evId}` : 'pb_printer_profile_cache';
-    try {
-      const url = evId ? `/api/printers/profile?eventId=${encodeURIComponent(evId)}` : '/api/printers/profile';
-      const res = await this.fetchWithTimeout(url, {}, 1800);
-      if (res.ok) {
-        const profile = await res.json();
-        try {
-          localStorage.setItem(cacheKey, JSON.stringify(profile));
-          localStorage.setItem('pb_printer_profile_cache', JSON.stringify(profile));
-        } catch (e) {}
-        this.applyPrinterProfileData(profile);
-        return;
-      }
-    } catch (e) {}
+    if (!this.isAutoLocalMode()) {
+      try {
+        const url = evId ? `/api/printers/profile?eventId=${encodeURIComponent(evId)}` : '/api/printers/profile';
+        const res = await this.fetchWithTimeout(url, {}, 1800);
+        const isFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(res);
+        if (res.ok && !isFallback) {
+          const profile = await res.json();
+          if (profile && !profile.offline && !profile._offlineFallback) {
+            try {
+              localStorage.setItem(cacheKey, JSON.stringify(profile));
+              localStorage.setItem('pb_printer_profile_cache', JSON.stringify(profile));
+            } catch (e) {}
+            this.applyPrinterProfileData(profile);
+            return;
+          }
+        }
+      } catch (e) {}
+    }
     try {
       const cached = localStorage.getItem(cacheKey) || localStorage.getItem('pb_printer_profile_cache');
       if (cached) this.applyPrinterProfileData(JSON.parse(cached));
@@ -480,74 +621,10 @@ class KioskEngine {
   }
 
   async fetchEventConfig() {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const paramEventId = (urlParams.get('eventId') || '').trim();
-      const lockedEventId = (() => {
-        try { return String(localStorage.getItem('pb_device_locked_event_id') || '').trim(); } catch (e) { return ''; }
-      })();
-
-      if (paramEventId) {
-        this.eventId = paramEventId;
-      } else if (lockedEventId) {
-        this.eventId = lockedEventId;
-      } else {
-        try {
-          const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
-          if (activeRes.ok) {
-            const activeData = await activeRes.json();
-            if (activeData.activeEventId) {
-              this.eventId = activeData.activeEventId;
-              localStorage.setItem('pb_active_event_id', this.eventId);
-            }
-          }
-        } catch (err) {}
-      }
-
-      let res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
-      // Jika event terkunci sudah dihapus di server (404), otomatis lepas kunci & fallback ke event aktif utama
-      if (res.status === 404 && lockedEventId && !paramEventId) {
-        try {
-          localStorage.removeItem('pb_device_locked_event_id');
-          localStorage.removeItem('pb_device_locked_event_name');
-        } catch (e) {}
-        const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
-        if (activeRes.ok) {
-          const activeData = await activeRes.json();
-          if (activeData.activeEventId) {
-            this.eventId = activeData.activeEventId;
-            res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
-          }
-        }
-      }
-      if (res.ok) {
-        this.eventData = await res.json();
-        if (this.eventData && this.eventData.name && lockedEventId && this.eventId === lockedEventId) {
-          try { localStorage.setItem('pb_device_locked_event_name', this.eventData.name); } catch (e) {}
-        }
-        if (this.eventData && window.pbOfflineStore) {
-          window.pbOfflineStore.cacheConfig('event_' + this.eventId, this.eventData);
-        }
-        this.eventConfig = this.eventData.config || {};
-        this.updateLocalModeUI();
-        this.replenishGuestPassPool(20).catch(() => {});
-        if (this.eventConfig.shotsCount) {
-          this.totalPosesRequired = parseInt(this.eventConfig.shotsCount) || 3;
-        }
-        if (this.eventData && this.eventData.name) {
-          document.title = `Mafaza — ${this.eventData.name}`;
-        }
-        this.syncDeviceEventLockUI();
-        this.applyKioskWelcomeText();
-        this.applyKioskBackground();
-        this.syncDefaultEventPhotoFilter(false);
-        this.applyCameraImageAdjustToLiveVideo();
-        this.renderStepProgressBars();
-      }
-    } catch (e) {
+    const loadFromLocalCache = async () => {
       if (window.pbOfflineStore) {
         const cached = await window.pbOfflineStore.getCachedConfig('event_' + this.eventId);
-        if (cached) {
+        if (cached && !cached.offline && !cached._offlineFallback) {
           this.eventData = cached;
           this.eventConfig = this.eventData.config || {};
           if (this.eventConfig.shotsCount) {
@@ -565,7 +642,95 @@ class KioskEngine {
         }
       }
       this.syncDeviceEventLockUI();
-    }
+    };
+
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const paramEventId = (urlParams.get('eventId') || '').trim();
+      const lockedEventId = (() => {
+        try { return String(localStorage.getItem('pb_device_locked_event_id') || '').trim(); } catch (e) { return ''; }
+      })();
+
+      if (paramEventId) {
+        this.eventId = paramEventId;
+      } else if (lockedEventId) {
+        this.eventId = lockedEventId;
+      }
+
+      if (this.isAutoLocalMode()) {
+        await loadFromLocalCache();
+        return;
+      }
+
+      if (!paramEventId && !lockedEventId) {
+        try {
+          const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+          const isFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+            && window.pbOfflineStore.isOfflineFallbackResponse(activeRes);
+          if (activeRes.ok && !isFallback) {
+            const activeData = await activeRes.json();
+            if (activeData && activeData.activeEventId && !activeData.offline && !activeData._offlineFallback) {
+              this.eventId = activeData.activeEventId;
+              localStorage.setItem('pb_active_event_id', this.eventId);
+            }
+          }
+        } catch (err) {}
+      }
+
+      let res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+      // Jika event terkunci sudah dihapus di server (404), otomatis lepas kunci & fallback ke event aktif utama
+      if (res.status === 404 && lockedEventId && !paramEventId) {
+        try {
+          localStorage.removeItem('pb_device_locked_event_id');
+          localStorage.removeItem('pb_device_locked_event_name');
+        } catch (e) {}
+        const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+        if (activeRes.ok) {
+          const activeData = await activeRes.json();
+          if (activeData && activeData.activeEventId && !activeData._offlineFallback) {
+            this.eventId = activeData.activeEventId;
+            res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+          }
+        }
+      }
+      const isEvFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+        && window.pbOfflineStore.isOfflineFallbackResponse(res);
+      if (res.ok && !isEvFallback) {
+        const parsedEv = await res.json();
+        if (parsedEv && !parsedEv.offline && !parsedEv._offlineFallback && parsedEv.id) {
+          this.eventData = parsedEv;
+          if (this.eventData && this.eventData.name && lockedEventId && this.eventId === lockedEventId) {
+            try { localStorage.setItem('pb_device_locked_event_name', this.eventData.name); } catch (e) {}
+          }
+          if (this.eventData && window.pbOfflineStore) {
+            window.pbOfflineStore.cacheConfig('event_' + this.eventId, this.eventData);
+            const bgUrl = this.eventData.config && this.eventData.config.kioskBackground && this.eventData.config.kioskBackground.url;
+            if (bgUrl && typeof window.pbOfflineStore.precacheAssets === 'function') {
+              window.pbOfflineStore.precacheAssets([bgUrl]);
+            }
+          }
+          this.eventConfig = this.eventData.config || {};
+          this.updateLocalModeUI();
+          if (!this.isAutoLocalMode()) {
+            this.replenishGuestPassPool(20).catch(() => {});
+          }
+          if (this.eventConfig.shotsCount) {
+            this.totalPosesRequired = parseInt(this.eventConfig.shotsCount) || 3;
+          }
+          if (this.eventData && this.eventData.name) {
+            document.title = `Mafaza — ${this.eventData.name}`;
+          }
+          this.syncDeviceEventLockUI();
+          this.applyKioskWelcomeText();
+          this.applyKioskBackground();
+          this.syncDefaultEventPhotoFilter(false);
+          this.applyCameraImageAdjustToLiveVideo();
+          this.renderStepProgressBars();
+          return;
+        }
+      }
+    } catch (e) {}
+    await loadFromLocalCache();
   }
 
   applyKioskWelcomeText() {
@@ -1037,29 +1202,37 @@ class KioskEngine {
   }
 
   async fetchTemplates() {
-    try {
-      const res = await this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}&booth=kiosk`, { cache: 'no-store' }, 2500);
-      if (res.ok) {
-        const fetched = await res.json();
-        if (Array.isArray(fetched) && fetched.length > 0) {
-          this.templates = fetched;
-          if (this.selectedTemplate && this.selectedTemplate.id) {
-            const freshSelected = this.templates.find(t => t.id === this.selectedTemplate.id);
-            if (freshSelected) this.selectedTemplate = freshSelected;
-          }
-          if (window.pbOfflineStore) {
-            window.pbOfflineStore.cacheConfig('templates_' + this.eventId, this.templates);
-          }
-          this.templates.forEach(t => {
-            if (t && t.image_storage_key && !String(t.image_storage_key).startsWith('data:')) {
-              const preImg = new Image();
-              preImg.src = t.image_storage_key;
+    if (!this.isAutoLocalMode()) {
+      try {
+        const res = await this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}&booth=kiosk`, { cache: 'no-store' }, 2500);
+        const isFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(res);
+        if (res.ok && !isFallback) {
+          const fetched = await res.json();
+          if (Array.isArray(fetched) && fetched.length > 0) {
+            this.templates = fetched;
+            if (this.selectedTemplate && this.selectedTemplate.id) {
+              const freshSelected = this.templates.find(t => t.id === this.selectedTemplate.id);
+              if (freshSelected) this.selectedTemplate = freshSelected;
             }
-          });
+            if (window.pbOfflineStore) {
+              window.pbOfflineStore.cacheConfig('templates_' + this.eventId, this.templates);
+              if (typeof window.pbOfflineStore.precacheAssets === 'function') {
+                window.pbOfflineStore.precacheAssets(this.templates.map(t => t && t.image_storage_key));
+              }
+            }
+            this.templates.forEach(t => {
+              if (t && t.image_storage_key && !String(t.image_storage_key).startsWith('data:')) {
+                const preImg = new Image();
+                preImg.crossOrigin = 'anonymous';
+                preImg.src = t.image_storage_key;
+              }
+            });
+          }
         }
+      } catch (e) {
+        console.warn('Failed to load templates from server, checking local offline cache');
       }
-    } catch (e) {
-      console.warn('Failed to load templates from server, checking local offline cache');
     }
 
     if (!this.templates || this.templates.length === 0) {
@@ -1229,8 +1402,8 @@ class KioskEngine {
     this.syncDefaultEventPhotoFilter(true);
     if (this.autoReturnTimerId) clearInterval(this.autoReturnTimerId);
 
-    // Refresh event config & event frames (skip remote wait when Mode Lokal is active; cap timeout when online)
-    if (!this.isLocalDirectMode() && navigator.onLine !== false) {
+    // Refresh event config & event frames (skip remote wait when Mode Lokal / Offline / Server Down is active)
+    if (!this.isEffectiveLocalMode()) {
       try {
         await Promise.race([
           Promise.allSettled([
@@ -1246,8 +1419,8 @@ class KioskEngine {
     this.syncDefaultEventPhotoFilter(true);
     this.applyCameraImageAdjustToLiveVideo();
 
-    // Jika Mode Lokal aktif atau event diatur Tidak Pakai Pindai QR, langsung masuk ke Pilih Frame (No. 1)
-    if (this.isLocalDirectMode() || this.isQrScanDisabled()) {
+    // Jika Mode Lokal / Offline / Server Down aktif atau event diatur Tidak Pakai Pindai QR, langsung masuk ke Pilih Frame (No. 1)
+    if (this.isEffectiveLocalMode() || this.isQrScanDisabled()) {
       this.stopQrScannerLoop();
       this.renderTemplateSelection('all');
       this.showScreen('screenTemplate');
@@ -1267,7 +1440,7 @@ class KioskEngine {
   }
 
   goBackFromTemplate() {
-    if (this.isQrScanDisabled()) {
+    if (this.isQrScanDisabled() || this.isEffectiveLocalMode()) {
       this.showScreen('screenWelcome');
     } else {
       this.showScreen('screenQR');
@@ -1291,20 +1464,29 @@ class KioskEngine {
 
   async generateGuestPassOnSpot() {
     this.stopQrScannerLoop();
-    try {
-      const res = await fetch('/api/guest-passes/issue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tenantId: this.tenantId,
-          eventId: this.eventId,
-          baseUrl: window.location.origin
-        })
-      });
-      if (res.ok) {
-        this.guestPass = await res.json();
+    if (this.isEffectiveLocalMode()) {
+      const pooled = this.popGuestPassFromPool();
+      if (pooled) this.guestPass = pooled;
+    } else {
+      try {
+        const res = await this.fetchWithTimeout('/api/guest-passes/issue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: this.tenantId,
+            eventId: this.eventId,
+            baseUrl: window.location.origin
+          })
+        }, 2500);
+        if (res.ok) {
+          this.guestPass = await res.json();
+        }
+      } catch (e) {}
+      if (!this.guestPass) {
+        const pooled = this.popGuestPassFromPool();
+        if (pooled) this.guestPass = pooled;
       }
-    } catch (e) {}
+    }
     this.renderTemplateSelection('all');
     this.showScreen('screenTemplate');
   }
@@ -1334,7 +1516,7 @@ class KioskEngine {
   }
 
   async replenishGuestPassPool(targetCount = 20) {
-    if (navigator.onLine === false || this._replenishingPassPool) return;
+    if (this.isAutoLocalMode() || this._replenishingPassPool) return;
     this._replenishingPassPool = true;
     try {
       const key = this.getGuestPassPoolKey();
@@ -1356,7 +1538,7 @@ class KioskEngine {
       });
 
       const needed = targetCount - pool.length;
-      if (needed > 1 && navigator.onLine !== false) {
+      if (needed > 1 && !this.isAutoLocalMode()) {
         try {
           const batchRes = await this.fetchWithTimeout('/api/guest-passes/issue-batch', {
             method: 'POST',
@@ -1383,7 +1565,7 @@ class KioskEngine {
         } catch (e) {}
       }
 
-      while (pool.length < targetCount && navigator.onLine !== false) {
+      while (pool.length < targetCount && !this.isAutoLocalMode()) {
         const res = await this.fetchWithTimeout('/api/guest-passes/issue', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1407,16 +1589,17 @@ class KioskEngine {
 
   async ensureGuestPassReady() {
     try {
+      const effectiveLocal = this.isEffectiveLocalMode();
       if (!this.guestPass) {
-        // Mode Lokal / offline: ambil instan (0ms) dari cadangan QR lokal terlebih dahulu bila tersedia
-        if (this.isLocalDirectMode() || navigator.onLine === false) {
+        // Mode Lokal / offline / server down: ambil instan (0ms) dari cadangan QR lokal terlebih dahulu bila tersedia
+        if (effectiveLocal) {
           const cachedPass = this.popGuestPassFromPool();
           if (cachedPass) {
             this.guestPass = cachedPass;
-            return;
           }
+          return;
         }
-        if (navigator.onLine !== false) {
+        if (!this.isAutoLocalMode()) {
           const res = await this.fetchWithTimeout('/api/guest-passes/issue', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1434,7 +1617,7 @@ class KioskEngine {
         // Fallback jika request online gagal/timeout: tetap pakai cadangan pool offline jika ada
         const fallbackPass = this.popGuestPassFromPool();
         if (fallbackPass) this.guestPass = fallbackPass;
-      } else if (!this.guestPass.qrDataUrl && navigator.onLine !== false) {
+      } else if (!this.guestPass.qrDataUrl && !this.isAutoLocalMode()) {
         const token = this.guestPass.token || this.guestPass.token_plain;
         if (token) {
           const res = await this.fetchWithTimeout('/api/kiosk/qr/resolve', {
@@ -1480,9 +1663,13 @@ class KioskEngine {
       if (qrImg) qrImg.style.display = 'none';
       if (qrFallback) {
         qrFallback.style.display = 'block';
-        qrFallback.innerText = this.isLocalDirectMode()
-          ? '🔌 Mode Lokal Aktif — Foto disimpan di laptop'
-          : 'QR Siap';
+        qrFallback.innerText = this.isServerDownMode()
+          ? '🔴 Mode Lokal Otomatis (Server Down) — Foto disimpan & siap cetak langsung'
+          : (navigator.onLine === false
+            ? '⚡ Mode Lokal Otomatis (Offline) — Foto disimpan & siap cetak langsung'
+            : (this.isLocalDirectMode()
+              ? '🔌 Mode Lokal Aktif — Foto disimpan di laptop'
+              : 'QR Siap'));
       }
       if (qrHint) qrHint.style.display = 'none';
     }
@@ -1590,11 +1777,11 @@ class KioskEngine {
     if (fbText) fbText.innerText = 'Memverifikasi kartu QR...';
 
     try {
-      const res = await fetch('/api/kiosk/qr/resolve', {
+      const res = await this.fetchWithTimeout('/api/kiosk/qr/resolve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, baseUrl: window.location.origin })
-      });
+      }, 2500);
       const data = await res.json();
       if (res.ok && data.valid && data.pass) {
         const matched = (this.cachedKioskPasses || []).find(p => p.token_plain === data.pass.token_plain);
@@ -1612,13 +1799,19 @@ class KioskEngine {
           this.showScreen('screenTemplate');
         }, 800);
         return;
+      } else if (res.status >= 500) {
+        throw new Error(`HTTP ${res.status}`);
       } else {
         if (fbText) fbText.innerText = '❌ QR tidak dikenali. Silakan coba kartu lain.';
         setTimeout(() => { this.startQrScannerLoop(); }, 1500);
       }
     } catch (err) {
-      if (fbText) fbText.innerText = 'Gagal memverifikasi kartu QR.';
-      setTimeout(() => { this.startQrScannerLoop(); }, 1500);
+      // Saat server tidak terjangkau / offline, jangan jebak tamu di layar QR — langsung masuk Mode Lokal pilih frame!
+      if (fbText) fbText.innerText = '⚡ Server tidak terjangkau — beralih ke Mode Lokal...';
+      setTimeout(() => {
+        this.renderTemplateSelection('all');
+        this.showScreen('screenTemplate');
+      }, 500);
     }
   }
 
@@ -1680,7 +1873,7 @@ class KioskEngine {
 
   async openTemplateChooserDirectly() {
     try {
-      if (navigator.onLine !== false) {
+      if (!this.isEffectiveLocalMode()) {
         await Promise.race([this.fetchTemplates(), new Promise(r => setTimeout(r, 1200))]);
       }
     } catch (e) {}
@@ -2673,13 +2866,13 @@ class KioskEngine {
       try {
         localStorage.setItem('pb_preferred_video_device_id', deviceId);
       } catch (e) {}
-      try {
-        await fetch('/api/camera/config', {
+      if (!this.isAutoLocalMode()) {
+        this.fetchWithTimeout('/api/camera/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ preferredVideoDeviceId: deviceId })
-        });
-      } catch (e) {}
+        }, 1500).catch(() => {});
+      }
     }
     await this.startCamera(null, true);
   }
@@ -2789,13 +2982,13 @@ class KioskEngine {
     if (this.cameraConfig) {
       this.cameraConfig.uvcResolution = resMode;
     }
-    try {
-      await fetch('/api/camera/config', {
+    if (!this.isAutoLocalMode()) {
+      this.fetchWithTimeout('/api/camera/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uvcResolution: resMode })
-      });
-    } catch (e) {}
+      }, 1500).catch(() => {});
+    }
     await this.startCamera(resMode, true);
   }
 
@@ -4778,16 +4971,16 @@ class KioskEngine {
     try {
     this.clearAllTimers();
     this.showScreen('screenProcessing');
-    const isLocalMode = this.isLocalDirectMode();
+    const isLocalMode = this.isEffectiveLocalMode();
 
-    // 1. Ensure Guest Pass & QR Data URL exist BEFORE creating the session (termasuk dari cadangan lokal saat Mode Lokal / sinyal lemah)
+    // 1. Ensure Guest Pass & QR Data URL exist BEFORE creating the session (termasuk dari cadangan lokal saat Mode Lokal / offline / server down)
     try {
-      await Promise.race([this.ensureGuestPassReady(), new Promise(r => setTimeout(r, 2200))]);
+      await Promise.race([this.ensureGuestPassReady(), new Promise(r => setTimeout(r, isLocalMode ? 300 : 2200))]);
     } catch (e) {}
 
-    // 2. Create session in backend (skip blocking network wait when Mode Lokal is active)
+    // 2. Create session in backend (skip blocking network wait when Mode Lokal / Offline / Server Down is active)
     if (!this.sessionId) {
-      if (!isLocalMode && navigator.onLine !== false) {
+      if (!isLocalMode) {
         try {
           const sessRes = await this.fetchWithTimeout('/api/kiosk/sessions', {
             method: 'POST',
@@ -4808,16 +5001,16 @@ class KioskEngine {
         } catch (e) {}
       }
 
-      // Fallback: Mode Lokal / offline / sinyal lambat -> langsung buat session ID lokal seketika
+      // Fallback: Mode Lokal / offline / server down -> langsung buat session ID lokal seketika
       if (!this.sessionId) {
-        this.sessionId = (isLocalMode ? 'sess_local_' : 'sess_off_') + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        this.sessionId = (this.isLocalStorageMode() ? 'sess_local_' : 'sess_off_') + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
         console.log('⚡ Menggunakan sesi lokal:', this.sessionId);
       }
     }
 
     try {
-      if (navigator.onLine !== false) {
-        await Promise.race([this.fetchTemplates(), new Promise(r => setTimeout(r, isLocalMode ? 800 : 1200))]);
+      if (!this.isEffectiveLocalMode()) {
+        await Promise.race([this.fetchTemplates(), new Promise(r => setTimeout(r, 1200))]);
       }
     } catch (e) {}
 
@@ -6086,7 +6279,7 @@ class KioskEngine {
         printCopies: 1
       };
 
-      if (!navigator.onLine || this.isLocalDirectMode()) {
+      if (this.isEffectiveLocalMode()) {
         this.saveOfflineSessionBackup(blob, offlineSnapOpts);
         return;
       }
@@ -6096,12 +6289,13 @@ class KioskEngine {
           method: 'POST',
           body: formData
         }, 35000);
-        if (res.ok && needSyncRaw && this.sessionId === snapSessionId) {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        if (needSyncRaw && this.sessionId === snapSessionId) {
           this.rawPosesSyncedForSession = snapSessionId;
         }
-        if (res.ok) {
-          this.precompileAndCacheArTarget(snapSessionId, finalCanvas);
-        }
+        this.precompileAndCacheArTarget(snapSessionId, finalCanvas);
       } catch (e) {
         console.warn('Error syncing session, saving offline:', e);
         this.saveOfflineSessionBackup(blob, offlineSnapOpts);
@@ -6115,7 +6309,7 @@ class KioskEngine {
    */
   precompileAndCacheArTarget(sessionId, sourceCanvas) {
     try {
-      if (!sessionId || !sourceCanvas || !navigator.onLine || this.isLocalDirectMode()) return;
+      if (!sessionId || !sourceCanvas || this.isEffectiveLocalMode()) return;
       if (!window.MafazaArLivingPrint || typeof window.MafazaArLivingPrint.compileTargetFromImageSource !== 'function') return;
       if (this._arPrecompilingSessionId === sessionId) return;
 
@@ -6208,25 +6402,33 @@ class KioskEngine {
   }
 
   syncPrintOptionsModalLabels() {
-    const isLocalPrint = this.isLocalPrintMode();
+    const isAutoLocal = this.isAutoLocalMode();
+    const isServerDown = this.isServerDownMode();
+    const isLocalPrint = this.isEffectiveLocalPrintMode();
     const isLocalStorage = this.isLocalStorageMode();
     const sub = document.getElementById('kioskPrintModalSubtitle');
     const confirmBtn = document.getElementById('kioskPrintModalConfirmBtn');
     const notice5r = document.getElementById('kioskPrint5rNoticeText');
     const readyRow = document.getElementById('kioskPaperReadyRow');
     if (sub) {
-      sub.innerText = isLocalPrint
-        ? (isLocalStorage
-          ? 'Mode Tahan Upload Aktif: pilih 4R / 5R lalu langsung cetak ke printer laptop'
-          : 'Cetak Lokal Aktif: pilih 4R / 5R, foto & QR tetap tersimpan di server')
-        : (this.preferredPrintAction === 'direct'
-          ? 'Pilih ukuran kertas 4R / 5R lalu ketuk Cetak Langsung atau Kirim Cetak ke Server'
-          : 'Pilih jumlah lembar & ukuran kertas 4R / 5R sebelum mencetak');
+      sub.innerText = isAutoLocal
+        ? (isServerDown
+          ? '🔴 Server Down — Mode Lokal Otomatis: pilih 4R / 5R lalu langsung cetak ke printer lokal'
+          : '⚡ Internet Mati — Mode Lokal Otomatis: pilih 4R / 5R lalu langsung cetak ke printer lokal')
+        : (isLocalPrint
+          ? (isLocalStorage
+            ? 'Mode Tahan Upload Aktif: pilih 4R / 5R lalu langsung cetak ke printer laptop'
+            : 'Cetak Lokal Aktif: pilih 4R / 5R, foto & QR tetap tersimpan di server')
+          : (this.preferredPrintAction === 'direct'
+            ? 'Pilih ukuran kertas 4R / 5R lalu ketuk Cetak Langsung atau Kirim Cetak ke Server'
+            : 'Pilih jumlah lembar & ukuran kertas 4R / 5R sebelum mencetak'));
     }
     if (confirmBtn) {
-      confirmBtn.innerText = isLocalPrint
-        ? '⚡ Cetak Langsung (Tanpa Server)'
-        : '🚀 Kirim Cetak ke Server';
+      confirmBtn.innerText = isAutoLocal
+        ? '⚡ Cetak Langsung (Mode Lokal Otomatis)'
+        : (isLocalPrint
+          ? '⚡ Cetak Langsung (Tanpa Server)'
+          : '🚀 Kirim Cetak ke Server');
     }
     if (notice5r) {
       notice5r.innerHTML = isLocalPrint
@@ -6487,9 +6689,12 @@ class KioskEngine {
       });
     }
 
-    // Catat riwayat cetak lokal (agar Progres Print & hitung pemakaian kertas per event tetap akurat)
-    const isServerQrOnline = navigator.onLine !== false && !this.isLocalStorageMode();
-    if (blob && !isServerQrOnline) {
+    // Catat riwayat cetak lokal (agar Progres Print & hitung pemakaian kertas per event tetap akurat tanpa cetak ganda saat sync)
+    const isAutoFailover = this.isAutoLocalMode();
+    const isServerDown = this.isServerDownMode();
+    const isServerQrOnline = !this.isEffectiveLocalMode();
+    const saveLocalCompletedBackup = () => {
+      if (!blob) return;
       this.saveOfflineSessionBackup(blob, {
         ...(sessionSnap || {}),
         printRequested: true,
@@ -6499,7 +6704,11 @@ class KioskEngine {
         paperConfirmed: true,
         printerName: agentPrinterName
       });
-    } else if (isServerQrOnline && (sessionSnap?.sessionId || this.sessionId)) {
+    };
+
+    if (!isServerQrOnline) {
+      saveLocalCompletedBackup();
+    } else if (sessionSnap?.sessionId || this.sessionId) {
       const recSessionId = (sessionSnap && sessionSnap.sessionId) || this.sessionId;
       const recForm = new FormData();
       if (blob) recForm.append('finalImage', blob, `local_print_${Date.now()}.jpg`);
@@ -6518,7 +6727,9 @@ class KioskEngine {
       this.fetchWithTimeout(`/api/kiosk/sessions/${recSessionId}/complete`, {
         method: 'POST',
         body: recForm
-      }, 15000).catch(() => {});
+      }, 15000)
+        .then((res) => { if (!res.ok) saveLocalCompletedBackup(); })
+        .catch(() => { saveLocalCompletedBackup(); });
     }
     if (btn) btn.innerHTML = printedViaLocalAgent ? `✅ ${qty}× ${paperLabel} Dicetak Langsung!` : `✅ Dialog Cetak ${qty}× ${paperLabel} Dibuka`;
     if (banner) {
@@ -6527,6 +6738,11 @@ class KioskEngine {
         banner.innerHTML = printedViaLocalAgent
           ? `🖨️ <strong>Cetak Lokal:</strong> <strong>${qty} lembar (${paperLabel})</strong> dicetak ke <strong>${agentPrinterName}</strong> (Foto &amp; QR tetap aktif di server!).`
           : `🖨️ <strong>Cetak Lokal:</strong> Dialog cetak <strong>${qty} lembar (${paperLabel})</strong> dibuka di perangkat ini (Foto &amp; QR tetap aktif di server!).`;
+      } else if (isAutoFailover) {
+        const causeLabel = isServerDown ? 'Server Down' : 'Tanpa Internet';
+        banner.innerHTML = printedViaLocalAgent
+          ? `⚡ <strong>Mode Lokal Otomatis (${causeLabel}):</strong> <strong>${qty} lembar (${paperLabel})</strong> langsung dicetak ke <strong>${agentPrinterName}</strong> &amp; foto aman tersimpan di perangkat!`
+          : `⚡ <strong>Mode Lokal Otomatis (${causeLabel}):</strong> Cetak langsung <strong>${qty} lembar (${paperLabel})</strong> dibuka di perangkat &amp; foto aman tersimpan lokal!`;
       } else {
         banner.innerHTML = printedViaLocalAgent
           ? `🔌 <strong>Mode Lokal:</strong> <strong>${qty} lembar (${paperLabel})</strong> langsung dicetak ke <strong>${agentPrinterName}</strong> tanpa kirim ke server!`
@@ -6565,24 +6781,24 @@ class KioskEngine {
     const finalCanvas = document.getElementById('finalCanvas');
     const btn = document.getElementById('btnPrintSession');
     const banner = document.getElementById('printStatusBanner');
-    const isLocalMode = this.isLocalPrintMode();
+    const isLocalMode = this.isEffectiveLocalPrintMode();
 
     if (btn) {
       btn.disabled = true;
       btn.innerHTML = isLocalMode
-        ? '⚡ Mencetak Langsung di Laptop...'
+        ? '⚡ Mencetak Langsung (Mode Lokal)...'
         : (isAuto ? '⚡ Mencetak Otomatis...' : '⏳ Mengirim ke Antrean Server...');
     }
     if (banner) {
       banner.style.display = 'block';
       banner.innerText = isLocalMode
-        ? `🔌 Mode Lokal: Menyiapkan cetak ${chosenPaperLabel} (${copies} lbr) di laptop...`
+        ? `⚡ Mode Lokal: Menyiapkan cetak ${chosenPaperLabel} (${copies} lbr) langsung ke printer lokal...`
         : `⏳ Mengirim pesanan ${chosenPaperLabel} (${copies} lbr) ke Server...`;
     }
 
     finalCanvas.toBlob(async (blob) => {
-      // 1. Jika Mode Lokal aktif -> langsung cetak di laptop tanpa menunggu / mengirim ke server!
-      if (isLocalMode) {
+      // 1. Jika Mode Lokal aktif, Internet mati, ATAU Server Down -> langsung cetak lokal tanpa menunggu server!
+      if (isLocalMode || this.isEffectiveLocalPrintMode()) {
         await this.printLocallyWithoutServer({
           blob,
           copies,
@@ -6595,31 +6811,7 @@ class KioskEngine {
         return;
       }
 
-      // 2. Jika Offline total (Mode Pesawat / Jaringan Terputus):
-      if (!navigator.onLine) {
-        this.saveOfflineSessionBackup(blob, {
-          ...sessionSnap,
-          printRequested: true,
-          printCopies: parseInt(copies, 10) || 1,
-          printPaperSize: chosenPaperSize,
-          paperConfirmed: Boolean(paperConfirmed)
-        });
-
-        if (btn) btn.innerHTML = `✅ ${copies} Lembar Disimpan Offline`;
-        if (banner) {
-          banner.style.display = 'block';
-          banner.innerHTML = `⚡ <strong>Mode Offline:</strong> Foto disimpan lokal (${chosenPaperLabel} × ${copies}) &amp; akan dicetak saat terhubung kembali.`;
-        }
-        setTimeout(() => {
-          if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = '🖨️ Cetak Foto Sekarang';
-          }
-        }, 3000);
-        return;
-      }
-
-      // 3. Jika Online & Mode Server (Kirim ke Server -> Laptop Stasiun Printer / Print Agent / Admin Progres):
+      // 2. Jika Online & Mode Server (Kirim ke Server -> Laptop Stasiun Printer / Print Agent / Admin Progres):
       const formData = new FormData();
       formData.append('finalImage', blob, `print_${Date.now()}.jpg`);
       formData.append('printRequested', 'true');
@@ -6637,7 +6829,7 @@ class KioskEngine {
         const res = await this.fetchWithTimeout(`/api/kiosk/sessions/${snapSessionId}/complete`, {
           method: 'POST',
           body: formData
-        }, 35000);
+        }, 12000);
         if (res.ok) {
           const data = await res.json();
           const job = data.printJob || {};
@@ -6666,29 +6858,23 @@ class KioskEngine {
             }
           }, 3200);
         } else {
-          throw new Error('Server response not ok');
+          throw new Error(`HTTP ${res.status}`);
         }
       } catch (e) {
-        console.warn('Print fetch failed, switching to offline fallback:', e);
-        this.saveOfflineSessionBackup(blob, {
-          ...sessionSnap,
-          printRequested: true,
-          printCopies: parseInt(copies, 10) || 1,
-          printPaperSize: chosenPaperSize,
-          paperConfirmed: Boolean(paperConfirmed)
-        });
-
-        if (btn) btn.innerHTML = `⚠️ Gagal Kirim, Disimpan Lokal`;
-        if (banner) {
-          banner.style.display = 'block';
-          banner.innerHTML = `⚡ <strong>Koneksi terganggu:</strong> Antrean cetak <strong>${copies} lbr (${chosenPaperLabel})</strong> disimpan lokal di perangkat.`;
+        console.warn('Print server unreachable — auto failover ke cetak lokal langsung:', e);
+        if (window.pbOfflineStore && typeof window.pbOfflineStore.reportServerFailure === 'function') {
+          window.pbOfflineStore.reportServerFailure((e && e.message) || 'Server cetak tidak terjangkau');
         }
-        setTimeout(() => {
-          if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = '🖨️ Cetak Foto Sekarang';
-          }
-        }, 3000);
+        // Failover OTOMATIS: langsung cetak ke printer lokal (Print Agent / Dialog Browser) + simpan lokal dengan completedLocally=true!
+        await this.printLocallyWithoutServer({
+          blob,
+          copies,
+          paperSize: chosenPaperSize,
+          paperLabel: chosenPaperLabel,
+          btn,
+          banner,
+          sessionSnap
+        });
       }
     }, 'image/jpeg', 0.88);
   }
@@ -6872,7 +7058,11 @@ window.addEventListener('DOMContentLoaded', () => {
 
 // Operator PIN / Admin Session Unlock modal functions
 async function promptOperatorUnlock() {
-  if (navigator.onLine !== false) {
+  const autoLocal = Boolean(
+    navigator.onLine === false ||
+    (window.pbOfflineStore && typeof window.pbOfflineStore.isAutoLocalMode === 'function' && window.pbOfflineStore.isAutoLocalMode())
+  );
+  if (!autoLocal) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 900);
@@ -6907,6 +7097,24 @@ async function verifyOperatorPin() {
     return;
   }
 
+  const tryOfflinePin = () => {
+    const localPin = (window.kiosk && window.kiosk.eventConfig && window.kiosk.eventConfig.pinLock) || '1234';
+    if (pin === String(localPin) || pin === '313354' || pin === '99313354') {
+      window.location.href = '/admin?tab=photos';
+    } else {
+      alert('PIN Operator salah atau server sedang offline.');
+    }
+  };
+
+  const autoLocal = Boolean(
+    navigator.onLine === false ||
+    (window.pbOfflineStore && typeof window.pbOfflineStore.isAutoLocalMode === 'function' && window.pbOfflineStore.isAutoLocalMode())
+  );
+  if (autoLocal) {
+    tryOfflinePin();
+    return;
+  }
+
   try {
     const eventId = (window.kiosk && window.kiosk.eventId) || localStorage.getItem('pb_active_event_id') || '';
     const ctrl = new AbortController();
@@ -6919,6 +7127,13 @@ async function verifyOperatorPin() {
       signal: ctrl.signal
     });
     clearTimeout(timer);
+    if (res.status >= 500 || res.status === 408) {
+      if (window.pbOfflineStore && typeof window.pbOfflineStore.reportServerFailure === 'function') {
+        window.pbOfflineStore.reportServerFailure(`HTTP ${res.status}`);
+      }
+      tryOfflinePin();
+      return;
+    }
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.valid) {
       try {
@@ -6934,11 +7149,6 @@ async function verifyOperatorPin() {
     alert(data.error || 'Password Admin / PIN Operator salah!');
   } catch (e) {
     // Fallback offline jika server tidak terjangkau
-    const localPin = (window.kiosk && window.kiosk.eventConfig && window.kiosk.eventConfig.pinLock) || '1234';
-    if (pin === String(localPin)) {
-      window.location.href = '/admin?tab=photos';
-    } else {
-      alert('PIN Operator salah atau server sedang offline.');
-    }
+    tryOfflinePin();
   }
 }

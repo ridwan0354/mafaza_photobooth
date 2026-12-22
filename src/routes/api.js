@@ -196,6 +196,15 @@ const upload = multer({
 export const apiRouter = express.Router();
 
 // ==========================================
+// 0. LIGHTWEIGHT HEALTH CHECK (Auto Local Failover Probe)
+// ==========================================
+apiRouter.get('/health', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.json({ ok: true, status: 'up', ts: Date.now() });
+});
+
+// ==========================================
 // 1. AUTH ROUTES
 // ==========================================
 

@@ -548,12 +548,56 @@
 
   // Hard Refresh setara Ctrl+Shift+R untuk touchscreen, MacBook, iPad, dan Tablet Android:
   // membersihkan cache Service Worker & unregister SW tanpa menghapus data offline/token lokal, lalu memuat ulang dari server.
+  // GUARD: Jangan pernah menghapus cache offline saat internet mati atau server sedang down agar Kiosk/Mingle tetap bisa dipakai lokal!
   window.pbHardReloadApp = async function pbHardReloadApp(btnEl = null) {
+    const restoreBtn = () => {
+      if (btnEl) {
+        btnEl.disabled = false;
+        if (btnEl.dataset.origHtml) btnEl.innerHTML = btnEl.dataset.origHtml;
+      }
+    };
     if (btnEl) {
       btnEl.disabled = true;
       btnEl.dataset.origHtml = btnEl.innerHTML;
-      btnEl.innerHTML = '⏳ Memuat...';
+      btnEl.innerHTML = '⏳ Memeriksa Server...';
     }
+
+    // Pastikan internet & server benar-benar online sebelum menghapus cache Service Worker
+    let serverReachable = true;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        serverReachable = false;
+      } else if (typeof fetch === 'function') {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const t = ctrl ? setTimeout(() => ctrl.abort(), 2200) : null;
+        try {
+          const res = await fetch(`/api/health?_t=${Date.now()}`, ctrl
+            ? { method: 'GET', cache: 'no-store', signal: ctrl.signal }
+            : { method: 'GET', cache: 'no-store' });
+          const isFallback = res && res.headers && typeof res.headers.get === 'function' && res.headers.get('X-Mafaza-Offline-Fallback') === '1';
+          if (!res || !res.ok || isFallback) serverReachable = false;
+        } catch (err) {
+          serverReachable = false;
+        } finally {
+          if (t) clearTimeout(t);
+        }
+      }
+    } catch (e) {
+      serverReachable = false;
+    }
+
+    if (!serverReachable) {
+      restoreBtn();
+      if (window.pbOfflineStore && typeof window.pbOfflineStore.reportServerFailure === 'function' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        window.pbOfflineStore.reportServerFailure('Server tidak terjangkau saat Refresh');
+      }
+      const msg = '⚠️ Server sedang tidak terjangkau / offline — Refresh paksa dibatalkan agar Mode Lokal tetap aman dipakai!';
+      if (window.pbToast) window.pbToast(msg, 'warn', 4500);
+      else if (window.showAppNotify) window.showAppNotify(msg);
+      return;
+    }
+
+    if (btnEl) btnEl.innerHTML = '⏳ Memuat...';
     try {
       const tasks = [];
       if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {

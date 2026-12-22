@@ -80,15 +80,18 @@
     if (cachedProfile && cachedProfileEventKey === cacheKey) return cachedProfile;
     try {
       const localMode = localStorage.getItem('pb_kiosk_local_mode') === 'true';
+      const autoLocal = navigator.onLine === false
+        || Boolean(window.pbOfflineStore && typeof window.pbOfflineStore.isAutoLocalMode === 'function' && window.pbOfflineStore.isAutoLocalMode());
       const lsCache = localStorage.getItem(cacheKey) || localStorage.getItem('pb_printer_profile_cache');
       if (lsCache) {
         const parsed = JSON.parse(lsCache);
-        if (localMode || !navigator.onLine) {
+        if (localMode || autoLocal) {
           cachedProfile = parsed;
           cachedProfileEventKey = cacheKey;
           return cachedProfile;
         }
       }
+      if (autoLocal) return cachedProfile;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 900);
       const token = localStorage.getItem('pb_admin_token');
@@ -96,13 +99,17 @@
       const url = evId ? `/api/printers/profile?eventId=${encodeURIComponent(evId)}` : '/api/printers/profile';
       const res = await fetch(url, { signal: ctrl.signal, headers });
       clearTimeout(timer);
-      if (res.ok) {
-        cachedProfile = await res.json();
-        cachedProfileEventKey = cacheKey;
-        try {
-          localStorage.setItem(cacheKey, JSON.stringify(cachedProfile));
-          localStorage.setItem('pb_printer_profile_cache', JSON.stringify(cachedProfile));
-        } catch (e) {}
+      const isFallback = res && res.headers && res.headers.get('X-Mafaza-Offline-Fallback') === '1';
+      if (res.ok && !isFallback) {
+        const fetchedProfile = await res.json();
+        if (fetchedProfile && !fetchedProfile.offline && !fetchedProfile._offlineFallback) {
+          cachedProfile = fetchedProfile;
+          cachedProfileEventKey = cacheKey;
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(cachedProfile));
+            localStorage.setItem('pb_printer_profile_cache', JSON.stringify(cachedProfile));
+          } catch (e) {}
+        }
       }
     } catch (e) {
       try {
@@ -243,7 +250,9 @@
           };
           window.addEventListener('afterprint', finishPrint, { once: true });
           try {
-            if (job && job.printJobId && navigator.onLine !== false) {
+            const isAutoLocal = navigator.onLine === false
+              || Boolean(window.pbOfflineStore && typeof window.pbOfflineStore.isAutoLocalMode === 'function' && window.pbOfflineStore.isAutoLocalMode());
+            if (job && job.printJobId && !isAutoLocal) {
               fetch(`/api/print-jobs/${job.printJobId}/browser-printed`, { method: 'POST' }).catch(() => {});
             }
             window.focus();

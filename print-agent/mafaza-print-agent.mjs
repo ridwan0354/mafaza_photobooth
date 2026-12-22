@@ -1468,7 +1468,18 @@ async function executeLocalPrintJob(payload) {
       highDpi: payload.highDpi !== false
     }
   };
-  const printer = resolvePrinter(printersCache, job.options);
+  let printer = resolvePrinter(printersCache, job.options);
+  if (!printer || printer.status === 'offline') {
+    // Re-scan cepat jika printer baru saja dicolok saat mode offline / server down
+    try {
+      const fresh = await listPrinters();
+      if (Array.isArray(fresh) && fresh.length > 0) {
+        printersCache = fresh;
+        lastPrinterScan = Date.now();
+        printer = resolvePrinter(printersCache, job.options) || printer;
+      }
+    } catch (e) {}
+  }
   if (!printer) throw new Error('Tidak ada printer terpasang di laptop ini');
 
   const file = path.join(os.tmpdir(), `mafaza_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`);
@@ -1511,6 +1522,8 @@ function startLocalPrintBridge() {
         ok: true,
         version: AGENT_VERSION,
         localPrint: true,
+        localReady: true,
+        serverConnected: !lastError && Boolean(CONFIG.server),
         host: os.hostname(),
         platform: PLATFORM,
         eventId: CONFIG.eventId || null,

@@ -411,11 +411,45 @@ function setupAdminOfflineEngine() {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   }
 
+  // Pantau panggilan API Admin: jika server membalas 5xx / timeout / gagal fetch, langsung tandai Mode Lokal Otomatis
+  if (!window.__pbAdminFetchWrapped && typeof window.fetch === 'function') {
+    window.__pbAdminFetchWrapped = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async function adminFailoverFetch(input, init) {
+      const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+      const isServerApi = urlStr.startsWith('/api/') && !urlStr.startsWith('/api/health');
+      try {
+        const res = await origFetch(input, init);
+        if (isServerApi && window.pbOfflineStore) {
+          const isFallback = typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+            && window.pbOfflineStore.isOfflineFallbackResponse(res);
+          if (isFallback || res.status >= 500 || res.status === 408) {
+            if (typeof window.pbOfflineStore.reportServerFailure === 'function') {
+              window.pbOfflineStore.reportServerFailure(
+                isFallback ? 'Server tidak terjangkau (fallback SW)' : `Server membalas HTTP ${res.status}`
+              );
+            }
+          } else if (res.ok && typeof window.pbOfflineStore.reportServerHealthy === 'function') {
+            window.pbOfflineStore.reportServerHealthy({ silent: true, triggerSync: false });
+          }
+        }
+        return res;
+      } catch (err) {
+        if (isServerApi && navigator.onLine !== false && window.pbOfflineStore && typeof window.pbOfflineStore.reportServerFailure === 'function') {
+          window.pbOfflineStore.reportServerFailure((err && err.message) || 'Server tidak terjangkau');
+        }
+        throw err;
+      }
+    };
+  }
+
   const banner = document.getElementById('adminOfflineBanner');
+  const bannerTitle = document.getElementById('adminOfflineBannerTitle');
   const pendingText = document.getElementById('adminOfflinePendingText');
 
   const updateOfflineUI = async () => {
-    const isOnline = navigator.onLine;
+    const isOnline = navigator.onLine !== false;
+    const isServerDown = Boolean(window.pbOfflineStore && typeof window.pbOfflineStore.isServerDown === 'function' && window.pbOfflineStore.isServerDown());
     let pendingCount = 0;
     if (window.pbOfflineStore) {
       try {
@@ -425,10 +459,19 @@ function setupAdminOfflineEngine() {
     }
 
     if (banner) {
-      if (!isOnline || pendingCount > 0) {
+      if (!isOnline || isServerDown || pendingCount > 0) {
         banner.style.display = 'flex';
+        if (bannerTitle) {
+          if (!isOnline) {
+            bannerTitle.textContent = '⚡ Mode Lokal Otomatis Aktif (Tanpa Internet / Mode Pesawat)';
+          } else if (isServerDown) {
+            bannerTitle.textContent = '🔴 Mode Lokal Otomatis Aktif (Server Sedang Down / Tidak Terjangkau)';
+          } else {
+            bannerTitle.textContent = '🔄 Antrean Foto Lokal Siap Disinkronkan ke Server';
+          }
+        }
         if (pendingText) {
-          pendingText.innerText = pendingCount > 0 ? `(${pendingCount} foto antre di perangkat menunggu internet)` : '';
+          pendingText.innerText = pendingCount > 0 ? `(${pendingCount} foto antre di perangkat ini)` : '';
         }
       } else {
         banner.style.display = 'none';
@@ -438,14 +481,17 @@ function setupAdminOfflineEngine() {
 
   window.addEventListener('online', () => {
     updateOfflineUI();
-    if (window.pbToast) window.pbToast('🌐 Koneksi internet kembali aktif!', 'info', 3000);
+    if (window.pbToast) window.pbToast('🌐 Koneksi internet kembali aktif! Memeriksa status server...', 'info', 3000);
   });
   window.addEventListener('offline', () => {
     updateOfflineUI();
-    if (window.pbToast) window.pbToast('⚡ Mode Offline: Anda tetap dapat melihat data & cetak foto lokal!', 'warn', 4000);
+    if (window.pbToast) window.pbToast('⚡ Internet terputus — otomatis masuk Mode Lokal! Foto & cetak lokal tetap berjalan.', 'warn', 4500);
   });
   if (window.pbOfflineStore) {
     window.pbOfflineStore.subscribe(updateOfflineUI);
+    if (typeof window.pbOfflineStore.subscribeConnectivity === 'function') {
+      window.pbOfflineStore.subscribeConnectivity(updateOfflineUI);
+    }
   }
   updateOfflineUI();
 }
@@ -514,12 +560,39 @@ async function printOfflineSessionPhoto(sessionId) {
   const copies = target.printCopies || 1;
   const rawPaper = target.printPaperSize || '4x6';
   const is5r = /^(5r|5x7)$/i.test(String(rawPaper));
-  const paperSize = is5r ? '5x7' : '4x6';
+  const paperSize = is5r ? '5x7' : (rawPaper === '2x6' ? '2x6' : '4x6');
+  let printableDataUrl = target.finalImage;
+  if (target.guestPassQrDataUrl && typeof window.pbOfflineStore._composeOfflinePrintableWithQr === 'function') {
+    try {
+      printableDataUrl = await window.pbOfflineStore._composeOfflinePrintableWithQr(target, printableDataUrl);
+    } catch (e) {}
+  }
+  if (typeof window.pbComposePrintableSheetDataUrl === 'function') {
+    try {
+      const imgEl = await new Promise((res) => {
+        const im = new Image();
+        im.onload = () => res(im.naturalWidth > 0 ? im : null);
+        im.onerror = () => res(null);
+        im.src = printableDataUrl;
+      });
+      if (imgEl) {
+        const tmp = document.createElement('canvas');
+        tmp.width = imgEl.naturalWidth;
+        tmp.height = imgEl.naturalHeight;
+        const tCtx = tmp.getContext('2d');
+        if (tCtx) {
+          tCtx.drawImage(imgEl, 0, 0);
+          const composed = window.pbComposePrintableSheetDataUrl(tmp, paperSize);
+          if (composed) printableDataUrl = composed;
+        }
+      }
+    } catch (e) {}
+  }
   const job = { paperSize, paperWidthIn: is5r ? 5 : 4, paperHeightIn: is5r ? 7 : 6, borderless: true };
   if (typeof window.pbPrintWithLocalAgentFallback === 'function') {
-    await window.pbPrintWithLocalAgentFallback({ imageDataUrl: target.finalImage, copies, job });
+    await window.pbPrintWithLocalAgentFallback({ imageDataUrl: printableDataUrl, copies, job });
   } else {
-    window.pbPrintViaBrowser({ imageUrl: target.finalImage, copies, job });
+    window.pbPrintViaBrowser({ imageUrl: printableDataUrl, copies, job });
   }
 }
 

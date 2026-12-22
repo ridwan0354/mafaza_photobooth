@@ -353,6 +353,7 @@ final class KioskViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private let badgeButton = UIButton(type: .system)
     private let httpServer = IPadLocalHttpServer()
     private let defaultUrl = "https://mafaza.galipatsistem.com/kiosk"
+    private var triedCacheFallback = false
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -383,7 +384,18 @@ final class KioskViewController: UIViewController, WKNavigationDelegate, WKUIDel
         setupBadge()
 
         if let url = URL(string: defaultUrl) {
-            webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+            webView.load(URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 8))
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        triedCacheFallback = false
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if !triedCacheFallback, let url = URL(string: defaultUrl) {
+            triedCacheFallback = true
+            webView.load(URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 8))
         }
     }
 

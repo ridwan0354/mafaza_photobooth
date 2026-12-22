@@ -581,6 +581,7 @@
             if (this.eventId && s.eventId && s.eventId !== this.eventId) continue;
             if (s.id) seenSessionIds.add(s.id);
             const reqCopies = parseInt(s.requestedPrintCopies, 10) || 0;
+            const printedLocal = Boolean(s.completedLocally && s.printRequested);
             items.push({
               id: s.id,
               assetId: null,
@@ -590,8 +591,8 @@
               templateName: s.templateName || 'Foto Booth',
               galleryUrl: s.guestPassGalleryUrl || null,
               qrDataUrl: s.guestPassQrDataUrl || null,
-              isPrinted: false,
-              printCopies: 0,
+              isPrinted: printedLocal,
+              printCopies: printedLocal ? (parseInt(s.printCopies, 10) || 1) : 0,
               requestedCopies: reqCopies,
               requestedPaperLabel: reqCopies > 0 ? formatPaperLabel(s.requestedPrintPaper || '4R') : null,
               isLocalPending: true
@@ -601,7 +602,9 @@
       } catch (e) {}
 
       let serverCount = 0;
-      if (navigator.onLine !== false) {
+      const isAutoLocal = navigator.onLine === false
+        || Boolean(window.pbOfflineStore && typeof window.pbOfflineStore.isAutoLocalMode === 'function' && window.pbOfflineStore.isAutoLocalMode());
+      if (!isAutoLocal) {
         try {
           const q = this.eventId ? `?eventId=${encodeURIComponent(this.eventId)}` : '';
           const rows = await fetchJsonWithTimeout(`/api/kiosk/gallery/recent${q}`);

@@ -161,7 +161,7 @@ class MingleBoothEngine {
   }
 
   async replenishGuestPassPool(targetCount = 20) {
-    if (navigator.onLine === false || this._replenishingPassPool) return;
+    if (this.isAutoLocalMode() || this._replenishingPassPool) return;
     this._replenishingPassPool = true;
     try {
       const key = this.getGuestPassPoolKey();
@@ -184,7 +184,7 @@ class MingleBoothEngine {
 
       // Coba isi pool lewat 1 HTTP request batch agar server hanya lakukan 1 transaksi DB
       const needed = targetCount - pool.length;
-      if (needed > 1 && navigator.onLine !== false) {
+      if (needed > 1 && !this.isAutoLocalMode()) {
         try {
           const batchRes = await this.fetchWithTimeout('/api/guest-passes/issue-batch', {
             method: 'POST',
@@ -211,7 +211,7 @@ class MingleBoothEngine {
         } catch (e) {}
       }
 
-      while (pool.length < targetCount && navigator.onLine !== false) {
+      while (pool.length < targetCount && !this.isAutoLocalMode()) {
         const res = await this.fetchWithTimeout('/api/guest-passes/issue', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -251,6 +251,34 @@ class MingleBoothEngine {
     return this.isLocalStorageMode();
   }
 
+  isAutoLocalMode() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+      if (window.pbOfflineStore && typeof window.pbOfflineStore.isAutoLocalMode === 'function') {
+        return window.pbOfflineStore.isAutoLocalMode();
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  isServerDownMode() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      if (window.pbOfflineStore && typeof window.pbOfflineStore.isServerDown === 'function') {
+        return window.pbOfflineStore.isServerDown();
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  isEffectiveLocalMode() {
+    return this.isLocalStorageMode() || this.isAutoLocalMode();
+  }
+
+  isEffectiveLocalPrintMode() {
+    return this.isLocalPrintMode() || this.isAutoLocalMode();
+  }
+
   syncGlobalEventLocalFlag() {
     this.updateOfflineGalleryBadge();
   }
@@ -258,8 +286,31 @@ class MingleBoothEngine {
   async fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const isServerApi = typeof url === 'string' && url.startsWith('/api/');
     try {
-      return await fetch(url, { ...options, signal: ctrl.signal });
+      const res = await fetch(url, { ...options, signal: ctrl.signal });
+      if (isServerApi && window.pbOfflineStore) {
+        const isFallback = typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(res);
+        if (isFallback || res.status >= 500 || res.status === 408) {
+          if (typeof window.pbOfflineStore.reportServerFailure === 'function') {
+            window.pbOfflineStore.reportServerFailure(
+              isFallback ? 'Server tidak terjangkau (fallback SW)' : `Server membalas HTTP ${res.status}`
+            );
+          }
+        } else if (res.ok && typeof window.pbOfflineStore.reportServerHealthy === 'function') {
+          window.pbOfflineStore.reportServerHealthy({ silent: true, triggerSync: false });
+        }
+      }
+      return res;
+    } catch (err) {
+      if (isServerApi && navigator.onLine !== false && window.pbOfflineStore && typeof window.pbOfflineStore.reportServerFailure === 'function') {
+        const msg = (err && err.name === 'AbortError')
+          ? 'Server lambat / tidak merespons'
+          : ((err && err.message) || 'Gagal terhubung ke server');
+        window.pbOfflineStore.reportServerFailure(msg);
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -323,15 +374,18 @@ class MingleBoothEngine {
 
     window.addEventListener('online', () => {
       this.updateOfflineGalleryBadge();
-      setTimeout(() => this.replenishGuestPassPool(20).catch(() => {}), 800);
+      if (!this.isAutoLocalMode()) {
+        setTimeout(() => this.replenishGuestPassPool(20).catch(() => {}), 800);
+      }
     });
     window.addEventListener('offline', () => {
       this.updateOfflineGalleryBadge();
+      this.showToast('⚡ Internet terputus — otomatis masuk Mode Lokal! Foto & cetak tetap berjalan langsung.', '⚡', 4000);
     });
     window.addEventListener('storage', (ev) => {
       if (ev.key === 'pb_kiosk_local_mode' || ev.key === 'pb_kiosk_local_print') {
         this.updateOfflineGalleryBadge();
-        if (ev.key === 'pb_kiosk_local_mode' && ev.newValue !== 'true' && navigator.onLine !== false && window.pbOfflineStore) {
+        if (ev.key === 'pb_kiosk_local_mode' && ev.newValue !== 'true' && !this.isAutoLocalMode() && window.pbOfflineStore) {
           window.pbOfflineStore.syncAllPending();
         }
       }
@@ -343,7 +397,7 @@ class MingleBoothEngine {
         ch.onmessage = (msg) => {
           this.updateOfflineGalleryBadge();
           const turnedOffStorage = msg && msg.data && (msg.data.localStorageOnly === false || msg.data.localPrintMode === false);
-          if (turnedOffStorage && !this.isLocalStorageMode() && navigator.onLine !== false && window.pbOfflineStore) {
+          if (turnedOffStorage && !this.isEffectiveLocalMode() && window.pbOfflineStore) {
             window.pbOfflineStore.syncAllPending();
           }
         };
@@ -352,14 +406,26 @@ class MingleBoothEngine {
     if (window.pbOfflineStore && typeof window.pbOfflineStore.subscribe === 'function') {
       window.pbOfflineStore.subscribe(() => {
         this.updateOfflineGalleryBadge();
-        if (navigator.onLine !== false) {
+        if (!this.isAutoLocalMode()) {
           this.replenishGuestPassPool(20).catch(() => {});
         }
       });
     }
+    if (window.pbOfflineStore && typeof window.pbOfflineStore.subscribeConnectivity === 'function') {
+      let prevAutoLocal = this.isAutoLocalMode();
+      window.pbOfflineStore.subscribeConnectivity((status) => {
+        this.updateOfflineGalleryBadge();
+        const nowAutoLocal = Boolean(status && status.autoLocalMode);
+        if (prevAutoLocal && !nowAutoLocal) {
+          Promise.allSettled([this.fetchEventConfig(), this.fetchTemplates()]).then(() => this.renderFramesGrid()).catch(() => {});
+          this.replenishGuestPassPool(20).catch(() => {});
+        }
+        prevAutoLocal = nowAutoLocal;
+      });
+    }
     this._poolRefillTimerId = setInterval(() => {
       if (document.hidden) return;
-      if (navigator.onLine !== false) {
+      if (!this.isAutoLocalMode()) {
         this.replenishGuestPassPool(20).catch(() => {});
       }
       this.updateOfflineGalleryBadge();
@@ -374,24 +440,34 @@ class MingleBoothEngine {
       }
     } catch (e) {}
     const isOnline = navigator.onLine !== false;
+    const isServerDown = this.isServerDownMode();
+    const isAutoLocal = !isOnline || isServerDown;
     const isLocal = this.isLocalStorageMode();
     const isLocalPrintOnly = this.isLocalPrintMode() && !isLocal;
     let label;
-    if (isLocal) {
+    if (!isOnline) {
+      label = count > 0 ? `⚡ Mode Lokal (${count}) · 📂 Galeri` : '⚡ Mode Lokal · Tanpa Internet';
+    } else if (isServerDown) {
+      label = count > 0 ? `🔴 Mode Lokal (${count}) · 📂 Galeri` : '🔴 Mode Lokal · Server Down';
+    } else if (isLocal) {
       label = count > 0 ? `📦 Tahan Upload (${count}) · 📂 Galeri` : '📦 Tahan Upload · 📂 Galeri';
     } else if (count > 0) {
-      label = isOnline ? `🔄 Mengirim (${count}) · 📂 Galeri` : `📦 Belum Terkirim (${count})`;
+      label = `🔄 Mengirim (${count}) · 📂 Galeri`;
     } else if (isLocalPrintOnly) {
       label = '🖨️ Cetak Lokal · 📂 Antrean';
     } else {
-      label = isOnline ? '📂 Antrean Offline' : '⚡ Offline · 📂 Antrean';
+      label = '📂 Antrean Offline';
     }
 
     for (const id of ['btnMingleOfflineGallery', 'btnMingleWelcomeOfflineGallery']) {
       const btn = document.getElementById(id);
       if (!btn) continue;
       btn.textContent = label;
-      if (isLocal) {
+      if (isAutoLocal) {
+        btn.style.borderColor = '#E6786B';
+        btn.style.background = '#FFF0EC';
+        btn.style.color = '#B93829';
+      } else if (isLocal) {
         btn.style.borderColor = '#D4A754';
         btn.style.background = '#FFF8E6';
         btn.style.color = '#7A5210';
@@ -400,9 +476,9 @@ class MingleBoothEngine {
         btn.style.background = 'rgba(95, 143, 138, 0.12)';
         btn.style.color = '#1F5B56';
       } else {
-        btn.style.borderColor = count > 0 ? (isOnline ? '#5F8F8A' : '#E6786B') : '';
-        btn.style.background = count > 0 ? (isOnline ? 'rgba(95, 143, 138, 0.16)' : '#FFF0EC') : '';
-        btn.style.color = count > 0 ? (isOnline ? '#1F5B56' : '#B93829') : '';
+        btn.style.borderColor = count > 0 ? '#5F8F8A' : '';
+        btn.style.background = count > 0 ? 'rgba(95, 143, 138, 0.16)' : '';
+        btn.style.color = count > 0 ? '#1F5B56' : '';
       }
     }
   }
@@ -485,59 +561,73 @@ class MingleBoothEngine {
         this.eventId = paramEventId;
       } else if (lockedEventId) {
         this.eventId = lockedEventId;
-      } else {
-        try {
+      }
+
+      if (!this.isAutoLocalMode()) {
+        if (!paramEventId && !lockedEventId) {
+          try {
+            const curRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+            const isCurFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+              && window.pbOfflineStore.isOfflineFallbackResponse(curRes);
+            if (curRes.ok && !isCurFallback) {
+              const curData = await curRes.json();
+              if (curData && curData.activeEventId && !curData.offline && !curData._offlineFallback) {
+                this.eventId = curData.activeEventId;
+                try { localStorage.setItem('pb_active_event_id', this.eventId); } catch (e) {}
+              }
+            }
+          } catch (err) {}
+        }
+
+        let evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+        if (evRes.status === 404 && lockedEventId && !paramEventId) {
+          try {
+            localStorage.removeItem('pb_device_locked_event_id');
+            localStorage.removeItem('pb_device_locked_event_name');
+          } catch (e) {}
           const curRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
           if (curRes.ok) {
             const curData = await curRes.json();
-            if (curData && curData.activeEventId) {
+            if (curData && curData.activeEventId && !curData._offlineFallback) {
               this.eventId = curData.activeEventId;
-              try { localStorage.setItem('pb_active_event_id', this.eventId); } catch (e) {}
+              evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
             }
           }
-        } catch (err) {}
-      }
-
-      let evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
-      if (evRes.status === 404 && lockedEventId && !paramEventId) {
-        try {
-          localStorage.removeItem('pb_device_locked_event_id');
-          localStorage.removeItem('pb_device_locked_event_name');
-        } catch (e) {}
-        const curRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
-        if (curRes.ok) {
-          const curData = await curRes.json();
-          if (curData && curData.activeEventId) {
-            this.eventId = curData.activeEventId;
-            evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
-          }
         }
-      }
-      if (evRes.ok) {
-        const ev = await evRes.json();
-        if (ev && !ev.offline) {
-          this.tenantId = ev.tenant_id || this.tenantId;
-          this.eventName = ev.name || null;
-          if (this.eventName && lockedEventId && this.eventId === lockedEventId) {
-            try { localStorage.setItem('pb_device_locked_event_name', this.eventName); } catch (e) {}
+        const isEvFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(evRes);
+        if (evRes.ok && !isEvFallback) {
+          const ev = await evRes.json();
+          if (ev && !ev.offline && !ev._offlineFallback && ev.id) {
+            this.tenantId = ev.tenant_id || this.tenantId;
+            this.eventName = ev.name || null;
+            if (this.eventName && lockedEventId && this.eventId === lockedEventId) {
+              try { localStorage.setItem('pb_device_locked_event_name', this.eventName); } catch (e) {}
+            }
+            this.eventConfig = ev.config || {};
+            if (this.eventConfig.shotsCount) {
+              this.eventShotsCount = parseInt(this.eventConfig.shotsCount, 10) || 1;
+            }
+            if (window.pbOfflineStore) {
+              window.pbOfflineStore.cacheConfig('event_' + this.eventId, ev);
+            }
+            const bgUrl = this.eventConfig?.kioskBackground?.url;
+            if (bgUrl && (!this.eventConfig.kioskBackground.type || this.eventConfig.kioskBackground.type === 'image')) {
+              if (window.pbOfflineStore && typeof window.pbOfflineStore.precacheAssets === 'function') {
+                window.pbOfflineStore.precacheAssets([bgUrl]);
+              } else {
+                const bgWarm = new Image();
+                bgWarm.src = bgUrl;
+              }
+            }
+            if (titleEl) titleEl.innerText = `Event: ${ev.name || 'Aktif'}`;
+            this.applyEventPresentation(ev.name);
+            this.syncDeviceEventLockUI();
+            if (!this.isAutoLocalMode()) {
+              this.replenishGuestPassPool(20).catch(() => {});
+            }
+            return;
           }
-          this.eventConfig = ev.config || {};
-          if (this.eventConfig.shotsCount) {
-            this.eventShotsCount = parseInt(this.eventConfig.shotsCount, 10) || 1;
-          }
-          if (window.pbOfflineStore) {
-            window.pbOfflineStore.cacheConfig('event_' + this.eventId, ev);
-          }
-          const bgUrl = this.eventConfig?.kioskBackground?.url;
-          if (bgUrl && (!this.eventConfig.kioskBackground.type || this.eventConfig.kioskBackground.type === 'image')) {
-            const bgWarm = new Image();
-            bgWarm.src = bgUrl;
-          }
-          if (titleEl) titleEl.innerText = `Event: ${ev.name || 'Aktif'}`;
-          this.applyEventPresentation(ev.name);
-          this.syncDeviceEventLockUI();
-          this.replenishGuestPassPool(20).catch(() => {});
-          return;
         }
       }
     } catch (e) {}
@@ -697,36 +787,42 @@ class MingleBoothEngine {
   }
 
   async fetchTemplates() {
-    try {
-      const [mingleRes, allRes] = await Promise.all([
-        this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}&booth=mingle`, { cache: 'no-store' }, 2500),
-        this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}`, { cache: 'no-store' }, 2500)
-      ]);
-      if (mingleRes.ok) {
-        const mingleList = await mingleRes.json();
-        if (Array.isArray(mingleList)) {
-          this.templates = mingleList;
-          if (window.pbOfflineStore) {
-            window.pbOfflineStore.cacheConfig('mingle_templates_' + this.eventId, this.templates);
+    if (!this.isAutoLocalMode()) {
+      try {
+        const [mingleRes, allRes] = await Promise.all([
+          this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}&booth=mingle`, { cache: 'no-store' }, 2500),
+          this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}`, { cache: 'no-store' }, 2500)
+        ]);
+        const isMingleFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(mingleRes);
+        const isAllFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+          && window.pbOfflineStore.isOfflineFallbackResponse(allRes);
+        if (mingleRes.ok && !isMingleFallback) {
+          const mingleList = await mingleRes.json();
+          if (Array.isArray(mingleList)) {
+            this.templates = mingleList;
+            if (window.pbOfflineStore && mingleList.length > 0) {
+              window.pbOfflineStore.cacheConfig('mingle_templates_' + this.eventId, this.templates);
+            }
           }
         }
-      }
-      if (allRes.ok) {
-        const allList = await allRes.json();
-        if (Array.isArray(allList)) {
-          this.allTemplates = allList.filter(t => (t.slots && t.slots.length <= 1) || t.orientation !== 'strip');
-          if (window.pbOfflineStore) {
-            window.pbOfflineStore.cacheConfig('mingle_all_templates_' + this.eventId, this.allTemplates);
+        if (allRes.ok && !isAllFallback) {
+          const allList = await allRes.json();
+          if (Array.isArray(allList)) {
+            this.allTemplates = allList.filter(t => (t.slots && t.slots.length <= 1) || t.orientation !== 'strip');
+            if (window.pbOfflineStore && this.allTemplates.length > 0) {
+              window.pbOfflineStore.cacheConfig('mingle_all_templates_' + this.eventId, this.allTemplates);
+            }
           }
         }
+        if (this.selectedTemplate && this.selectedTemplate.id) {
+          const freshSelected = (this.allTemplates || []).find(t => t.id === this.selectedTemplate.id)
+            || (this.templates || []).find(t => t.id === this.selectedTemplate.id);
+          if (freshSelected) this.selectedTemplate = freshSelected;
+        }
+      } catch (e) {
+        console.warn('Mingle template fetch fallback:', e);
       }
-      if (this.selectedTemplate && this.selectedTemplate.id) {
-        const freshSelected = (this.allTemplates || []).find(t => t.id === this.selectedTemplate.id)
-          || (this.templates || []).find(t => t.id === this.selectedTemplate.id);
-        if (freshSelected) this.selectedTemplate = freshSelected;
-      }
-    } catch (e) {
-      console.warn('Mingle template fetch fallback:', e);
     }
 
     if ((!this.templates || this.templates.length === 0) && window.pbOfflineStore) {
@@ -743,12 +839,18 @@ class MingleBoothEngine {
     }
 
     // Pre-warm image URLs into browser/SW cache while signal is available
-    [...(this.templates || []), ...(this.allTemplates || [])].forEach(t => {
-      if (t && t.image_storage_key && !String(t.image_storage_key).startsWith('data:')) {
+    const allTplUrls = [...(this.templates || []), ...(this.allTemplates || [])]
+      .map(t => t && t.image_storage_key)
+      .filter(u => u && !String(u).startsWith('data:'));
+    if (window.pbOfflineStore && typeof window.pbOfflineStore.precacheAssets === 'function') {
+      window.pbOfflineStore.precacheAssets(allTplUrls);
+    } else {
+      allTplUrls.forEach(src => {
         const preImg = new Image();
-        preImg.src = t.image_storage_key;
-      }
-    });
+        preImg.crossOrigin = 'anonymous';
+        preImg.src = src;
+      });
+    }
 
     if ((!this.templates || this.templates.length === 0) && (!this.allTemplates || this.allTemplates.length === 0)) {
       this.allTemplates = [{
@@ -2842,8 +2944,9 @@ class MingleBoothEngine {
     const qrHint = document.getElementById('mingleQrTapHint');
     const linkEl = document.getElementById('mingleGalleryLink');
     const statusEl = document.getElementById('mingleSyncStatus');
-    const isLocalMode = this.isLocalDirectMode();
-    const canTryNetwork = !isLocalMode && navigator.onLine !== false;
+    const isLocalMode = this.isEffectiveLocalMode();
+    const isServerDown = this.isServerDownMode();
+    const canTryNetwork = !isLocalMode;
 
     const snapToken = this._activeSessionToken || 0;
     const isStillCurrent = () => (this._activeSessionToken || 0) === snapToken;
@@ -2869,7 +2972,11 @@ class MingleBoothEngine {
         qrPh.style.display = 'block';
         qrPh.innerText = canTryNetwork
           ? 'Membuat QR Code Galeri...'
-          : (isLocalMode ? '🔌 Mode Lokal Aktif — Foto disimpan di perangkat' : '⚡ Offline — Foto disimpan lokal, QR siap setelah ada WiFi');
+          : (isServerDown
+            ? '🔴 Mode Lokal Otomatis (Server Down) — Foto disimpan & siap cetak langsung'
+            : (this.isLocalDirectMode()
+              ? '🔌 Mode Lokal Aktif — Foto disimpan di perangkat'
+              : '⚡ Mode Lokal Otomatis (Offline) — Foto disimpan & siap cetak langsung'));
       }
       if (statusEl) {
         statusEl.innerText = canTryNetwork
@@ -2877,12 +2984,12 @@ class MingleBoothEngine {
           : '⚡ Menyimpan foto di penyimpanan lokal perangkat...';
       }
 
-      if (isLocalMode || navigator.onLine === false) {
+      if (isLocalMode) {
         const cachedPass = this.popGuestPassFromPool();
         if (cachedPass) snap.guestPass = cachedPass;
       }
 
-      if (!snap.guestPass && navigator.onLine !== false) {
+      if (!snap.guestPass && canTryNetwork) {
         try {
           const passRes = await this.fetchWithTimeout('/api/guest-passes/issue', {
             method: 'POST',
@@ -2921,7 +3028,7 @@ class MingleBoothEngine {
       }
     }
 
-    if (!snap.sessionId && canTryNetwork) {
+    if (!snap.sessionId && !this.isEffectiveLocalMode()) {
       try {
         const modeVal = snap.filesOnlyMode ? 'files_only' : (snap.photos.length > 1 ? 'multi' : 'single');
         const sessRes = await this.fetchWithTimeout('/api/kiosk/sessions', {
@@ -3000,7 +3107,7 @@ class MingleBoothEngine {
       ? (overrideSnap.templateName || (this.selectedTemplate && this.selectedTemplate.id === overrideSnap.templateId ? this.selectedTemplate.name : null))
       : (this.selectedTemplate ? this.selectedTemplate.name : null);
 
-    if (!navigator.onLine || this.isLocalDirectMode()) {
+    if (this.isEffectiveLocalMode()) {
       await this.saveMingleOfflineSession(finalBlob, {
         sessionId: snapSessionId,
         tenantId: snapTenantId,
@@ -3013,7 +3120,7 @@ class MingleBoothEngine {
         modeVal,
         filterKey: snapFilter,
         filterIntensity: snapFilterIntensity,
-        printRequested: completedLocally ? Boolean(printRequested) : (!this.isLocalPrintMode() && Boolean(printRequested)),
+        printRequested: completedLocally ? Boolean(printRequested) : (!this.isEffectiveLocalPrintMode() && Boolean(printRequested)),
         printCopies,
         printPaperSize: printPaperSize || null,
         paperConfirmed,
@@ -3024,15 +3131,20 @@ class MingleBoothEngine {
         preservePrintFlags: !printRequested
       }).catch(() => {});
       if (this.sessionId === snapSessionId) {
+        const isServerDown = this.isServerDownMode();
         if (statusEl) {
-          statusEl.innerText = this.isLocalDirectMode()
-            ? `🔌 Mode Lokal: ${totalPhotos} foto aman tersimpan di perangkat.`
-            : `⚡ Disimpan offline (${totalPhotos} foto) — otomatis terkirim saat WiFi tersambung!`;
+          statusEl.innerText = isServerDown
+            ? `🔴 Mode Lokal Otomatis (Server Down): ${totalPhotos} foto aman tersimpan & siap cetak langsung!`
+            : (this.isLocalDirectMode()
+              ? `🔌 Mode Lokal: ${totalPhotos} foto aman tersimpan di perangkat.`
+              : `⚡ Mode Lokal Otomatis (Offline): ${totalPhotos} foto aman tersimpan & otomatis terkirim saat WiFi aktif!`);
         }
         if (!this.guestPass && qrPh) {
-          qrPh.innerText = this.isLocalDirectMode()
-            ? '🔌 Mode Lokal Aktif — Foto disimpan di perangkat'
-            : '⚡ Offline — QR & galeri tersedia setelah WiFi tersambung';
+          qrPh.innerText = isServerDown
+            ? '🔴 Server Down — foto tersimpan lokal & otomatis naik saat server pulih'
+            : (this.isLocalDirectMode()
+              ? '🔌 Mode Lokal Aktif — Foto disimpan di perangkat'
+              : '⚡ Offline — QR & galeri tersedia setelah WiFi tersambung');
         }
       }
       return { offlineSaved: true };
@@ -3164,14 +3276,16 @@ class MingleBoothEngine {
         printCopies,
         printPaperSize: printPaperSize || null,
         paperConfirmed,
+        completedLocally,
+        printerName: localPrinterName,
         ...(reqOrderPaper !== undefined ? { requestedPrintPaper: reqOrderPaper } : {}),
         ...(reqOrderCopies !== undefined ? { requestedPrintCopies: reqOrderCopies } : {}),
         preservePrintFlags: !printRequested
       }).catch(() => {});
       if (this.sessionId === snapSessionId) {
-        if (statusEl) statusEl.innerText = `⚡ Sinyal lambat/terputus — ${totalPhotos} foto aman tersimpan di tablet & otomatis terkirim!`;
+        if (statusEl) statusEl.innerText = `⚡ Mode Lokal Otomatis — ${totalPhotos} foto aman tersimpan di perangkat & otomatis terkirim saat server pulih!`;
         if (!this.guestPass && qrPh) {
-          qrPh.innerText = '⚡ Sinyal lemah — foto aman tersimpan di tablet';
+          qrPh.innerText = '⚡ Server tidak terjangkau — foto aman tersimpan lokal';
         }
       }
       return { offlineSaved: true };
@@ -3184,7 +3298,7 @@ class MingleBoothEngine {
    */
   precompileAndCacheArTarget(sessionId, finalBlob) {
     try {
-      if (!sessionId || !finalBlob || !navigator.onLine || this.isLocalDirectMode()) return;
+      if (!sessionId || !finalBlob || this.isEffectiveLocalMode()) return;
       if (!window.MafazaArLivingPrint || typeof window.MafazaArLivingPrint.compileTargetFromImageSource !== 'function') return;
       if (this._arPrecompilingSessionId === sessionId) return;
       this._arPrecompilingSessionId = sessionId;
@@ -3236,9 +3350,11 @@ class MingleBoothEngine {
     if (readyCheck) readyCheck.checked = false;
     const confirmBtn = document.getElementById('minglePrintModalConfirmBtn');
     if (confirmBtn) {
-      confirmBtn.innerText = this.isLocalPrintMode()
-        ? (this.isLocalStorageMode() ? '⚡ Cetak Langsung (Mode Lokal)' : '⚡ Cetak Langsung (QR Tetap Server)')
-        : '🚀 Kirim Cetak ke Server';
+      confirmBtn.innerText = this.isAutoLocalMode()
+        ? '⚡ Cetak Langsung (Mode Lokal Otomatis)'
+        : (this.isLocalPrintMode()
+          ? (this.isLocalStorageMode() ? '⚡ Cetak Langsung (Mode Lokal)' : '⚡ Cetak Langsung (QR Tetap Server)')
+          : '🚀 Kirim Cetak ke Server');
     }
     modal.style.display = 'flex';
   }
@@ -3353,7 +3469,7 @@ class MingleBoothEngine {
       if (cachedPass) this.guestPass = cachedPass;
     }
 
-    if (!this.guestPass && navigator.onLine !== false) {
+    if (!this.guestPass && !this.isEffectiveLocalMode()) {
       try {
         const res = await this.fetchWithTimeout('/api/guest-passes/issue', {
           method: 'POST',
@@ -3370,7 +3486,7 @@ class MingleBoothEngine {
       } catch (e) {}
     }
 
-    if (this.guestPass && !this.guestPass.qrDataUrl && navigator.onLine !== false) {
+    if (this.guestPass && !this.guestPass.qrDataUrl && !this.isAutoLocalMode()) {
       const token = this.guestPass.token || this.guestPass.token_plain;
       if (token) {
         try {
@@ -3529,7 +3645,7 @@ class MingleBoothEngine {
       this.openPrintOptionsModal();
       return;
     }
-    if (this.isLocalPrintMode()) {
+    if (this.isEffectiveLocalPrintMode()) {
       const localInfo = await this.printFromModalViaDevice();
       await this.syncFinalImageOnly(false, true, {
         ...printOpts,
@@ -3538,8 +3654,11 @@ class MingleBoothEngine {
         printerName: (localInfo && localInfo.printerName) || 'Printer Laptop'
       });
       this._sessionPrintDispatched = true;
-      const serverNote = !this.isLocalStorageMode() && navigator.onLine !== false ? ' & QR tersimpan di server' : ' & disimpan lokal';
-      this.showToast(`⚡ ${printOpts.copies || 1}× ${printOpts.paperLabel || '4R'} dicetak langsung${serverNote}!`, '🖨️', 2800);
+      const isAutoLocal = this.isAutoLocalMode();
+      const serverNote = isAutoLocal
+        ? (this.isServerDownMode() ? ' (Mode Lokal Otomatis • Server Down)' : ' (Mode Lokal Otomatis • Offline)')
+        : (!this.isLocalStorageMode() ? ' & QR tersimpan di server' : ' & disimpan lokal');
+      this.showToast(`⚡ ${printOpts.copies || 1}× ${printOpts.paperLabel || '4R'} dicetak langsung${serverNote}!`, '🖨️', 3200);
       return;
     }
     const resData = await this.syncFinalImageOnly(false, true, printOpts);
@@ -3553,11 +3672,17 @@ class MingleBoothEngine {
     } else if (job) {
       this._sessionPrintDispatched = true;
       this.showToast(`✅ Antrean ${printOpts.paperLabel || '4R'} (${printOpts.copies}×) dikirim ke Server Admin!`, '🖨️', 3000);
-    } else if (resData && resData.offlineSaved) {
-      this._sessionPrintDispatched = true;
-      this.showToast(`⚡ WiFi terputus: Foto & antrean cetak (${printOpts.copies}×) disimpan lokal & dikirim otomatis saat ada WiFi!`, '⚡', 3500);
     } else {
-      this.showToast('⚠️ Gagal mengirim ke server.', '⚠️', 2600);
+      // Failover OTOMATIS saat server down / jaringan putus di tengah klik Cetak -> langsung cetak lokal agar tamu tetap terima cetakan!
+      const localInfo = await this.printFromModalViaDevice();
+      await this.syncFinalImageOnly(false, true, {
+        ...printOpts,
+        completedLocally: true,
+        paperConfirmed: true,
+        printerName: (localInfo && localInfo.printerName) || 'Printer Laptop'
+      });
+      this._sessionPrintDispatched = true;
+      this.showToast(`⚡ Server/Internet terganggu — ${printOpts.copies || 1}× ${printOpts.paperLabel || '4R'} otomatis dicetak lokal & disimpan!`, '🖨️', 3800);
     }
   }
 
@@ -3755,8 +3880,8 @@ class MingleBoothEngine {
       }).catch(() => null);
     }
 
-    const isLocalMode = this.isLocalDirectMode();
-    if (!isLocalMode && navigator.onLine !== false) {
+    const isLocalMode = this.isEffectiveLocalMode();
+    if (!isLocalMode) {
       try {
         const fd = new FormData();
         fd.append('printRequested', 'false');

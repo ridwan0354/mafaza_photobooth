@@ -14,6 +14,8 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.hardware.camera2.CameraManager;
 import android.hardware.usb.UsbManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -32,7 +34,9 @@ import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -56,6 +60,7 @@ public class MainActivity extends Activity {
     private TextView usbBadgeView;
     private TextView modeSwitchBtn;
     private volatile boolean isCurrentlyMinglePage = false;
+    private volatile boolean triedCacheFallback = false;
     private CanonUsbPtpEngine canonEngine;
     private LocalCanonHttpServer localHttpServer;
     private CameraManager cameraManager;
@@ -211,7 +216,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setCacheMode(isNetworkConnected() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
 
         // Allow HTTPS page (mafaza.galipatsistem.com) to fetch HTTP localhost bridge (http://127.0.0.1:19898)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -254,16 +259,55 @@ public class MainActivity extends Activity {
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                triedCacheFallback = false;
                 return false;
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (isNetworkConnected()) {
+                    view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+                }
                 injectAndroidKioskBridge(view);
                 updateModeSwitchButton(url);
             }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame() && !triedCacheFallback) {
+                    triedCacheFallback = true;
+                    String failingUrl = request.getUrl() != null ? request.getUrl().toString() : getSavedKioskUrl();
+                    view.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                    view.loadUrl(failingUrl);
+                    return;
+                }
+                super.onReceivedError(view, request, error);
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                if (request != null && request.isForMainFrame() && errorResponse != null && errorResponse.getStatusCode() >= 500 && !triedCacheFallback) {
+                    triedCacheFallback = true;
+                    String failingUrl = request.getUrl() != null ? request.getUrl().toString() : getSavedKioskUrl();
+                    view.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                    view.loadUrl(failingUrl);
+                    return;
+                }
+                super.onReceivedHttpError(view, request, errorResponse);
+            }
         });
+    }
+
+    private boolean isNetworkConnected() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            NetworkInfo info = cm.getActiveNetworkInfo();
+            return info != null && info.isConnected();
+        } catch (Throwable ignored) {
+            return true;
+        }
     }
 
     /**

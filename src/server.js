@@ -66,16 +66,19 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 
   const verified = token ? verifyToken(token) : null;
   if (!verified) {
+    res.setHeader('X-Mafaza-Page', 'admin-login');
     return res.sendFile(path.join(publicDir, 'admin-login.html'));
   }
 
   // Jika link admin khusus event (?event=...) dibuka saat sesi terkunci ke event lain, minta login ulang untuk event tersebut
   if (verified.scopedEventId) {
     if (requestedEventId && verified.scopedEventId !== requestedEventId) {
+      res.setHeader('X-Mafaza-Page', 'admin-login');
       return res.sendFile(path.join(publicDir, 'admin-login.html'));
     }
     const evExists = db.prepare('SELECT id FROM events WHERE id = ?').get(verified.scopedEventId);
     if (!evExists) {
+      res.setHeader('X-Mafaza-Page', 'admin-login');
       return res.sendFile(path.join(publicDir, 'admin-login.html'));
     }
   }
@@ -87,6 +90,7 @@ app.get(['/admin', '/admin.html'], (req, res) => {
     `pb_admin_auth=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureAttr}`,
     `pb_token=${encodeURIComponent(token)}; Path=/; SameSite=Lax; Max-Age=2592000${secureAttr}`
   ]);
+  res.setHeader('X-Mafaza-Page', 'admin');
 
   res.sendFile(path.join(publicDir, 'admin.html'));
 });

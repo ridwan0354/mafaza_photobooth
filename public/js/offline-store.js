@@ -266,6 +266,71 @@
       });
     },
 
+    _serverReachable: true,
+    _lastServerDownAt: 0,
+    _lastServerError: '',
+    _healthCheckPromise: null,
+    _connectivityChannel: null,
+    connectivityListeners: [],
+
+    _readPersistedServerDownState() {
+      try {
+        if (typeof sessionStorage === 'undefined') return false;
+        const ts = parseInt(sessionStorage.getItem('pb_server_down_ts') || '0', 10);
+        if (ts > 0 && (Date.now() - ts) < 60000) {
+          this._serverReachable = false;
+          this._lastServerDownAt = ts;
+          this._lastServerError = sessionStorage.getItem('pb_server_down_reason') || 'Server tidak terjangkau';
+          return true;
+        }
+        sessionStorage.removeItem('pb_server_down_ts');
+        sessionStorage.removeItem('pb_server_down_reason');
+      } catch (e) {}
+      return false;
+    },
+
+    _notifySwServerStatus(reachable) {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({
+            type: 'MAFAZA_SERVER_STATUS',
+            reachable: Boolean(reachable),
+            ttlMs: 15000
+          });
+        }
+      } catch (e) {}
+    },
+
+    _broadcastConnectivity(reachable, reason = '') {
+      try {
+        if (typeof BroadcastChannel === 'function') {
+          const ch = new BroadcastChannel('pb_kiosk_mode');
+          ch.postMessage({
+            type: 'connectivity',
+            serverReachable: Boolean(reachable),
+            reason: String(reason || '')
+          });
+          ch.close();
+        }
+      } catch (e) {}
+    },
+
+    isInternetOffline() {
+      try {
+        return typeof navigator !== 'undefined' && navigator.onLine === false;
+      } catch (e) {
+        return false;
+      }
+    },
+
+    isServerDown() {
+      return !this.isInternetOffline() && this._serverReachable === false;
+    },
+
+    isAutoLocalMode() {
+      return this.isInternetOffline() || this.isServerDown();
+    },
+
     isLocalDirectMode() {
       try {
         return localStorage.getItem('pb_kiosk_local_mode') === 'true';
@@ -280,6 +345,176 @@
       return false;
     },
 
+    isEffectiveLocalMode() {
+      return this.isLocalDirectMode() || this.isAutoLocalMode();
+    },
+
+    isEffectiveLocalPrintMode() {
+      return this.isLocalPrintOnlyMode() || this.isLocalDirectMode() || this.isAutoLocalMode();
+    },
+
+    isServerHttpFailureStatus(status) {
+      const code = Number(status) || 0;
+      return code >= 500 || code === 408;
+    },
+
+    isOfflineFallbackResponse(res) {
+      try {
+        return Boolean(res && res.headers && typeof res.headers.get === 'function' && res.headers.get('X-Mafaza-Offline-Fallback') === '1');
+      } catch (e) {
+        return false;
+      }
+    },
+
+    getConnectivityStatus() {
+      const internetOffline = this.isInternetOffline();
+      const serverDown = !internetOffline && this._serverReachable === false;
+      const autoLocalMode = internetOffline || serverDown;
+      const manualLocalStorage = this.isLocalDirectMode();
+      const manualLocalPrint = this.isLocalPrintOnlyMode();
+      return {
+        online: !internetOffline,
+        internetOffline,
+        serverReachable: !internetOffline && this._serverReachable !== false,
+        serverDown,
+        autoLocalMode,
+        manualLocalStorage,
+        manualLocalPrint,
+        effectiveLocalMode: manualLocalStorage || autoLocalMode,
+        effectiveLocalPrint: manualLocalPrint || manualLocalStorage || autoLocalMode,
+        reason: internetOffline
+          ? 'Internet terputus'
+          : (serverDown ? (this._lastServerError || 'Server tidak terjangkau') : '')
+      };
+    },
+
+    subscribeConnectivity(cb) {
+      if (typeof cb === 'function') this.connectivityListeners.push(cb);
+    },
+
+    _emitConnectivityChange() {
+      const status = this.getConnectivityStatus();
+      this.connectivityListeners.forEach((cb) => {
+        try { cb(status); } catch (e) {}
+      });
+      this.notifyChange();
+    },
+
+    reportServerFailure(reason = 'Server tidak terjangkau', { silent = false, fromBroadcast = false } = {}) {
+      if (this.isInternetOffline()) {
+        this._emitConnectivityChange();
+        return;
+      }
+      const wasReachable = this._serverReachable !== false;
+      this._serverReachable = false;
+      this._lastServerDownAt = Date.now();
+      this._lastServerError = String(reason || 'Server tidak terjangkau');
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem('pb_server_down_ts', String(this._lastServerDownAt));
+          sessionStorage.setItem('pb_server_down_reason', this._lastServerError);
+        }
+      } catch (e) {}
+      this._notifySwServerStatus(false);
+      if (!fromBroadcast) {
+        this._broadcastConnectivity(false, this._lastServerError);
+      }
+      if (wasReachable) {
+        console.warn('🔴 [Mafaza Failover] Server tidak terjangkau — otomatis masuk Mode Lokal:', this._lastServerError);
+        if (!silent && typeof window !== 'undefined' && window.pbToast) {
+          window.pbToast('⚡ Server tidak terjangkau — otomatis masuk Mode Lokal! Foto & cetak tetap berjalan langsung.', 'warn', 5000);
+        }
+      }
+      this._emitConnectivityChange();
+    },
+
+    reportServerHealthy({ silent = false, fromBroadcast = false, triggerSync = true } = {}) {
+      const wasDown = this._serverReachable === false;
+      this._serverReachable = true;
+      this._lastServerDownAt = 0;
+      this._lastServerError = '';
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem('pb_server_down_ts');
+          sessionStorage.removeItem('pb_server_down_reason');
+        }
+      } catch (e) {}
+      this._notifySwServerStatus(true);
+      if (wasDown) {
+        if (!fromBroadcast) {
+          this._broadcastConnectivity(true, '');
+        }
+        console.log('🟢 [Mafaza Failover] Server kembali normal — keluar dari Mode Lokal otomatis.');
+        if (!silent && typeof window !== 'undefined' && window.pbToast) {
+          window.pbToast(
+            this.isLocalDirectMode()
+              ? '🟢 Server kembali normal! (Mode Tahan Upload manual masih aktif)'
+              : '🟢 Server kembali normal! Foto lokal otomatis disinkronkan.',
+            'ok',
+            4500
+          );
+        }
+        this._emitConnectivityChange();
+        if (triggerSync && !this.isLocalDirectMode() && !this.isInternetOffline()) {
+          setTimeout(() => { this.syncAllPending().catch(() => {}); }, 600);
+        }
+      }
+    },
+
+    async checkServerHealth({ timeoutMs = 2500, silent = false } = {}) {
+      if (this.isInternetOffline()) return false;
+      if (this._healthCheckPromise) return this._healthCheckPromise;
+      this._healthCheckPromise = (async () => {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        try {
+          const res = await fetch(`/api/health?_t=${Date.now()}`, ctrl
+            ? { method: 'GET', cache: 'no-store', signal: ctrl.signal }
+            : { method: 'GET', cache: 'no-store' });
+          if (res && res.ok && !this.isOfflineFallbackResponse(res)) {
+            const data = await res.json().catch(() => null);
+            if (data && data.ok === true && !data.offline && !data._offlineFallback) {
+              this.reportServerHealthy({ silent });
+              return true;
+            }
+          }
+          const statusMsg = res ? `Server membalas HTTP ${res.status}` : 'Server tidak merespons';
+          this.reportServerFailure(statusMsg, { silent });
+          return false;
+        } catch (err) {
+          const msg = (err && err.name === 'AbortError')
+            ? 'Server lambat / waktu habis'
+            : ((err && err.message) || 'Server tidak terjangkau');
+          this.reportServerFailure(msg, { silent });
+          return false;
+        } finally {
+          if (timer) clearTimeout(timer);
+          this._healthCheckPromise = null;
+        }
+      })();
+      return this._healthCheckPromise;
+    },
+
+    precacheAssets(urls = []) {
+      const clean = (Array.isArray(urls) ? urls : [])
+        .filter((u) => typeof u === 'string' && u.trim() && !u.startsWith('data:') && !u.startsWith('blob:'));
+      if (clean.length === 0) return;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'MAFAZA_PRECACHE_URLS', urls: clean });
+        }
+      } catch (e) {}
+      if (typeof Image !== 'undefined') {
+        clean.forEach((src) => {
+          try {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.src = src;
+          } catch (e) {}
+        });
+      }
+    },
+
     async disableLocalModeAndSync() {
       try { localStorage.setItem('pb_kiosk_local_mode', 'false'); } catch (e) {}
       try {
@@ -290,7 +525,7 @@
         }
       } catch (e) {}
       this.notifyChange();
-      if (navigator.onLine) {
+      if (!this.isInternetOffline()) {
         await this.syncAllPending(null, { manual: true });
       }
       if (this._galleryOpen) {
@@ -529,9 +764,22 @@
       if (!opts?.manual && this.isLocalDirectMode()) {
         return;
       }
-      if (!navigator.onLine) {
+      if (this.isInternetOffline()) {
         console.log('📶 Masih offline, sinkronisasi ditunda...');
         return;
+      }
+      if (this.isServerDown()) {
+        if (!opts?.manual) {
+          // Saat server sedang down, jangan bombardir upload batch — biarkan health probe yang membangunkan saat pulih
+          return;
+        }
+        const recovered = await this.checkServerHealth({ timeoutMs: 3000, silent: true });
+        if (!recovered) {
+          if (typeof window !== 'undefined' && window.pbToast) {
+            window.pbToast('🔴 Server masih tidak terjangkau — foto tetap aman di perangkat & akan otomatis terkirim saat server pulih.', 'warn', 4500);
+          }
+          return;
+        }
       }
 
       const pending = await this.getPendingSessions();
@@ -541,6 +789,7 @@
       console.log(`🚀 Memulai sinkronisasi ${pending.length} sesi foto offline...`);
       let successCount = 0;
       let lastErrorMsg = '';
+      let abortedByServerDown = false;
 
       try {
         for (let i = 0; i < pending.length; i++) {
@@ -549,12 +798,14 @@
 
           try {
             const uploadRes = await this.uploadSession(item);
+            this.reportServerHealthy({ silent: true, triggerSync: false });
             this.recordSyncedSummary(item, uploadRes);
             await this.deleteSession(item.id);
             successCount++;
           } catch (err) {
             lastErrorMsg = this._formatUploadError(err);
             console.warn(`Gagal mengunggah sesi ${item.id}:`, err);
+            const isServerOutage = !err?.status || this.isServerHttpFailureStatus(err.status);
             const db = await openDB();
             await new Promise((res) => {
               const tx = db.transaction(STORE_SESSIONS, 'readwrite');
@@ -564,13 +815,24 @@
               tx.oncomplete = res;
               tx.onerror = res;
             });
+            if (isServerOutage) {
+              this.reportServerFailure(lastErrorMsg, { silent: Boolean(opts?.manual) });
+              abortedByServerDown = true;
+              break;
+            }
           }
         }
 
-        if (successCount > 0 && window.pbToast) {
+        if (successCount > 0 && typeof window !== 'undefined' && window.pbToast) {
           window.pbToast(`✅ Berhasil mengunggah ${successCount} sesi foto ke server!`, 'success', 4500);
-        } else if (opts?.manual && lastErrorMsg && window.pbToast) {
-          window.pbToast(`⚠️ Gagal kirim: ${lastErrorMsg}`, 'error', 4500);
+        } else if (opts?.manual && lastErrorMsg && typeof window !== 'undefined' && window.pbToast) {
+          window.pbToast(
+            abortedByServerDown
+              ? `🔴 Server sedang tidak terjangkau — foto tetap aman di perangkat (${lastErrorMsg})`
+              : `⚠️ Gagal kirim: ${lastErrorMsg}`,
+            'error',
+            4500
+          );
         }
       } finally {
         this.isSyncing = false;
@@ -581,11 +843,17 @@
     // 7b. Sinkronkan satu sesi offline secara aman menggunakan lock isSyncing yang sama
     async syncSingleSessionById(sessionId) {
       if (this.isSyncing) {
-        if (window.pbToast) window.pbToast('⏳ Sinkronisasi antrean lain sedang berjalan...', 'info', 2500);
+        if (typeof window !== 'undefined' && window.pbToast) window.pbToast('⏳ Sinkronisasi antrean lain sedang berjalan...', 'info', 2500);
         return { busy: true };
       }
-      if (!navigator.onLine) {
-        throw new Error('Perangkat masih offline');
+      if (this.isInternetOffline()) {
+        throw new Error('Perangkat masih offline (tanpa internet)');
+      }
+      if (this.isServerDown()) {
+        const recovered = await this.checkServerHealth({ timeoutMs: 3000, silent: true });
+        if (!recovered) {
+          throw new Error('Server sedang tidak terjangkau — foto tetap aman di perangkat');
+        }
       }
       this.isSyncing = true;
       let cur = null;
@@ -594,11 +862,15 @@
         cur = pending.find(x => x.id === sessionId);
         if (!cur) return { missing: true };
         const uploadRes = await this.uploadSession(cur);
+        this.reportServerHealthy({ silent: true, triggerSync: false });
         this.recordSyncedSummary(cur, uploadRes);
         await this.deleteSession(cur.id);
         return { success: true, uploadRes };
       } catch (err) {
         const friendlyMsg = this._formatUploadError(err);
+        if (!err?.status || this.isServerHttpFailureStatus(err.status)) {
+          this.reportServerFailure(friendlyMsg, { silent: true });
+        }
         if (cur) {
           try {
             const db = await openDB();
@@ -877,14 +1149,53 @@
       };
       document.getElementById('pbOfflineDetailPrintLocal').onclick = async () => {
         const imgSrc = s.finalImage || (caps[0] && caps[0].dataUrl);
-        if (!imgSrc || !window.pbPrintViaBrowser) return;
+        if (!imgSrc) return;
         let finalPrintUrl = imgSrc;
         if (s.finalImage && s.guestPassQrDataUrl) {
           try {
             finalPrintUrl = await this._composeOfflinePrintableWithQr(s, imgSrc);
           } catch (e) {}
         }
-        window.pbPrintViaBrowser({ imageUrl: finalPrintUrl || imgSrc, copies: s.printCopies || 1 });
+        const rawPaper = s.printPaperSize || '4x6';
+        const is5r = /^(5r|5x7)$/i.test(String(rawPaper));
+        const paperSize = is5r ? '5x7' : (rawPaper === '2x6' ? '2x6' : '4x6');
+        // Susun sheet 4R/5R borderless (termasuk 2-up untuk strip) jika canvas tersedia
+        if (typeof window.pbComposePrintableSheetDataUrl === 'function' && finalPrintUrl) {
+          try {
+            const imgEl = await new Promise((res) => {
+              const im = new Image();
+              im.onload = () => res(im.naturalWidth > 0 ? im : null);
+              im.onerror = () => res(null);
+              im.src = finalPrintUrl;
+            });
+            if (imgEl) {
+              const tmp = document.createElement('canvas');
+              tmp.width = imgEl.naturalWidth;
+              tmp.height = imgEl.naturalHeight;
+              const tCtx = tmp.getContext('2d');
+              if (tCtx) {
+                tCtx.drawImage(imgEl, 0, 0);
+                const composed = window.pbComposePrintableSheetDataUrl(tmp, paperSize);
+                if (composed) finalPrintUrl = composed;
+              }
+            }
+          } catch (e) {}
+        }
+        const job = {
+          paperSize,
+          paperWidthIn: is5r ? 5 : 4,
+          paperHeightIn: is5r ? 7 : 6,
+          borderless: true
+        };
+        if (typeof window.pbPrintWithLocalAgentFallback === 'function') {
+          await window.pbPrintWithLocalAgentFallback({
+            imageDataUrl: finalPrintUrl || imgSrc,
+            copies: s.printCopies || 1,
+            job
+          });
+        } else if (window.pbPrintViaBrowser) {
+          window.pbPrintViaBrowser({ imageUrl: finalPrintUrl || imgSrc, copies: s.printCopies || 1, job });
+        }
       };
     },
 
@@ -983,7 +1294,8 @@
       const syncBtn = document.getElementById('pbOfflineGallerySyncBtn');
       if (!body || !netEl) return;
 
-      const isOnline = navigator.onLine !== false;
+      const isOnline = !this.isInternetOffline();
+      const isServerDown = this.isServerDown();
       const isLocalMode = this.isLocalDirectMode();
       const isLocalPrintOnly = this.isLocalPrintOnlyMode();
       const filterEventId = this._galleryFilterEventId || null;
@@ -998,13 +1310,15 @@
         : allHistory;
 
       if (!isOnline) {
-        netEl.innerHTML = `<span style="color:#B93829;">⚡ Tanpa Internet (Offline) · ${pending.length} foto aman tersimpan di perangkat</span>`;
+        netEl.innerHTML = `<span style="color:#B93829;">⚡ Mode Lokal Otomatis (Tanpa Internet) · ${pending.length} foto aman tersimpan · Cetak tetap jalan langsung</span>`;
+      } else if (isServerDown) {
+        netEl.innerHTML = `<span style="color:#B93829;">🔴 Mode Lokal Otomatis (Server Sedang Down) · ${pending.length} foto aman tersimpan · Cetak tetap jalan langsung</span>`;
       } else if (isLocalMode) {
         netEl.innerHTML = `<span style="color:#8A5A12;">📦 Tahan Upload Aktif (khusus browser ini · foto disimpan offline) · ${pending.length} foto tersimpan</span>`;
       } else if (isLocalPrintOnly) {
         netEl.innerHTML = `<span style="color:#1F5B56;">🖨️ Cetak Lokal Aktif (khusus perangkat ini · foto &amp; QR tetap otomatis ke server) · ${pending.length} menunggu kirim</span>`;
       } else {
-        netEl.innerHTML = `<span style="color:#1F5B56;">🟢 WiFi/Internet Tersambung · ${pending.length} foto menunggu kirim</span>`;
+        netEl.innerHTML = `<span style="color:#1F5B56;">🟢 WiFi &amp; Server Tersambung · ${pending.length} foto menunggu kirim</span>`;
       }
       const disableLocalBtn = document.getElementById('pbOfflineDisableLocalBtn');
       if (disableLocalBtn) {
@@ -1013,7 +1327,9 @@
       if (syncBtn) {
         syncBtn.style.display = pending.length > 0 ? '' : 'none';
         syncBtn.disabled = !isOnline || this.isSyncing;
-        syncBtn.textContent = this.isSyncing ? '⏳ Sedang Mengirim...' : `🔄 Kirim Semua Sekarang (${pending.length})`;
+        syncBtn.textContent = this.isSyncing
+          ? '⏳ Sedang Mengirim...'
+          : (isServerDown ? `🔄 Cek Server & Kirim (${pending.length})` : `🔄 Kirim Semua Sekarang (${pending.length})`);
       }
 
       if (pending.length === 0 && history.length === 0) {
@@ -1138,25 +1454,67 @@
     },
 
     initAutoSync() {
-      // Event saat koneksi pulih
+      this._readPersistedServerDownState();
+
+      // Sinkronkan status server-down antar tab (Kiosk <-> Mingle <-> Admin) secara real-time
+      try {
+        if (typeof BroadcastChannel === 'function') {
+          const ch = new BroadcastChannel('pb_kiosk_mode');
+          this._connectivityChannel = ch;
+          ch.onmessage = (ev) => {
+            const msg = ev && ev.data;
+            if (!msg || msg.type !== 'connectivity') return;
+            if (msg.serverReachable === false) {
+              this.reportServerFailure(msg.reason || 'Server tidak terjangkau', { silent: true, fromBroadcast: true });
+            } else if (msg.serverReachable === true) {
+              this.reportServerHealthy({ silent: true, fromBroadcast: true, triggerSync: false });
+            }
+          };
+        }
+      } catch (e) {}
+
+      // Event saat koneksi internet pulih -> pastikan server juga benar-benar up sebelum sinkron
       window.addEventListener('online', () => {
-        if (this.isLocalDirectMode()) return;
-        console.log('🌐 Koneksi internet terdeteksi pulih. Memulai sinkronisasi otomatis...');
-        if (window.pbToast) window.pbToast('🌐 Internet terhubung! Memeriksa foto offline...', 'info', 3000);
-        setTimeout(() => this.syncAllPending(), 1200);
+        console.log('🌐 Koneksi internet terdeteksi pulih. Memeriksa status server...');
+        this.checkServerHealth({ timeoutMs: 3000, silent: true }).then((healthy) => {
+          this._emitConnectivityChange();
+          if (healthy && !this.isLocalDirectMode()) {
+            if (typeof window !== 'undefined' && window.pbToast) {
+              window.pbToast('🌐 Internet & Server terhubung! Menyinkronkan foto lokal...', 'info', 3000);
+            }
+            setTimeout(() => this.syncAllPending(), 800);
+          }
+        });
       });
 
-      // Heartbeat berkala setiap 15 detik jika online
+      window.addEventListener('offline', () => {
+        this._notifySwServerStatus(false);
+        this._emitConnectivityChange();
+      });
+
+      // Recovery probe setiap 10 detik saat server terdeteksi down (agar langsung kembali online begitu VPS hidup lagi)
       setInterval(() => {
-        if (navigator.onLine && !this.isSyncing) {
+        if (this.isInternetOffline()) return;
+        if (this.isServerDown()) {
+          this.checkServerHealth({ timeoutMs: 2500, silent: false });
+        }
+      }, 10000);
+
+      // Heartbeat sinkronisasi antrean setiap 15 detik jika online & server sehat
+      setInterval(() => {
+        if (!this.isInternetOffline() && !this.isServerDown() && !this.isSyncing) {
           this.syncAllPending();
         }
       }, 15000);
 
-      // Cek saat awal load
+      // Cek antrean saat awal load
       setTimeout(() => {
-        if (navigator.onLine) {
-          this.syncAllPending();
+        if (!this.isInternetOffline()) {
+          if (this.isServerDown()) {
+            this.checkServerHealth({ timeoutMs: 2500, silent: true });
+          } else {
+            this.syncAllPending();
+          }
         }
       }, 2500);
 

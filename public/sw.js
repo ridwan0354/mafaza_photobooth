@@ -6,7 +6,51 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.64';
+const CACHE_NAME = 'mafaza-offline-v4.65';
+
+// Circuit breaker in-memory: begitu server terdeteksi down/5xx/timeout, SW langsung melayani dari cache (0ms)
+// tanpa membuat setiap file JS/CSS/API menunggu timeout berulang kali.
+let serverUnreachableUntil = 0;
+
+function isFastOffline() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return Date.now() < serverUnreachableUntil;
+}
+
+function markServerUnreachable(ms = 12000) {
+  serverUnreachableUntil = Math.max(serverUnreachableUntil, Date.now() + ms);
+}
+
+function markServerReachable() {
+  serverUnreachableUntil = 0;
+}
+
+self.addEventListener('message', (event) => {
+  const data = event && event.data;
+  if (!data || typeof data !== 'object') return;
+  if (data.type === 'MAFAZA_SERVER_STATUS') {
+    if (data.reachable === false) markServerUnreachable(data.ttlMs || 15000);
+    else if (data.reachable === true) markServerReachable();
+  } else if (data.type === 'MAFAZA_PRECACHE_URLS' && Array.isArray(data.urls)) {
+    event.waitUntil(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        for (const rawUrl of data.urls) {
+          try {
+            if (!rawUrl || typeof rawUrl !== 'string') continue;
+            const resolved = new URL(rawUrl, self.location.origin);
+            if (resolved.origin !== self.location.origin) continue;
+            const existing = await cache.match(resolved.href);
+            if (existing) continue;
+            const res = await fetch(resolved.href);
+            if (res && res.ok) {
+              await cache.put(resolved.href, res.clone());
+            }
+          } catch (e) {}
+        }
+      })
+    );
+  }
+});
 
 const PRECACHE_ASSETS = [
   '/',
@@ -110,25 +154,46 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Installer APK & thumbnail galeri immutable ditangani langsung oleh browser/HTTP cache tanpa overhead Service Worker.
-  if (url.pathname.endsWith('.apk') || url.pathname.startsWith('/api/photos/thumb/')) return;
+  // Installer APK, thumbnail galeri immutable, dan health probe (/api/health) ditangani langsung ke jaringan tanpa cache SW.
+  if (
+    url.pathname.endsWith('.apk') ||
+    url.pathname.startsWith('/api/photos/thumb/') ||
+    url.pathname === '/api/health'
+  ) {
+    return;
+  }
 
-  // A. NAVIGASI HALAMAN HTML (Kiosk, Admin, Gallery)
-  // Ketika user me-refresh halaman di Mode Pesawat, Service Worker mengembalikan HTML dari cache
+  // A. NAVIGASI HALAMAN HTML (Kiosk, Mingle, Admin, Gallery)
+  // Saat internet mati atau server sedang down (circuit breaker aktif), langsung kembalikan HTML dari cache (0ms).
   if (req.mode === 'navigate' || req.destination === 'document') {
     event.respondWith(
       (async () => {
-        try {
-          // Coba jaringan dulu dengan batas waktu cepat (2.5 detik)
-          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), 2500));
-          const netRes = await Promise.race([fetch(req), timeoutPromise]);
-          if (netRes && netRes.ok) {
-            const cache = await caches.open(CACHE_NAME);
-            cache.put(req, netRes.clone());
-            return netRes;
+        if (!isFastOffline()) {
+          try {
+            // Coba jaringan dulu dengan batas waktu cepat (2.2 detik)
+            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), 2200));
+            const netRes = await Promise.race([fetch(req), timeoutPromise]);
+            if (netRes && netRes.ok) {
+              markServerReachable();
+              const cache = await caches.open(CACHE_NAME);
+              const pageType = netRes.headers ? netRes.headers.get('X-Mafaza-Page') : null;
+              if (pageType === 'admin') {
+                cache.put(req, netRes.clone());
+                cache.put('/admin', netRes.clone());
+              } else if (pageType !== 'admin-login') {
+                cache.put(req, netRes.clone());
+                if (url.pathname === '/kiosk' || url.pathname === '/mingle') {
+                  cache.put(url.pathname, netRes.clone());
+                }
+              }
+              return netRes;
+            }
+            if (netRes && netRes.status >= 500) {
+              markServerUnreachable(12000);
+            }
+          } catch (netErr) {
+            markServerUnreachable(12000);
           }
-        } catch (netErr) {
-          // Offline / Mode Pesawat terdeteksi!
         }
 
         // Ambil dari Cache
@@ -162,58 +227,90 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // B. ENDPOINT API GET (batas waktu 6 detik agar sinyal seluler lambat tetap mendapat data terbaru)
+  // B. ENDPOINT API GET (saat server down / offline langsung pakai cache tanpa menunggu timeout berulang)
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       (async () => {
-        try {
-          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout')), 6000));
-          const netRes = await Promise.race([fetch(req, { cache: 'no-store' }), timeoutPromise]);
-          if (netRes && netRes.ok) {
-            // Cache respon API sukses untuk cadangan saat offline
-            const cache = await caches.open(CACHE_NAME);
-            cache.put(req, netRes.clone());
-            return netRes;
+        if (!isFastOffline()) {
+          try {
+            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout')), 4500));
+            const netRes = await Promise.race([fetch(req, { cache: 'no-store' }), timeoutPromise]);
+            if (netRes && netRes.ok) {
+              markServerReachable();
+              // Cache respon API sukses untuk cadangan saat offline
+              const cache = await caches.open(CACHE_NAME);
+              cache.put(req, netRes.clone());
+              return netRes;
+            }
+            if (netRes && netRes.status >= 500) {
+              markServerUnreachable(12000);
+            } else if (netRes) {
+              // 4xx (mis. 401/404) berarti server hidup, kembalikan langsung ke aplikasi
+              markServerReachable();
+              return netRes;
+            }
+          } catch (netErr) {
+            markServerUnreachable(12000);
           }
-        } catch (netErr) {}
+        }
 
-        // Jika offline, cari di cache terlebih dahulu
+        // Jika offline / server down, cari di cache terlebih dahulu
         const cached = await caches.match(req);
         if (cached) return cached;
 
-        // Fallback graceful JSON jika belum pernah tercache
+        // Fallback graceful JSON jika belum pernah tercache (ditandai X-Mafaza-Offline-Fallback agar tidak menimpa IndexedDB/localStorage)
         for (const [route, fallbackData] of Object.entries(API_FALLBACKS)) {
           if (url.pathname.startsWith(route)) {
-            return new Response(JSON.stringify(fallbackData), {
-              headers: { 'Content-Type': 'application/json' }
+            const payload = Array.isArray(fallbackData)
+              ? fallbackData
+              : { ...fallbackData, _offlineFallback: true };
+            return new Response(JSON.stringify(payload), {
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Mafaza-Offline-Fallback': '1'
+              }
             });
           }
         }
 
-        return new Response(JSON.stringify({ offline: true, error: 'Offline mode active' }), {
+        return new Response(JSON.stringify({ offline: true, _offlineFallback: true, error: 'Offline mode active' }), {
           status: 200,
-          headers: { 'Content-Type': 'application/json' }
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Mafaza-Offline-Fallback': '1'
+          }
         });
       })()
     );
     return;
   }
 
-  // C. ASSET STATIK (JS & CSS gunakan Network-First saat online agar update langsung aktif; asset lain Stale-While-Revalidate)
+  // C. ASSET STATIK (JS & CSS: instan dari cache saat offline/server down; Network-First cepat saat online)
   if (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) {
     event.respondWith(
       (async () => {
+        if (isFastOffline()) {
+          const cachedFast = await caches.match(req) || await caches.match(url.pathname);
+          if (cachedFast) return cachedFast;
+        }
         try {
-          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), 5000));
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), 3000));
           const netRes = await Promise.race([fetch(req, { cache: 'no-store' }), timeoutPromise]);
           if (netRes && netRes.ok && req.url.startsWith('http')) {
+            markServerReachable();
             const cache = await caches.open(CACHE_NAME);
             cache.put(req, netRes.clone());
+            cache.put(url.pathname, netRes.clone());
             return netRes;
           }
-        } catch (err) {}
+          if (netRes && netRes.status >= 500) {
+            markServerUnreachable(12000);
+          }
+        } catch (err) {
+          markServerUnreachable(12000);
+        }
         const cached = await caches.match(req) || await caches.match(url.pathname);
-        return cached || fetch(req);
+        return cached || new Response('', { status: 504 });
       })()
     );
     return;
@@ -223,8 +320,9 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/uploads/')) {
     event.respondWith(
       (async () => {
-        const cached = await caches.match(req);
+        const cached = await caches.match(req) || await caches.match(url.pathname);
         if (cached) return cached;
+        if (isFastOffline()) return new Response('', { status: 404 });
         try {
           const netRes = await fetch(req);
           if (netRes && netRes.ok && req.url.startsWith('http')) {
