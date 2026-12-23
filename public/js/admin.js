@@ -1013,16 +1013,96 @@ async function deleteExpiredEventPhotosManual(eventId, eventName) {
   }
 }
 
+const EVENTS_TABLE_PAGE_SIZE = 10;
+let eventsTableSearchQuery = '';
+let eventsTablePage = 1;
+
+function onEventsTableSearch(value) {
+  eventsTableSearchQuery = String(value || '').trim();
+  eventsTablePage = 1;
+  const clearBtn = document.getElementById('btnClearEventSearch');
+  if (clearBtn) clearBtn.style.display = eventsTableSearchQuery ? 'inline-flex' : 'none';
+  renderEventsTable();
+}
+
+function clearEventsTableSearch() {
+  eventsTableSearchQuery = '';
+  eventsTablePage = 1;
+  const input = document.getElementById('eventTableSearchInput');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  const clearBtn = document.getElementById('btnClearEventSearch');
+  if (clearBtn) clearBtn.style.display = 'none';
+  renderEventsTable();
+}
+
+function goEventsTablePage(page) {
+  const next = parseInt(page, 10) || 1;
+  eventsTablePage = Math.max(1, next);
+  renderEventsTable();
+}
+
 function renderEventsTable() {
   const container = document.getElementById('eventsTableBody');
+  const summaryEl = document.getElementById('eventTableSummary');
+  const footerEl = document.getElementById('eventTableFooter');
   if (!container) return;
 
   if (eventsList.length === 0) {
+    if (summaryEl) summaryEl.textContent = '0 Event';
+    if (footerEl) footerEl.style.display = 'none';
     container.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 20px; color: var(--text-muted);">Belum ada event. Klik tombol "+ Buat Event Baru" di atas!</td></tr>`;
     return;
   }
 
-  container.innerHTML = eventsList.map(ev => {
+  const q = eventsTableSearchQuery.toLowerCase();
+  const filteredEvents = q
+    ? eventsList.filter(ev => {
+        const name = String(ev.name || '').toLowerCase();
+        const code = String(ev.access_code || '').toLowerCase();
+        const id = String(ev.id || '').toLowerCase();
+        const rawDate = String((ev.config && ev.config.eventDate) || ev.starts_at || '').toLowerCase();
+        let prettyDate = '';
+        if (ev.config && ev.config.eventDate) {
+          prettyDate = new Date(ev.config.eventDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).toLowerCase();
+        } else if (ev.starts_at) {
+          prettyDate = new Date(ev.starts_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).toLowerCase();
+        }
+        return name.includes(q) || code.includes(q) || id.includes(q) || rawDate.includes(q) || prettyDate.includes(q);
+      })
+    : eventsList;
+
+  const totalAll = eventsList.length;
+  const totalFiltered = filteredEvents.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / EVENTS_TABLE_PAGE_SIZE));
+  if (eventsTablePage > totalPages) eventsTablePage = totalPages;
+  if (eventsTablePage < 1) eventsTablePage = 1;
+
+  const startIdx = (eventsTablePage - 1) * EVENTS_TABLE_PAGE_SIZE;
+  const visibleEvents = filteredEvents.slice(startIdx, startIdx + EVENTS_TABLE_PAGE_SIZE);
+
+  if (summaryEl) {
+    summaryEl.textContent = q
+      ? `Ditemukan ${totalFiltered} dari ${totalAll} event`
+      : `Menampilkan ${visibleEvents.length} dari ${totalAll} event`;
+  }
+
+  if (totalFiltered === 0) {
+    if (footerEl) footerEl.style.display = 'none';
+    container.innerHTML = `
+      <tr>
+        <td colspan="7" style="text-align:center; padding: 26px 16px; color: var(--text-muted);">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 8px;">🔍 Tidak ada event yang cocok dengan "<strong>${escapeHtml(eventsTableSearchQuery)}</strong>"</div>
+          <button type="button" class="btn btn-secondary" style="padding: 6px 14px; font-size: 12.5px;" onclick="clearEventsTableSearch()">Reset Pencarian</button>
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  container.innerHTML = visibleEvents.map(ev => {
     const isGlobalActive = (ev.id === (globalActiveEventId || activeKioskEventId));
     const isFocusedHere = (ev.id === activeKioskEventId);
     const accessCode = String(ev.access_code || '').trim();
@@ -1127,6 +1207,24 @@ function renderEventsTable() {
       </tr>
     `;
   }).join('');
+
+  if (footerEl) {
+    if (totalFiltered > EVENTS_TABLE_PAGE_SIZE) {
+      const fromNum = startIdx + 1;
+      const toNum = startIdx + visibleEvents.length;
+      footerEl.style.display = 'flex';
+      footerEl.innerHTML = `
+        <span>Menampilkan <strong>${fromNum}–${toNum}</strong> dari <strong>${totalFiltered}</strong> event${q ? ` (filter: "${escapeHtml(eventsTableSearchQuery)}")` : ''}</span>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button type="button" class="btn btn-secondary" style="padding: 6px 12px; font-size: 12.5px;" ${eventsTablePage <= 1 ? 'disabled' : ''} onclick="goEventsTablePage(${eventsTablePage - 1})">← Sebelumnya</button>
+          <span style="font-weight: 800; color: var(--caramel-brown); padding: 0 4px;">Hal ${eventsTablePage} / ${totalPages}</span>
+          <button type="button" class="btn btn-secondary" style="padding: 6px 12px; font-size: 12.5px;" ${eventsTablePage >= totalPages ? 'disabled' : ''} onclick="goEventsTablePage(${eventsTablePage + 1})">Berikutnya →</button>
+        </div>
+      `;
+    } else {
+      footerEl.style.display = 'none';
+    }
+  }
 }
 
 function selectEventForEdit(eventId) {
@@ -1327,6 +1425,9 @@ function populateSelectedEventConfig() {
   if (document.getElementById('m_boomerang')) document.getElementById('m_boomerang').checked = modes.includes('boomerang');
 
   syncKioskLocalModeUI(getStoredKioskLocalMode(), getStoredLocalPrintOnly());
+  if (window.AdminRunning && typeof window.AdminRunning.populateEventRunningForm === 'function') {
+    window.AdminRunning.populateEventRunningForm(ev);
+  }
 }
 
 let lastSelectedBgType = 'default';
@@ -2009,6 +2110,10 @@ async function saveEventConfig() {
   const cfgAccessCodeInput = document.getElementById('cfgEventAccessCode');
   if (adminIsMaster && cfgAccessCodeInput && cfgAccessCodeInput.value.trim()) {
     payload.accessCode = cfgAccessCodeInput.value.trim();
+  }
+  if (window.AdminRunning && typeof window.AdminRunning.collectRunningConfigPayload === 'function') {
+    const runPayload = window.AdminRunning.collectRunningConfigPayload();
+    if (runPayload !== undefined) payload.runningMode = runPayload;
   }
 
   try {
@@ -5738,7 +5843,16 @@ function getSelectedPrintQueueEventId() {
 
 function buildPrintJobsApiUrl() {
   const scopeEv = (!adminIsMaster && adminScopedEventId) ? adminScopedEventId : '';
-  return scopeEv ? `/api/print-jobs?eventId=${encodeURIComponent(scopeEv)}` : '/api/print-jobs';
+  const station = (window.AdminRunning && typeof window.AdminRunning.getSelectedAdminStation === 'function')
+    ? window.AdminRunning.getSelectedAdminStation()
+    : '';
+  const includeUnassigned = Boolean(station && window.AdminRunning && typeof window.AdminRunning.getAcceptKiosk === 'function' && window.AdminRunning.getAcceptKiosk());
+  const params = new URLSearchParams();
+  if (scopeEv) params.set('eventId', scopeEv);
+  if (station) params.set('station', station);
+  if (includeUnassigned) params.set('includeUnassigned', '1');
+  const qs = params.toString();
+  return qs ? `/api/print-jobs?${qs}` : '/api/print-jobs';
 }
 
 function getMonitoredPrintEventId() {
@@ -6190,6 +6304,9 @@ async function loadPrintJobs(isUserTriggered = false) {
 
     if (isUserTriggered) {
       window.pbToast('✅ Antrean cetak berhasil disegarkan', 'ok', 2000);
+    }
+    if (window.AdminRunning && typeof window.AdminRunning.loadRunningOrdersBoard === 'function') {
+      window.AdminRunning.loadRunningOrdersBoard(isUserTriggered);
     }
   } catch (err) {
     console.warn('loadPrintJobs error:', err);

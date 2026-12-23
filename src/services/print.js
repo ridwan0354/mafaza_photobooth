@@ -443,7 +443,23 @@ export function buildPrintOptions(tenantId, copies = 1, paperSizeOverride = null
 // ==========================================
 const AGENT_ONLINE_WINDOW_MS = 65000;
 const AGENT_JOB_MAX_AGE_MIN = 15;
-const agentSeen = new Map(); // tenantId -> Map<scopeKey ('default' | 'event:<id>'), { at, host, platform, printers, canClaim, eventId }>
+const agentSeen = new Map(); // tenantId -> Map<scopeKey, { at, host, platform, printers, canClaim, eventId, station }>
+
+export function normalizePrinterStation(raw) {
+  if (raw === undefined || raw === null) return '';
+  const clean = String(raw).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  if (!clean || clean === 'all' || clean === 'default' || clean === 'none') return '';
+  return clean;
+}
+
+function buildAgentScopeKey(eventId, station) {
+  const ev = eventId ? String(eventId).trim() : '';
+  const st = normalizePrinterStation(station);
+  if (ev && st) return `event:${ev}:station:${st}`;
+  if (ev) return `event:${ev}`;
+  if (st) return `station:${st}`;
+  return 'default';
+}
 
 function getTenantAgentScopeMap(tenantId, createIfMissing = false) {
   let map = agentSeen.get(tenantId);
@@ -518,7 +534,8 @@ export function findTenantByAgentKey(key) {
 
 export function touchAgent(tenantId, info = {}) {
   const boundEventId = info.eventId ? String(info.eventId).trim() : null;
-  const scopeKey = boundEventId ? `event:${boundEventId}` : 'default';
+  const boundStation = normalizePrinterStation(info.station || info.printerStation || '');
+  const scopeKey = buildAgentScopeKey(boundEventId, boundStation);
   const scopeMap = getTenantAgentScopeMap(tenantId, true);
   const existing = scopeMap.get(scopeKey);
   const incomingCanClaim = info.canClaim !== false;
@@ -534,7 +551,9 @@ export function touchAgent(tenantId, info = {}) {
     platform: info.platform || '',
     printers: info.printers ?? existing?.printers ?? [],
     canClaim: incomingCanClaim,
-    eventId: boundEventId
+    eventId: boundEventId,
+    station: boundStation || null,
+    acceptUnassigned: Boolean(info.acceptUnassigned)
   });
 }
 
@@ -546,49 +565,95 @@ function formatAgentEntry(seen, scopeInfo = {}) {
     platform: seen?.platform || null,
     printers: seen?.printers || [],
     boundEventId: seen?.eventId || scopeInfo.boundEventId || null,
-    scope: scopeInfo.scope || (seen?.eventId ? 'event' : 'default'),
+    station: seen?.station || scopeInfo.station || null,
+    acceptUnassigned: Boolean(seen?.acceptUnassigned),
+    scope: scopeInfo.scope || (seen?.station ? 'station' : (seen?.eventId ? 'event' : 'default')),
     lastSeenSecondsAgo: seen ? Math.round((Date.now() - seen.at) / 1000) : null
   };
 }
 
-export function getAgentStatus(tenantId, eventId = null) {
+export function getAgentStationsSummary(tenantId, eventId = null) {
   const scopeMap = getTenantAgentScopeMap(tenantId, false);
   const cleanEv = eventId ? String(eventId).trim() : null;
+  const result = {};
+  if (!scopeMap) return result;
+  for (const entry of scopeMap.values()) {
+    if (!entry || !entry.station) continue;
+    if (cleanEv && entry.eventId && entry.eventId !== cleanEv) continue;
+    const isFresh = entry.canClaim !== false && (Date.now() - entry.at < AGENT_ONLINE_WINDOW_MS);
+    const prev = result[entry.station];
+    if (!prev || (!prev.online && isFresh) || (entry.eventId === cleanEv && prev.boundEventId !== cleanEv)) {
+      result[entry.station] = formatAgentEntry(entry, { boundEventId: entry.eventId || cleanEv, station: entry.station, scope: 'station' });
+    }
+  }
+  return result;
+}
+
+export function getAgentStatus(tenantId, eventId = null, station = null) {
+  const scopeMap = getTenantAgentScopeMap(tenantId, false);
+  const cleanEv = eventId ? String(eventId).trim() : null;
+  const cleanStation = normalizePrinterStation(station);
+  const stations = getAgentStationsSummary(tenantId, cleanEv);
+
+  if (cleanStation) {
+    const exactEvSt = cleanEv && scopeMap ? scopeMap.get(buildAgentScopeKey(cleanEv, cleanStation)) : null;
+    if (exactEvSt && exactEvSt.canClaim !== false && Date.now() - exactEvSt.at < AGENT_ONLINE_WINDOW_MS) {
+      return { ...formatAgentEntry(exactEvSt, { boundEventId: cleanEv, station: cleanStation, scope: 'station' }), stations };
+    }
+    const globalSt = scopeMap ? scopeMap.get(buildAgentScopeKey(null, cleanStation)) : null;
+    if (globalSt && globalSt.canClaim !== false && Date.now() - globalSt.at < AGENT_ONLINE_WINDOW_MS) {
+      return { ...formatAgentEntry(globalSt, { boundEventId: null, station: cleanStation, scope: 'station' }), stations };
+    }
+    return { ...formatAgentEntry(exactEvSt || globalSt || null, { boundEventId: cleanEv, station: cleanStation, scope: 'station' }), stations };
+  }
 
   if (cleanEv) {
     const evEntry = scopeMap ? scopeMap.get(`event:${cleanEv}`) : null;
     if (evEntry && evEntry.canClaim !== false && Date.now() - evEntry.at < AGENT_ONLINE_WINDOW_MS) {
-      return formatAgentEntry(evEntry, { boundEventId: cleanEv, scope: 'event' });
+      return { ...formatAgentEntry(evEntry, { boundEventId: cleanEv, scope: 'event' }), stations };
+    }
+    // Jika event punya agent per stasiun yang online, laporkan online
+    const onlineStation = Object.values(stations).find(s => s && s.online);
+    if (onlineStation) {
+      return { ...onlineStation, stations };
     }
     if (!isEventIsolatedFromDefaultAgent(tenantId, cleanEv)) {
       const defEntry = scopeMap ? scopeMap.get('default') : null;
       if (defEntry) {
-        return formatAgentEntry(defEntry, { boundEventId: null, scope: 'default' });
+        return { ...formatAgentEntry(defEntry, { boundEventId: null, scope: 'default' }), stations };
       }
     }
-    return formatAgentEntry(evEntry || null, { boundEventId: cleanEv, scope: 'event' });
+    return { ...formatAgentEntry(evEntry || null, { boundEventId: cleanEv, scope: 'event' }), stations };
   }
 
   const defEntry = scopeMap ? scopeMap.get('default') : null;
   if (defEntry) {
-    return formatAgentEntry(defEntry, { boundEventId: null, scope: 'default' });
+    return { ...formatAgentEntry(defEntry, { boundEventId: null, scope: 'default' }), stations };
   }
   if (scopeMap) {
     for (const entry of scopeMap.values()) {
       if (entry && entry.canClaim !== false && Date.now() - entry.at < AGENT_ONLINE_WINDOW_MS) {
-        return formatAgentEntry(entry, { boundEventId: entry.eventId || null, scope: entry.eventId ? 'event' : 'default' });
+        return { ...formatAgentEntry(entry, { boundEventId: entry.eventId || null, station: entry.station || null, scope: entry.station ? 'station' : (entry.eventId ? 'event' : 'default') }), stations };
       }
     }
   }
-  return formatAgentEntry(null, { boundEventId: null, scope: 'default' });
+  return { ...formatAgentEntry(null, { boundEventId: null, scope: 'default' }), stations };
 }
 
-export function isAgentOnline(tenantId, eventId = null) {
-  return getAgentStatus(tenantId, eventId).online;
+export function isAgentOnline(tenantId, eventId = null, station = null) {
+  return getAgentStatus(tenantId, eventId, station).online;
 }
 
-export function claimAgentJobs(tenantId, eventId = null) {
+export function claimAgentJobs(tenantId, eventId = null, station = null, options = {}) {
   const cleanEv = eventId ? String(eventId).trim() : null;
+  const cleanStation = normalizePrinterStation(station);
+  const acceptUnassigned = Boolean(cleanStation && options && options.acceptUnassigned);
+  const stationWhere = cleanStation
+    ? (acceptUnassigned
+      ? " AND (printer_station = ? OR printer_station IS NULL OR printer_station = '')"
+      : ' AND printer_station = ?')
+    : " AND (printer_station IS NULL OR printer_station = '')";
+  const stationParams = cleanStation ? [cleanStation] : [];
 
   // Pulihkan job 'processing' yang macet > 5 menit akibat agent putus/restart di tengah cetak
   try {
@@ -596,18 +661,18 @@ export function claimAgentJobs(tenantId, eventId = null) {
       db.prepare(`
         UPDATE print_jobs
         SET state = 'queued', updated_at = datetime('now')
-        WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND updated_at <= datetime('now', '-5 minutes')
+        WHERE tenant_id = ? AND event_id = ?${stationWhere} AND state = 'processing' AND updated_at <= datetime('now', '-5 minutes')
           AND created_at >= datetime('now', ?)
-      `).run(tenantId, cleanEv, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+      `).run(tenantId, cleanEv, ...stationParams, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
     } else {
       const stuck = db.prepare(`
-        SELECT id, event_id FROM print_jobs
-        WHERE tenant_id = ? AND state = 'processing' AND updated_at <= datetime('now', '-5 minutes')
+        SELECT id, event_id, printer_station FROM print_jobs
+        WHERE tenant_id = ?${stationWhere} AND state = 'processing' AND updated_at <= datetime('now', '-5 minutes')
           AND created_at >= datetime('now', ?)
-      `).all(tenantId, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+      `).all(tenantId, ...stationParams, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
       const resetStmt = db.prepare("UPDATE print_jobs SET state = 'queued', updated_at = datetime('now') WHERE id = ? AND state = 'processing'");
       for (const s of stuck) {
-        if (!isEventIsolatedFromDefaultAgent(tenantId, s.event_id)) {
+        if (s.printer_station || !isEventIsolatedFromDefaultAgent(tenantId, s.event_id)) {
           resetStmt.run(s.id);
         }
       }
@@ -617,17 +682,17 @@ export function claimAgentJobs(tenantId, eventId = null) {
   let candidates = [];
   if (cleanEv) {
     candidates = db.prepare(`
-      SELECT id, event_id, copies, options_json FROM print_jobs
-      WHERE tenant_id = ? AND event_id = ? AND state = 'queued' AND created_at >= datetime('now', ?)
+      SELECT id, event_id, copies, options_json, printer_station FROM print_jobs
+      WHERE tenant_id = ? AND event_id = ?${stationWhere} AND state = 'queued' AND created_at >= datetime('now', ?)
       ORDER BY created_at ASC LIMIT 5
-    `).all(tenantId, cleanEv, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+    `).all(tenantId, cleanEv, ...stationParams, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
   } else {
     const raw = db.prepare(`
-      SELECT id, event_id, copies, options_json FROM print_jobs
-      WHERE tenant_id = ? AND state = 'queued' AND created_at >= datetime('now', ?)
+      SELECT id, event_id, copies, options_json, printer_station FROM print_jobs
+      WHERE tenant_id = ?${stationWhere} AND state = 'queued' AND created_at >= datetime('now', ?)
       ORDER BY created_at ASC LIMIT 25
-    `).all(tenantId, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
-    candidates = raw.filter(j => !isEventIsolatedFromDefaultAgent(tenantId, j.event_id)).slice(0, 5);
+    `).all(tenantId, ...stationParams, `-${AGENT_JOB_MAX_AGE_MIN} minutes`);
+    candidates = raw.filter(j => Boolean(j.printer_station) || !isEventIsolatedFromDefaultAgent(tenantId, j.event_id)).slice(0, 5);
   }
 
   const claimed = [];
@@ -637,6 +702,7 @@ export function claimAgentJobs(tenantId, eventId = null) {
       claimed.push({
         id: job.id,
         eventId: job.event_id || null,
+        printerStation: job.printer_station || null,
         copies: job.copies || 1,
         options: parseJson(job.options_json || '{}', {})
       });
@@ -646,11 +712,16 @@ export function claimAgentJobs(tenantId, eventId = null) {
 }
 
 export function finishAgentJob(tenantId, jobId, { ok, error, spoolerId }) {
-  const job = db.prepare('SELECT id FROM print_jobs WHERE id = ? AND tenant_id = ?').get(jobId, tenantId);
+  const job = db.prepare('SELECT id, running_order_item_id FROM print_jobs WHERE id = ? AND tenant_id = ?').get(jobId, tenantId);
   if (!job) throw new Error('Job tidak ditemukan');
   if (ok) {
     db.prepare("UPDATE print_jobs SET state = 'completed', spooler_job_id = COALESCE(?, spooler_job_id), error_message = NULL, updated_at = datetime('now') WHERE id = ?")
       .run(spoolerId || null, jobId);
+    if (job.running_order_item_id) {
+      try {
+        db.prepare("UPDATE running_order_items SET status = 'printed' WHERE id = ?").run(job.running_order_item_id);
+      } catch (e) {}
+    }
   } else {
     db.prepare("UPDATE print_jobs SET state = 'failed', error_message = ?, updated_at = datetime('now') WHERE id = ?")
       .run(String(error || 'Gagal mencetak').slice(0, 300), jobId);
@@ -661,11 +732,16 @@ export function finishAgentJob(tenantId, jobId, { ok, error, spoolerId }) {
 // Tandai job sudah dicetak lewat dialog browser (fallback tanpa Print Agent)
 export function markJobPrintedByBrowser(jobId, tenantId = null) {
   const job = tenantId
-    ? db.prepare('SELECT id, state FROM print_jobs WHERE id = ? AND tenant_id = ?').get(jobId, tenantId)
-    : db.prepare('SELECT id, state FROM print_jobs WHERE id = ?').get(jobId);
+    ? db.prepare('SELECT id, state, running_order_item_id FROM print_jobs WHERE id = ? AND tenant_id = ?').get(jobId, tenantId)
+    : db.prepare('SELECT id, state, running_order_item_id FROM print_jobs WHERE id = ?').get(jobId);
   if (!job) return false;
   if (job.state === 'queued' || job.state === 'processing') {
     db.prepare("UPDATE print_jobs SET state = 'completed', updated_at = datetime('now') WHERE id = ?").run(jobId);
+    if (job.running_order_item_id) {
+      try {
+        db.prepare("UPDATE running_order_items SET status = 'printed' WHERE id = ?").run(job.running_order_item_id);
+      } catch (e) {}
+    }
   }
   return true;
 }
@@ -1047,10 +1123,20 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
   const isUnitTestSession = String(photoSessionId || '').startsWith('sess_print_test_') || String(photoSessionId || '').startsWith('sess_test_0');
   const isSimulator = /simulator|virtual/i.test(printerName) || /simulator|virtual/i.test(driverName);
 
+  const printerStation = normalizePrinterStation(extraOptions.printerStation || extraOptions.station || '');
+  const runningOrderId = extraOptions.runningOrderId ? String(extraOptions.runningOrderId).trim() : null;
+  const runningOrderItemId = extraOptions.runningOrderItemId ? String(extraOptions.runningOrderItemId).trim() : null;
+
   const requiresPaperConfirm = !completedLocally && is5rPaperSize(options.paperSize) && !extraOptions.paperConfirmed && !isUnitTestSession;
   options.requiresPaperConfirm = requiresPaperConfirm;
   options.completedLocally = completedLocally;
   options.printSource = completedLocally ? 'local' : 'server';
+  if (printerStation) {
+    options.printerStation = printerStation;
+  }
+  if (extraOptions.runningMeta && typeof extraOptions.runningMeta === 'object') {
+    options.runningMeta = extraOptions.runningMeta;
+  }
   if (extraOptions.printerName) {
     options.printerName = extraOptions.printerName;
   }
@@ -1070,8 +1156,8 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
   options.orientation = sheetOrientation;
 
   db.prepare(`
-    INSERT INTO print_jobs (id, tenant_id, event_id, device_id, photo_session_id, media_asset_id, copies, state, spooler_job_id, idempotency_key, options_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO print_jobs (id, tenant_id, event_id, device_id, photo_session_id, media_asset_id, copies, state, spooler_job_id, idempotency_key, options_json, printer_station, running_order_id, running_order_item_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     printJobId,
     tenantId,
@@ -1083,14 +1169,17 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
     initialState,
     spoolerJobId,
     idempotencyKey,
-    JSON.stringify(options)
+    JSON.stringify(options),
+    printerStation || null,
+    runningOrderId,
+    runningOrderItemId
   );
 
   let dispatchedToOs = false;
   let resolvedQueueId = null;
   let resolvedPrinterName = printerName;
 
-  if (!completedLocally && !requiresPaperConfirm && absFilePath && !isUnitTestSession && !isSimulator) {
+  if (!completedLocally && !requiresPaperConfirm && absFilePath && !isUnitTestSession && !isSimulator && !printerStation) {
     const disp = dispatchPrintJobToOs(
       printJobId,
       absFilePath,
@@ -1106,7 +1195,7 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
 
   // Server ada di cloud (tanpa printer). Jika Print Agent aktif di komputer studio,
   // biarkan job berstatus 'queued' (atau 'awaiting_paper' untuk 5R) agar diproses agent setelah siap.
-  const awaitingAgent = !completedLocally && !requiresPaperConfirm && !dispatchedToOs && !!absFilePath && !isUnitTestSession && !isSimulator && isAgentOnline(tenantId, eventId);
+  const awaitingAgent = !completedLocally && !requiresPaperConfirm && !dispatchedToOs && !!absFilePath && !isUnitTestSession && !isSimulator && isAgentOnline(tenantId, eventId, printerStation || null);
 
   if (!completedLocally && !requiresPaperConfirm && !dispatchedToOs && (isUnitTestSession || isSimulator)) {
     // Simulate print spooling progression asynchronously ONLY for unit tests / virtual simulator printers
@@ -1145,6 +1234,9 @@ export function createPrintJob(tenantId, eventId, deviceId, photoSessionId, medi
     borderless: options.borderless,
     sheetUrl: `/api/print-jobs/${printJobId}/sheet`,
     state: initialState,
+    printerStation: printerStation || null,
+    runningOrderId,
+    runningOrderItemId,
     copies
   };
 }
@@ -1173,8 +1265,9 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null, ex
     if (fs.existsSync(candidate)) absFilePath = candidate;
   }
 
+  const jobStation = normalizePrinterStation(job.printer_station || options.printerStation || '');
   let dispatchedToOs = false;
-  if (!completedLocally && absFilePath && !isSimulator) {
+  if (!completedLocally && absFilePath && !isSimulator && !jobStation) {
     const sheetOrientation = options.orientation || detectImageOrientation(absFilePath);
     const disp = dispatchPrintJobToOs(
       printJobId,
@@ -1187,7 +1280,7 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null, ex
     dispatchedToOs = disp.dispatchedToOs;
   }
 
-  const awaitingAgent = !completedLocally && !dispatchedToOs && !isSimulator && isAgentOnline(tenantId, job.event_id || null);
+  const awaitingAgent = !completedLocally && !dispatchedToOs && !isSimulator && isAgentOnline(tenantId, job.event_id || null, jobStation || null);
 
   if (operatorId) {
     try {
@@ -1216,12 +1309,18 @@ export function confirmPrintJobPaper(printJobId, tenantId, operatorId = null, ex
   };
 }
 
-export function getPrintJobs(tenantId, eventId = null) {
+export function getPrintJobs(tenantId, eventId = null, station = null, options = {}) {
   let query = `
-    SELECT pj.*, e.name as event_name, ma.file_path as media_url
+    SELECT pj.*, e.name as event_name, ma.file_path as media_url,
+           ro.order_code as running_order_code,
+           ro.runner_name as running_runner_name,
+           roi.magnet_qty as running_magnet_qty,
+           roi.pose_label as running_pose_label
     FROM print_jobs pj
     LEFT JOIN events e ON pj.event_id = e.id
     LEFT JOIN media_assets ma ON pj.media_asset_id = ma.id
+    LEFT JOIN running_orders ro ON pj.running_order_id = ro.id
+    LEFT JOIN running_order_items roi ON pj.running_order_item_id = roi.id
     WHERE pj.tenant_id = ?
   `;
   const params = [tenantId];
@@ -1229,7 +1328,17 @@ export function getPrintJobs(tenantId, eventId = null) {
     query += ' AND pj.event_id = ?';
     params.push(eventId);
   }
-  query += ' ORDER BY pj.created_at DESC LIMIT 50';
+  const cleanStation = normalizePrinterStation(station);
+  const includeUnassigned = Boolean(options && options.includeUnassigned);
+  if (cleanStation) {
+    if (includeUnassigned) {
+      query += " AND (pj.printer_station = ? OR pj.printer_station IS NULL OR pj.printer_station = '')";
+    } else {
+      query += ' AND pj.printer_station = ?';
+    }
+    params.push(cleanStation);
+  }
+  query += ' ORDER BY pj.created_at DESC LIMIT 80';
 
   return db.prepare(query).all(...params);
 }
@@ -1274,6 +1383,10 @@ export function reprintJob(printJobId, tenantId, operatorId, copies = null, extr
       paperSize: extraOptions.paperSize || origOpts.paperSize || null,
       paperConfirmed: !!extraOptions.paperConfirmed,
       completedLocally: !!extraOptions.completedLocally,
+      printerStation: extraOptions.printerStation !== undefined ? extraOptions.printerStation : (original.printer_station || origOpts.printerStation || ''),
+      runningOrderId: original.running_order_id || null,
+      runningOrderItemId: original.running_order_item_id || null,
+      runningMeta: origOpts.runningMeta || null,
       baseUrl: resolvedBaseUrl,
       qrUrl: resolvedQrUrl,
       qrPosition: hasLiveSessionTemplate ? null : (origOpts.qrPosition || null),
@@ -1285,6 +1398,13 @@ export function reprintJob(printJobId, tenantId, operatorId, copies = null, extr
       safeMargin: origOpts.safeMargin
     }
   );
+
+  if (original.running_order_item_id) {
+    try {
+      db.prepare("UPDATE running_order_items SET print_job_id = ?, status = 'queued' WHERE id = ?")
+        .run(newJob.printJobId, original.running_order_item_id);
+    } catch (e) {}
+  }
 
   db.prepare(`
     INSERT INTO audit_logs (id, tenant_id, user_id, actor_name, action, details_json)

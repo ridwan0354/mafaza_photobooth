@@ -103,10 +103,10 @@ else
   echo "PORT=$APP_PORT" >> "$APP_DIR/.env"
 fi
 
-# 8. Start / Restart Process via PM2
+# 8. Start / Restart Process via PM2 (dengan batas heap aman untuk VPS 1GB RAM)
 echo "⚡ Menjalankan server aplikasi via PM2..."
 pm2 delete "$PM2_NAME" 2>/dev/null || true
-PORT=$APP_PORT pm2 start src/server.js --name "$PM2_NAME"
+PORT=$APP_PORT pm2 start src/server.js --name "$PM2_NAME" --node-args="--max-old-space-size=420"
 pm2 save
 
 sleep 2
@@ -129,6 +129,15 @@ server {
 
     # Batas ukuran upload hingga 100MB (untuk foto & video sesi)
     client_max_body_size 100M;
+
+    # Layani file foto statis (/uploads/) langsung dari Nginx agar hemat RAM Node.js saat 1000+ pelari download
+    location /uploads/ {
+        alias /var/www/mafaza_photobooth/public/uploads/;
+        expires 365d;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        access_log off;
+        try_files $uri =404;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:3005;

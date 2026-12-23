@@ -610,7 +610,7 @@ public class CanonUsbPtpEngine {
                     synchronized (usbLock) {
                         if (!isConnected || isCapturingPhoto) continue;
                         long now = System.currentTimeMillis();
-                        if (mingleListenMode && now - lastMinglePollMs >= 160) {
+                        if (mingleListenMode && now - lastMinglePollMs >= 70) {
                             pollPhysicalShutterEventsLocked();
                             lastMinglePollMs = System.currentTimeMillis();
                         } else if (now - lastKeepAliveMs > 4000) {
@@ -618,7 +618,7 @@ public class CanonUsbPtpEngine {
                             lastKeepAliveMs = now;
                         }
                     }
-                    Thread.sleep(mingleListenMode ? 150 : 400);
+                    Thread.sleep(mingleListenMode ? 65 : 400);
                     continue;
                 }
 
@@ -627,7 +627,7 @@ public class CanonUsbPtpEngine {
                     if (!isConnected || isCapturingPhoto) continue;
 
                     long now = System.currentTimeMillis();
-                    if (mingleListenMode && now - lastMinglePollMs >= 220) {
+                    if (mingleListenMode && now - lastMinglePollMs >= 80) {
                         pollPhysicalShutterEventsLocked();
                         lastMinglePollMs = System.currentTimeMillis();
                         if (!isConnected || isCapturingPhoto) continue;
@@ -1264,10 +1264,10 @@ public class CanonUsbPtpEngine {
         if (!isConnected || isCapturingPhoto) return;
         try {
             if (driverType == DriverType.SONY || isSonyCamera) {
-                if (System.currentTimeMillis() - lastPhysicalCooldownMs < 800) return;
+                if (System.currentTimeMillis() - lastPhysicalCooldownMs < 550) return;
                 int ev = pollSonyInterruptEventLocked(8);
                 boolean ready = (ev == PTP_EC_SONY_OBJECT_ADDED || ev == PTP_EC_OBJECT_ADDED || ev == PTP_EC_CAPTURE_COMPLETE);
-                if (!ready && System.currentTimeMillis() - lastKeepAliveMs > 550) {
+                if (!ready && System.currentTimeMillis() - lastKeepAliveMs > 220) {
                     PtpTransactionResult propsRes = executePtpTransactionLocked(
                             PTP_OC_SONY_GET_ALL_EXT_DEVICE_PROP_INFO, new int[0], null, 1800);
                     lastKeepAliveMs = System.currentTimeMillis();
@@ -1279,7 +1279,7 @@ public class CanonUsbPtpEngine {
                     byte[] jpg = pollAndDownloadSonyMemoryPhotoLocked(true, 10000);
                     if (jpg != null && jpg.length > 2048) {
                         recordPhysicalShutterPhoto(jpg);
-                        Thread.sleep(150);
+                        Thread.sleep(60);
                         setSonyExtPropUInt8Locked(SONY_PROP_LIVEVIEW_STATUS, 1);
                         executePtpTransactionLocked(PTP_OC_GET_OBJECT_INFO, new int[]{SONY_HANDLE_LIVEVIEW_FRAME}, null, 800);
                         lastKeepAliveMs = System.currentTimeMillis();
@@ -1493,9 +1493,9 @@ public class CanonUsbPtpEngine {
             requirePtpOk(sendSonyControlUInt16Locked(SONY_CTRL_HALF_PRESS_SHUTTER, 1), "Melepas fokus Sony");
             shutterAttempted = false;
 
-            // 4. Passive post-shutter readout window (avoid Bulk IN/OUT storm while BIONZ writes 24MP JPEG):
-            // listen passively on USB Interrupt IN for 0xC201 (ObjectAdded 0xFFFFC001) up to ~900ms.
-            boolean eventReady = waitForSonyInterruptReadyLocked(900);
+            // 4. Passive post-shutter readout window (avoid Bulk IN/OUT storm while BIONZ writes JPEG):
+            // listen passively on USB Interrupt IN for 0xC201 (ObjectAdded 0xFFFFC001) up to ~650ms (returns immediately on event).
+            boolean eventReady = waitForSonyInterruptReadyLocked(650);
 
             // 5. Wait for readiness via Interrupt IN (0xC201), property 0xD215 (ObjectInMemory >= 0x8000),
             // or gentle GetObjectInfo(0xFFFFC001) fallback with generous 2500ms timeout.
@@ -1525,9 +1525,9 @@ public class CanonUsbPtpEngine {
                 }
                 closeCurrentConnection();
             } else {
-                try { Thread.sleep(200); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                try { Thread.sleep(60); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                 setSonyExtPropUInt8Locked(SONY_PROP_LIVEVIEW_STATUS, 1);
-                executePtpTransactionLocked(PTP_OC_GET_OBJECT_INFO, new int[]{SONY_HANDLE_LIVEVIEW_FRAME}, null, 800);
+                executePtpTransactionLocked(PTP_OC_GET_OBJECT_INFO, new int[]{SONY_HANDLE_LIVEVIEW_FRAME}, null, 600);
             }
             lastKeepAliveMs = System.currentTimeMillis();
         }
@@ -1609,7 +1609,7 @@ public class CanonUsbPtpEngine {
                 }
             }
             eventReady = false;
-            Thread.sleep(350);
+            Thread.sleep(120);
         }
         return null;
     }

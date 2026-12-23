@@ -32,9 +32,47 @@ function loadConfig() {
     key: process.env.PB_KEY || cfg.key || '',
     eventId: String(process.env.PB_EVENT_ID || cfg.eventId || '').trim(),
     eventName: String(process.env.PB_EVENT_NAME || cfg.eventName || '').trim(),
+    station: String(process.env.PB_STATION || cfg.station || '').trim(),
+    stationLabel: String(process.env.PB_STATION_LABEL || cfg.stationLabel || '').trim(),
+    acceptUnassigned: Boolean(process.env.PB_ACCEPT_UNASSIGNED === '1' || cfg.acceptUnassigned),
     localOnly: Boolean(cfg.localOnly),
     intervalMs: Number(process.env.PB_INTERVAL_MS || cfg.intervalMs || 2000)
   };
+}
+
+function saveStationConfig({ station = '', stationLabel = '', acceptUnassigned = false } = {}) {
+  const cleanStation = String(station || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  const cleanLabel = cleanStation
+    ? (String(stationLabel || '').trim().slice(0, 40) || cleanStation.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()))
+    : '';
+  const cleanAccept = Boolean(cleanStation && acceptUnassigned);
+
+  CONFIG.station = cleanStation;
+  CONFIG.stationLabel = cleanLabel;
+  CONFIG.acceptUnassigned = cleanAccept;
+
+  let persisted = false;
+  const cfgPath = path.join(__dirname, 'config.json');
+  try {
+    let raw = {};
+    if (fs.existsSync(cfgPath)) {
+      raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    }
+    if (cleanStation) {
+      raw.station = cleanStation;
+      raw.stationLabel = cleanLabel;
+      raw.acceptUnassigned = cleanAccept;
+    } else {
+      delete raw.station;
+      delete raw.stationLabel;
+      delete raw.acceptUnassigned;
+    }
+    fs.writeFileSync(cfgPath, JSON.stringify(raw, null, 2), 'utf8');
+    persisted = true;
+  } catch (e) {
+    log('⚠️  Gagal menyimpan station ke config.json:', e.message);
+  }
+  return { station: CONFIG.station || null, stationLabel: CONFIG.stationLabel || null, acceptUnassigned: CONFIG.acceptUnassigned, persisted };
 }
 
 const CONFIG = loadConfig();
@@ -1382,7 +1420,9 @@ async function tick() {
         platform: PLATFORM,
         printers: printersPayload,
         canClaim,
-        eventId: CONFIG.eventId || null
+        eventId: CONFIG.eventId || null,
+        station: CONFIG.station || null,
+        acceptUnassigned: Boolean(CONFIG.acceptUnassigned)
       }
     });
     if (printersPayload) printersNeedSend = false;
@@ -1528,6 +1568,10 @@ function startLocalPrintBridge() {
         platform: PLATFORM,
         eventId: CONFIG.eventId || null,
         eventName: CONFIG.eventName || null,
+        station: CONFIG.station || null,
+        stationLabel: CONFIG.stationLabel || null,
+        acceptUnassigned: Boolean(CONFIG.acceptUnassigned),
+        supportsStationSwitch: true,
         printers: printersCache,
         lastPrint: lastPrintDiagnostic,
         recentLogs: recentLogs.slice(-15)
@@ -1547,6 +1591,25 @@ function startLocalPrintBridge() {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, version: AGENT_VERSION, error: err.message }));
         });
+      return;
+    }
+
+    if (req.method === 'POST' && req.url.startsWith('/station')) {
+      const chunks = [];
+      req.on('data', (c) => { if (chunks.length < 16) chunks.push(c); });
+      req.on('end', () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+          const updated = saveStationConfig(body);
+          log(`🎛️ [STATION] Disetel via Admin -> ${updated.station ? `${updated.stationLabel} (${updated.station})${updated.acceptUnassigned ? ' + Terima Kiosk Booth' : ''}` : 'Mode Normal (Kiosk & Event Reguler)'}`);
+          setTimeout(() => { if (!busy && CONFIG.server && CONFIG.key) tick(); }, 100);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...updated }));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
       return;
     }
 
@@ -1609,6 +1672,9 @@ async function main() {
   console.log(' MAFAZA PRINT AGENT');
   console.log(` Server  : ${CONFIG.server || '(Mode Lokal Saja)'}`);
   console.log(` Event   : ${CONFIG.eventName || CONFIG.eventId || '(Event Aktif Utama)'}`);
+  if (CONFIG.station) {
+    console.log(` Stasiun : ${CONFIG.stationLabel || CONFIG.station} (${CONFIG.station})${CONFIG.acceptUnassigned ? ' + Terima Kiosk Booth' : ''}`);
+  }
   console.log(` Sistem  : ${PLATFORM} (${os.hostname()})${DRY_RUN ? '  [MODE UJI - TANPA CETAK]' : ''}`);
   console.log(' Biarkan jendela ini tetap terbuka agar cetak otomatis berjalan.');
   console.log('==============================================================');
@@ -1626,7 +1692,7 @@ async function main() {
       if (!busy) return;
       api('/api/print-agent/poll', {
         method: 'POST',
-        body: { host: os.hostname(), platform: PLATFORM, canClaim: false, eventId: CONFIG.eventId || null },
+        body: { host: os.hostname(), platform: PLATFORM, canClaim: false, eventId: CONFIG.eventId || null, station: CONFIG.station || null, acceptUnassigned: Boolean(CONFIG.acceptUnassigned) },
         timeoutMs: 8000
       }).catch(() => {});
     }, 15000);

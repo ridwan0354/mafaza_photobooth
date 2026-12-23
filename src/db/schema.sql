@@ -321,3 +321,67 @@ CREATE TABLE IF NOT EXISTS sales_transactions (
 
 CREATE INDEX IF NOT EXISTS idx_sales_products_tenant ON sales_products(tenant_id, active, name);
 CREATE INDEX IF NOT EXISTS idx_sales_tx_tenant_date ON sales_transactions(tenant_id, sold_date, event_id);
+
+CREATE TABLE IF NOT EXISTS running_orders (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  order_number INTEGER NOT NULL,
+  order_code TEXT NOT NULL,
+  guest_pass_id TEXT REFERENCES guest_passes(id) ON DELETE SET NULL,
+  source TEXT NOT NULL DEFAULT 'qr_self',
+  runner_name TEXT DEFAULT '',
+  bib_number TEXT DEFAULT '',
+  route_category TEXT DEFAULT '',
+  route_map_url TEXT DEFAULT '',
+  strava_distance_km TEXT DEFAULT '',
+  strava_duration TEXT DEFAULT '',
+  strava_pace TEXT DEFAULT '',
+  strava_enabled INTEGER NOT NULL DEFAULT 1,
+  qty_4r INTEGER NOT NULL DEFAULT 0,
+  qty_5r INTEGER NOT NULL DEFAULT 0,
+  qty_magnet INTEGER NOT NULL DEFAULT 0,
+  include_softcopy INTEGER NOT NULL DEFAULT 0,
+  unit_price_4r INTEGER NOT NULL DEFAULT 20000,
+  unit_price_5r INTEGER NOT NULL DEFAULT 25000,
+  unit_price_magnet INTEGER NOT NULL DEFAULT 5000,
+  unit_price_softcopy INTEGER NOT NULL DEFAULT 15000,
+  total_amount INTEGER NOT NULL DEFAULT 0,
+  payment_method TEXT NOT NULL DEFAULT 'QRIS',
+  payment_status TEXT NOT NULL DEFAULT 'pending_payment',
+  payment_location TEXT NOT NULL DEFAULT 'field',
+  paid_at DATETIME,
+  paid_by TEXT DEFAULT '',
+  sales_receipt_id TEXT,
+  printer_station TEXT DEFAULT '',
+  pickup_status TEXT NOT NULL DEFAULT 'waiting_payment',
+  ready_at DATETIME,
+  picked_up_at DATETIME,
+  notes TEXT DEFAULT '',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS running_order_items (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES running_orders(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  photo_session_id TEXT REFERENCES photo_sessions(id) ON DELETE SET NULL,
+  media_asset_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  paper_size TEXT NOT NULL DEFAULT '4R',
+  copies INTEGER NOT NULL DEFAULT 1,
+  magnet_qty INTEGER NOT NULL DEFAULT 0,
+  printer_station TEXT DEFAULT '',
+  print_job_id TEXT REFERENCES print_jobs(id) ON DELETE SET NULL,
+  pose_label TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending_payment',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_running_orders_event_num ON running_orders(event_id, order_number DESC);
+CREATE INDEX IF NOT EXISTS idx_running_orders_tenant_event ON running_orders(tenant_id, event_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_running_orders_pass ON running_orders(guest_pass_id);
+CREATE INDEX IF NOT EXISTS idx_running_orders_code ON running_orders(event_id, order_code);
+CREATE INDEX IF NOT EXISTS idx_running_order_items_order ON running_order_items(order_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_running_order_items_job ON running_order_items(print_job_id);

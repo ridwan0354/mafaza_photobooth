@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Panel Kru Event Lari — Mafaza Photobooth</title>
+  <link rel="icon" type="image/jpeg" href="/assets/logo-mafaza.jpg">
+  <style>
+    :root {
+      --bg: #FDF7F0;
+      --card: #FFFDF9;
+      --ink: #2C1A10;
+      --brown: #7B482E;
+      --muted: #846B5C;
+      --border: #EAD8C7;
+      --strava: #FC4C02;
+      --teal: #1F5B56;
+      --gold: #D4A754;
+      --green: #16A34A;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Poppins, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100dvh;
+    }
+    .topbar {
+      background: #381E11; color: #FFF; padding: 12px 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      position: sticky; top: 0; z-index: 40;
+      border-bottom: 2px solid var(--gold);
+    }
+    .topbar h1 { font-size: 16px; font-weight: 800; line-height: 1.2; }
+    .topbar small { font-size: 11.5px; color: #E8D5C4; display: block; }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 14px; }
+    .card {
+      background: var(--card); border: 1.5px solid var(--border); border-radius: 18px;
+      padding: 16px; margin-bottom: 12px; box-shadow: 0 6px 18px rgba(56,30,17,0.06);
+    }
+    .btn {
+      border: none; border-radius: 12px; padding: 10px 14px; font-size: 13px; font-weight: 800;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      text-decoration: none;
+    }
+    .btn-primary { background: var(--strava); color: #FFF; }
+    .btn-green { background: var(--green); color: #FFF; }
+    .btn-teal { background: var(--teal); color: #FFF; }
+    .btn-sec { background: #FFF; color: var(--brown); border: 1.5px solid var(--border); }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .stat-box {
+      background: #FFF; border: 1.5px solid var(--border); border-radius: 14px; padding: 10px 12px; text-align: center;
+    }
+    .stat-box small { display: block; font-size: 11px; color: var(--muted); font-weight: 700; }
+    .stat-box strong { font-size: 20px; font-weight: 900; color: var(--brown); }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
+    .tab-btn {
+      flex: 0 0 auto; padding: 8px 13px; border-radius: 999px; border: 1.5px solid var(--border);
+      background: #FFF; font-size: 12.5px; font-weight: 800; color: var(--brown); cursor: pointer;
+    }
+    .tab-btn.active { background: var(--strava); color: #FFF; border-color: var(--strava); }
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .toolbar input, .toolbar select {
+      padding: 9px 12px; border-radius: 12px; border: 1.5px solid var(--border);
+      background: #FFF; font-size: 13.5px; font-weight: 600; color: var(--ink);
+    }
+    .order-card {
+      background: #FFF; border: 2px solid var(--border); border-radius: 16px;
+      padding: 13px; margin-bottom: 10px;
+    }
+    .order-card.unpaid { border-color: #F59E0B; background: #FFFDF5; }
+    .order-card.ready { border-color: #16A34A; background: #F5FFF8; }
+    .order-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 800;
+    }
+    .b-warn { background: #FEF3C7; color: #92400E; }
+    .b-paid { background: #DCFCE7; color: #166534; }
+    .b-info { background: #E0F2FE; color: #075985; }
+    .b-mag { background: #FFF0DB; color: #B45309; border: 1px solid #F59E0B; }
+    .item-strip {
+      display: flex; align-items: center; gap: 10px; padding: 7px 9px;
+      background: #FDF7F0; border: 1px solid var(--border); border-radius: 10px; margin-top: 6px;
+    }
+    .item-strip img { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: #222; }
+    .actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+    .modal-bg {
+      display: none; position: fixed; inset: 0; z-index: 999; background: rgba(24,14,9,0.78);
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-box {
+      background: #FFFDF9; border: 2px solid var(--border); border-radius: 20px; padding: 20px;
+      max-width: 380px; width: 100%; text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>🏃 Panel Kru Event Lari</h1>
+      <small id="crewEventSubtitle">Memuat event...</small>
+    </div>
+    <div style="display: flex; gap: 6px;">
+      <button type="button" class="btn btn-sec" style="padding: 7px 10px; font-size: 12px;" onclick="window.crewRun.openBannerQrModal()">📲 QR Daftar</button>
+      <a id="crewMingleLink" href="/mingle" class="btn btn-primary" style="padding: 7px 11px; font-size: 12px;">📸 Mingle</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- LOGIN KODE KRU -->
+    <section id="crewLoginCard" class="card" style="max-width: 420px; margin: 28px auto; text-align: center;">
+      <div style="font-size: 40px; margin-bottom: 8px;">🔐</div>
+      <h2 style="font-size: 18px; font-weight: 800; color: var(--brown); margin-bottom: 6px;">Masuk Panel Kru Lapangan</h2>
+      <p style="font-size: 13px; color: var(--muted); margin-bottom: 14px;">
+        Masukkan <strong>Kode Khusus Konfirmasi Tim</strong> untuk memantau order masuk, konfirmasi bayar QRIS/Cash, dan status ambil foto.
+      </p>
+      <div id="crewLoginErr" style="display: none; background: #FEF2F2; color: #B91C1C; border: 1px solid #FCA5A5; border-radius: 10px; padding: 8px 10px; font-size: 12.5px; font-weight: 700; margin-bottom: 10px;"></div>
+      <input type="password" id="inpCrewCodeLogin" inputmode="numeric" placeholder="Kode Rahasia Kru..." style="width: 100%; padding: 12px; border-radius: 12px; border: 1.5px solid var(--border); font-size: 16px; font-weight: 800; text-align: center; margin-bottom: 10px;" onkeydown="if(event.key==='Enter') window.crewRun.login()">
+      <button type="button" id="btnCrewLogin" class="btn btn-primary" style="width: 100%; padding: 13px; font-size: 14.5px;" onclick="window.crewRun.login()">
+        🔓 Buka Panel Order
+      </button>
+    </section>
+
+    <!-- DASHBOARD PANEL KRU -->
+    <section id="crewPanel" style="display: none;">
+      <div class="stats-grid">
+        <div class="stat-box"><small>⏳ Belum Bayar</small><strong id="stPending" style="color: #D97706;">0</strong></div>
+        <div class="stat-box"><small>📸 Siap Foto</small><strong id="stWaitPhoto" style="color: #0284C7;">0</strong></div>
+        <div class="stat-box"><small>🖨️ Proses Cetak</small><strong id="stPrinting" style="color: var(--strava);">0</strong></div>
+        <div class="stat-box"><small>✅ Siap Diambil</small><strong id="stReady" style="color: var(--green);">0</strong></div>
+      </div>
+
+      <div class="tabs" id="crewTabs">
+        <button type="button" class="tab-btn active" data-st="" onclick="window.crewRun.setStatusFilter('')">📋 Semua</button>
+        <button type="button" class="tab-btn" data-st="pending_payment" onclick="window.crewRun.setStatusFilter('pending_payment')">⏳ Belum Bayar</button>
+        <button type="button" class="tab-btn" data-st="waiting_photo" onclick="window.crewRun.setStatusFilter('waiting_photo')">📸 Siap Foto</button>
+        <button type="button" class="tab-btn" data-st="printing" onclick="window.crewRun.setStatusFilter('printing')">🖨️ Sedang Cetak</button>
+        <button type="button" class="tab-btn" data-st="ready_for_pickup" onclick="window.crewRun.setStatusFilter('ready_for_pickup')">✅ Siap Diambil</button>
+        <button type="button" class="tab-btn" data-st="picked_up" onclick="window.crewRun.setStatusFilter('picked_up')">🤝 Selesai</button>
+      </div>
+
+      <div class="toolbar">
+        <input type="text" id="crewSearchInput" placeholder="🔍 Cari RUN-014 / Nama / BIB..." style="flex: 1; min-width: 180px;" oninput="window.crewRun.scheduleReload()">
+        <select id="crewStationFilter" onchange="window.crewRun.loadOrders()">
+          <option value="">🖨️ Semua Operator</option>
+        </select>
+        <button type="button" class="btn btn-sec" onclick="window.crewRun.loadOrders()">🔄 Refresh</button>
+        <button type="button" class="btn btn-sec" onclick="window.crewRun.logout()">🚪 Keluar</button>
+      </div>
+
+      <div id="crewOrdersList"></div>
+    </section>
+  </main>
+
+  <!-- MODAL CETAK ULANG FOTO (4R / 5R + PRINT SERVER / LOKAL) -->
+  <div id="crewReprintModal" class="modal-bg" onclick="if(event.target===this) window.crewRun.closeReprintModal()">
+    <div class="modal-box" style="max-width: 460px; text-align: left; padding: 20px 22px;">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px;">
+        <div>
+          <h3 style="font-size: 18px; font-weight: 800; color: var(--brown); margin: 0;">🖨️ Atur Cetak Ulang Foto</h3>
+          <p id="crewReprintSub" style="font-size: 12px; color: var(--muted); margin-top: 2px;">Pilih jumlah lembar, ukuran kertas 4R/5R, dan metode cetak</p>
+        </div>
+        <button type="button" onclick="window.crewRun.closeReprintModal()" style="width: 32px; height: 32px; border-radius: 50%; border: none; background: rgba(123,72,46,0.12); color: var(--brown); font-weight: 800; cursor: pointer; font-size: 15px;">✕</button>
+      </div>
+
+      <div style="background: var(--bg); border: 1.5px solid var(--border); border-radius: 14px; padding: 10px 12px; margin-bottom: 12px; display: flex; align-items: center; gap: 12px;">
+        <img id="crewReprintThumb" src="" alt="Foto" style="width: 56px; height: 72px; object-fit: contain; border-radius: 8px; background: #FFF; border: 1px solid var(--border);">
+        <div style="flex: 1; min-width: 0;">
+          <div id="crewReprintOrderLbl" style="font-size: 14px; font-weight: 900; color: var(--ink);">RUN-001</div>
+          <div id="crewReprintPoseLbl" style="font-size: 12px; color: var(--brown); font-weight: 700;">Pose #1</div>
+          <div id="crewReprintOrigMeta" style="font-size: 11px; color: var(--muted); margin-top: 2px;">-</div>
+        </div>
+      </div>
+
+      <!-- Jumlah Lembar -->
+      <div style="background: #FFF6EB; border: 1.5px solid var(--border); border-radius: 14px; padding: 11px 13px; margin-bottom: 12px;">
+        <div style="font-size: 12px; font-weight: 800; color: var(--brown); margin-bottom: 8px;">📄 Mau cetak berapa lembar?</div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+          <div style="display: inline-flex; align-items: center; gap: 10px;">
+            <button type="button" class="btn btn-sec" style="width: 36px; height: 36px; padding: 0; font-size: 18px;" onclick="window.crewRun.adjustReprintCopies(-1)">−</button>
+            <strong id="crewReprintQtyDisplay" style="font-size: 20px; min-width: 28px; text-align: center; color: var(--ink);">1</strong>
+            <button type="button" class="btn btn-sec" style="width: 36px; height: 36px; padding: 0; font-size: 18px;" onclick="window.crewRun.adjustReprintCopies(1)">+</button>
+          </div>
+          <div style="display: flex; gap: 5px;">
+            <button type="button" class="btn btn-sec crew-rp-qty" data-q="1" onclick="window.crewRun.setReprintCopies(1)" style="padding: 6px 10px; font-size: 12px;">1×</button>
+            <button type="button" class="btn btn-sec crew-rp-qty" data-q="2" onclick="window.crewRun.setReprintCopies(2)" style="padding: 6px 10px; font-size: 12px;">2×</button>
+            <button type="button" class="btn btn-sec crew-rp-qty" data-q="3" onclick="window.crewRun.setReprintCopies(3)" style="padding: 6px 10px; font-size: 12px;">3×</button>
+            <button type="button" class="btn btn-sec crew-rp-qty" data-q="4" onclick="window.crewRun.setReprintCopies(4)" style="padding: 6px 10px; font-size: 12px;">4×</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pilihan Kertas 4R vs 5R -->
+      <div style="margin-bottom: 12px;">
+        <div style="font-size: 12px; font-weight: 800; color: var(--brown); margin-bottom: 7px;">📐 Pilih Ukuran Kertas Cetak:</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <button type="button" id="crewReprintOpt4R" onclick="window.crewRun.setReprintPaper('4R')" style="text-align: left; padding: 10px 11px; border-radius: 13px; border: 2px solid var(--strava); background: #FFF4EE; cursor: pointer;">
+            <div style="font-size: 14px; font-weight: 800; color: var(--ink);">📄 4R (10×15 cm)</div>
+            <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">Otomatis langsung cetak</div>
+          </button>
+          <button type="button" id="crewReprintOpt5R" onclick="window.crewRun.setReprintPaper('5R')" style="text-align: left; padding: 10px 11px; border-radius: 13px; border: 2px solid var(--border); background: #FFF; cursor: pointer;">
+            <div style="font-size: 14px; font-weight: 800; color: var(--ink);">📄 5R (13×18 cm)</div>
+            <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">Konfirmasi ganti kertas 5R</div>
+          </button>
+        </div>
+      </div>
+
+      <div id="crewReprint5rNotice" style="display: none; background: #FFF8E6; border: 1.5px solid var(--gold); border-radius: 11px; padding: 9px 11px; margin-bottom: 12px; font-size: 11.5px; color: #5A3E1B; line-height: 1.4;">
+        <div><strong>⚠️ Konfirmasi Kertas 5R:</strong> Laptop Operator akan diminta konfirmasi ganti kertas 5R terlebih dahulu sebelum mencetak.</div>
+        <label style="display: flex; align-items: center; gap: 7px; margin-top: 6px; font-weight: 700; cursor: pointer;">
+          <input type="checkbox" id="crewReprint5rReadyChk" style="accent-color: var(--strava);">
+          <span>Kertas 5R sudah terpasang di printer (langsung cetak)</span>
+        </label>
+      </div>
+
+      <!-- Tujuan Printer Operator -->
+      <div style="margin-bottom: 14px;">
+        <label style="display: block; font-size: 12px; font-weight: 800; color: var(--brown); margin-bottom: 5px;">🖨️ Tujuan Laptop Printer (untuk Cetak Server):</label>
+        <select id="crewReprintStationSel" style="width: 100%; padding: 9px 11px; border-radius: 11px; border: 1.5px solid var(--border); font-size: 13px; font-weight: 700; color: var(--ink); background: #FFF;">
+          <option value="operator_1">🖨️ Operator 1</option>
+          <option value="operator_2">🖨️ Operator 2</option>
+        </select>
+      </div>
+
+      <div id="crewReprintErr" style="display: none; background: #FEF2F2; color: #B91C1C; border: 1px solid #FCA5A5; border-radius: 10px; padding: 8px 10px; font-size: 12px; font-weight: 700; margin-bottom: 10px;"></div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <button type="button" id="btnCrewReprintServer" class="btn btn-primary" style="width: 100%; padding: 12px; font-size: 14px;" onclick="window.crewRun.submitReprintServer()">
+          🚀 Kirim Cetak ke Server (<span id="crewReprintBtnQty">1</span>×)
+        </button>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" id="btnCrewReprintLocal" class="btn btn-teal" style="flex: 1; padding: 10px; font-size: 12.5px;" onclick="window.crewRun.submitReprintLocal()">
+            🖨️ Print Lokal Langsung
+          </button>
+          <button type="button" class="btn btn-sec" style="padding: 10px 16px; font-size: 12.5px;" onclick="window.crewRun.closeReprintModal()">Batal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL QR PENDAFTARAN -->
+  <div id="bannerQrModal" class="modal-bg" onclick="if(event.target===this) this.style.display='none'">
+    <div class="modal-box">
+      <h3 style="font-size: 16px; font-weight: 800; color: var(--brown); margin-bottom: 6px;">📲 QR Pendaftaran Pelari</h3>
+      <p style="font-size: 12px; color: var(--muted); margin-bottom: 10px;">Tunjukkan ke pelari agar langsung scan &amp; isi data Strava dari HP mereka.</p>
+      <img id="bannerQrImg" src="" alt="QR Daftar" style="width: 240px; height: 240px; border-radius: 14px; border: 2px solid var(--border); padding: 6px; background: #FFF; margin: 0 auto 10px; display: block;">
+      <div id="bannerQrLinkText" style="font-size: 11.5px; color: var(--muted); word-break: break-all; margin-bottom: 12px;"></div>
+      <button type="button" class="btn btn-primary" style="width: 100%;" onclick="document.getElementById('bannerQrModal').style.display='none'">Tutup</button>
+    </div>
+  </div>
+
+  <script src="/js/notify.js?v=run-v1.0"></script>
+  <script src="/js/print-client.js?v=run-v1.0"></script>
+  <script src="/js/crew-run.js?v=run-v1.4"></script>
+</body>
+</html>

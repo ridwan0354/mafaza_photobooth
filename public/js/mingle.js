@@ -668,6 +668,9 @@ class MingleBoothEngine {
     this.updateOfflineGalleryBadge();
     this.syncDefaultEventFilter(false);
     this.applyMingleVideoTransform();
+    if (window.MafazaMingleRunning && typeof window.MafazaMingleRunning.onEventConfigUpdated === 'function') {
+      window.MafazaMingleRunning.onEventConfigUpdated(this);
+    }
   }
 
   getDefaultEventFilter() {
@@ -1971,6 +1974,104 @@ class MingleBoothEngine {
     await this.finalizeCapturedDataUrl(orientedUrl);
   }
 
+  /**
+   * Proses foto DSLR/Mirrorless (Sony A7III/A6400 24MP) dalam 1 PASS TUNGGAL:
+   * decode langsung dari Blob (hardware createImageBitmap / ObjectURL) ->
+   * rotasi + crop orientasi + resize maxDim sekaligus dalam 1 canvas ->
+   * 1x encode JPEG (tanpa FileReader Base64 14MB & tanpa decode/encode 2x!).
+   */
+  async processIncomingPhotoBlobFast(blob, maxDim = 2048) {
+    if (!blob) return null;
+    let src = null;
+    let isBitmap = false;
+    let objUrl = null;
+    try {
+      if (typeof createImageBitmap === 'function') {
+        try {
+          src = await createImageBitmap(blob);
+          isBitmap = true;
+        } catch (e) {
+          src = null;
+        }
+      }
+      if (!src && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        objUrl = URL.createObjectURL(blob);
+        const im = new Image();
+        im.src = objUrl;
+        await new Promise((res, rej) => {
+          im.onload = res;
+          im.onerror = () => rej(new Error('Gagal mendecode JPEG kamera.'));
+        });
+        src = im;
+      }
+      if (!src) return null;
+
+      const rawW = src.width || src.naturalWidth || 0;
+      const rawH = src.height || src.naturalHeight || 0;
+      if (!rawW || !rawH) return null;
+
+      const rotCfg = [0, 90, 180, 270].includes(this.cameraRotation) ? this.cameraRotation : 0;
+      // EXIF guard: jika gambar sudah potret secara alami, jangan putar 90/270 lagi
+      const rot = ((rotCfg === 90 || rotCfg === 270) && rawH > rawW) ? 0 : rotCfg;
+      const swap = (rot === 90 || rot === 270);
+      const effW = swap ? rawH : rawW;
+      const effH = swap ? rawW : rawH;
+
+      const effective = this.getEffectiveCaptureOrientation();
+      const targetRatio = effective === 'portrait' ? (2 / 3) : (3 / 2);
+      const curRatio = effW / effH;
+      const needsPortraitCrop = effective === 'portrait' && curRatio > 0.75;
+      const needsLandscapeCrop = effective === 'landscape' && curRatio < 1.32;
+
+      let cropW = effW;
+      let cropH = effH;
+      if (needsPortraitCrop || needsLandscapeCrop) {
+        if (curRatio > targetRatio) {
+          cropW = Math.max(1, Math.round(effH * targetRatio));
+          cropH = effH;
+        } else {
+          cropW = effW;
+          cropH = Math.max(1, Math.round(effW / targetRatio));
+        }
+      }
+
+      const maxCropSide = Math.max(cropW, cropH);
+      const downScale = maxCropSide > maxDim ? (maxDim / maxCropSide) : 1;
+      const outW = Math.max(1, Math.round(cropW * downScale));
+      const outH = Math.max(1, Math.round(cropH * downScale));
+
+      const c = document.createElement('canvas');
+      c.width = outW;
+      c.height = outH;
+      const ctx = c.getContext('2d');
+      if (!ctx) return null;
+
+      if (rot === 0) {
+        const sx = Math.max(0, Math.round((rawW - cropW) / 2));
+        const sy = Math.max(0, Math.round((rawH - cropH) / 2));
+        ctx.drawImage(src, sx, sy, cropW, cropH, 0, 0, outW, outH);
+      } else {
+        // Transformasi terpusat: rotasi + crop center + scale dalam 1 pass!
+        ctx.translate(outW / 2, outH / 2);
+        ctx.rotate((rot * Math.PI) / 180);
+        const drawRawW = Math.round(rawW * downScale);
+        const drawRawH = Math.round(rawH * downScale);
+        ctx.drawImage(src, -drawRawW / 2, -drawRawH / 2, drawRawW, drawRawH);
+      }
+
+      return c.toDataURL('image/jpeg', 0.88);
+    } catch (e) {
+      return null;
+    } finally {
+      if (isBitmap && src && typeof src.close === 'function') {
+        try { src.close(); } catch (e) {}
+      }
+      if (objUrl) {
+        try { URL.revokeObjectURL(objUrl); } catch (e) {}
+      }
+    }
+  }
+
   async handleIncomingPhysicalPhoto(url, opts = {}) {
     if (!opts.fromCaptureLock && this.isProcessingCapture) return;
     if (!url || /\/frame\.jpg/i.test(url)) {
@@ -1990,14 +2091,17 @@ class MingleBoothEngine {
       const res = await fetch(fetchUrl, { mode: 'cors', cache: 'no-store' });
       if (!res.ok) throw new Error('Foto dari kamera tidak ditemukan.');
       const blob = await res.blob();
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result);
-        reader.onerror = () => reject(new Error('Gagal membaca data JPEG.'));
-        reader.readAsDataURL(blob);
-      });
-      const rotatedUrl = await this.rotateDataUrlIfNeeded(dataUrl, true);
-      const orientedUrl = await this.enforceCaptureOrientationDataUrl(rotatedUrl);
+      let orientedUrl = await this.processIncomingPhotoBlobFast(blob, 2048);
+      if (!orientedUrl) {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('Gagal membaca data JPEG.'));
+          reader.readAsDataURL(blob);
+        });
+        const rotatedUrl = await this.rotateDataUrlIfNeeded(dataUrl, true);
+        orientedUrl = await this.enforceCaptureOrientationDataUrl(rotatedUrl);
+      }
       await this.finalizeCapturedDataUrl(orientedUrl);
     } catch (e) {
       console.error('Physical shutter load error:', e);
@@ -2053,7 +2157,8 @@ class MingleBoothEngine {
     this._physicalReadyArmed = false;
     this.setProcessingOverlay(true, this.filesOnlyMode ? 'Menyiapkan galeri file HD & QR...' : 'Memasang bingkai & membuat QR...');
     try {
-      await this.setUsbMingleListen(false);
+      // Non-blocking agar transisi ke layar Hasil tidak tertahan oleh USB lock kamera Sony (~300-500ms)
+      this.setUsbMingleListen(false).catch(() => {});
       this.stopLiveViewLoop();
       this.stopWebcam();
 
@@ -2103,11 +2208,12 @@ class MingleBoothEngine {
         if (resTitle) resTitle.innerText = '✨ Hasil Foto Tamu';
         if (resHint) resHint.innerText = 'Geser foto untuk atur posisi';
 
-        try {
-          if (navigator.onLine !== false) {
-            await Promise.race([this.fetchTemplates(), new Promise(r => setTimeout(r, 1200))]);
-          }
-        } catch (e) {}
+        // Jangan blokir layar Hasil menunggu internet (hemat 600-1200ms!); template sudah terpilih di memori
+        if (!this.selectedTemplate && navigator.onLine !== false) {
+          try {
+            await Promise.race([this.fetchTemplates(), new Promise(r => setTimeout(r, 1000))]);
+          } catch (e) {}
+        }
         await this.loadAndKeySelectedTemplate();
         const slotsArr = this.activeSlots || [];
         const slotsCount = slotsArr.length || 1;
@@ -2128,6 +2234,10 @@ class MingleBoothEngine {
 
       this.showScreen('screenMingleResult');
       this.setProcessingOverlay(false);
+      if (window.MafazaMingleRunning) {
+        window.MafazaMingleRunning.applyActiveOrderGuestPassToMingle();
+        window.MafazaMingleRunning.renderResultPanels();
+      }
 
       await this.issuePassCreateAndSync();
     } catch (e) {
@@ -2147,6 +2257,38 @@ class MingleBoothEngine {
 
   async loadAndKeySelectedTemplate() {
     if (!this.selectedTemplate) return;
+    if (this.selectedTemplate.isBorderlessRunning) {
+      const tplW = this.selectedTemplate.width || 1200;
+      const tplH = this.selectedTemplate.height || 1800;
+      const canvas = document.getElementById('mingleFinalCanvas');
+      if (canvas) {
+        canvas.width = tplW;
+        canvas.height = tplH;
+      }
+      this.applyOrientationLayout(tplW, tplH);
+      this.cachedKeyedFrame = null;
+      this.activeSlots = [{ id: 'slot_full', pose_index: 1, x: 0, y: 0, width: tplW, height: tplH }];
+      this.activeSlot = this.activeSlots[0];
+      return;
+    }
+
+    // Cache hasil chroma-key frame per template agar sesi ke-2 dst. langsung 0ms tanpa hitung ulang jutaan piksel
+    const cacheKey = `${this.selectedTemplate.id || ''}|${this.selectedTemplate.image_storage_key || ''}|${this.selectedTemplate.chroma_key ? 1 : 0}|${JSON.stringify(this.selectedTemplate.slots || [])}`;
+    if (!this._keyedFrameCache) this._keyedFrameCache = new Map();
+    const cachedEntry = this._keyedFrameCache.get(cacheKey);
+    if (cachedEntry && cachedEntry.frameCanvas) {
+      const canvas = document.getElementById('mingleFinalCanvas');
+      if (canvas) {
+        canvas.width = cachedEntry.tplW;
+        canvas.height = cachedEntry.tplH;
+      }
+      this.applyOrientationLayout(cachedEntry.tplW, cachedEntry.tplH);
+      this.cachedKeyedFrame = cachedEntry.frameCanvas;
+      this.activeSlots = cachedEntry.slots;
+      this.activeSlot = cachedEntry.slots[0];
+      return;
+    }
+
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.src = this.selectedTemplate.image_storage_key;
@@ -2301,6 +2443,10 @@ class MingleBoothEngine {
     this.cachedKeyedFrame = frameCanvas;
     this.activeSlots = slots;
     this.activeSlot = slots[0];
+    if (this._keyedFrameCache) {
+      if (this._keyedFrameCache.size > 8) this._keyedFrameCache.clear();
+      this._keyedFrameCache.set(cacheKey, { frameCanvas, slots, tplW, tplH });
+    }
   }
 
   getFilterCss(key) {
@@ -2456,6 +2602,9 @@ class MingleBoothEngine {
     if (this.cachedKeyedFrame) {
       ctx.drawImage(this.cachedKeyedFrame, 0, 0, w, h);
     }
+    if (window.MafazaMingleRunning && typeof window.MafazaMingleRunning.drawStickersOnResultCanvas === 'function') {
+      window.MafazaMingleRunning.drawStickersOnResultCanvas(ctx, w, h);
+    }
     this.updateSlotZoomBadge();
   }
 
@@ -2605,6 +2754,11 @@ class MingleBoothEngine {
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
       const coords = toCanvasCoords(e.clientX, e.clientY);
+      if (activePointers.size === 1 && window.MafazaMingleRunning && window.MafazaMingleRunning.handleCanvasPointerDown(coords)) {
+        dragging = false;
+        pinching = false;
+        return;
+      }
       const hitIdx = this.findResultSlotAt(coords.x, coords.y);
       if (this.selectedSlotIdx !== hitIdx) {
         this.selectedSlotIdx = hitIdx;
@@ -2629,6 +2783,10 @@ class MingleBoothEngine {
     canvas.addEventListener('pointermove', (e) => {
       if (!activePointers.has(e.pointerId)) return;
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (window.MafazaMingleRunning && window.MafazaMingleRunning.draggingStickerKey) {
+        const coords = toCanvasCoords(e.clientX, e.clientY);
+        if (window.MafazaMingleRunning.handleCanvasPointerMove(coords, canvas)) return;
+      }
       const idx = typeof this.selectedSlotIdx === 'number' ? this.selectedSlotIdx : 0;
       const tr = this.getSlotTransform(idx);
 
@@ -2653,6 +2811,10 @@ class MingleBoothEngine {
     });
     const endPointer = (e) => {
       activePointers.delete(e.pointerId);
+      if (window.MafazaMingleRunning && window.MafazaMingleRunning.handleCanvasPointerUp()) {
+        scheduleSync();
+        return;
+      }
       if (activePointers.size === 0) {
         if (dragging || pinching) {
           dragging = false;
@@ -2955,7 +3117,7 @@ class MingleBoothEngine {
       tenantId: this.tenantId,
       eventId: this.eventId,
       guestPass: this.guestPass || null,
-      templateId: this.selectedTemplate ? this.selectedTemplate.id : null,
+      templateId: (this.selectedTemplate && !this.selectedTemplate.isBorderlessRunning) ? this.selectedTemplate.id : null,
       templateName: this.selectedTemplate ? this.selectedTemplate.name : null,
       photos: [...(this.capturedPhotos || [])],
       filesOnlyMode: Boolean(this.filesOnlyMode),
@@ -3025,6 +3187,19 @@ class MingleBoothEngine {
           linkEl.href = gUrl;
           linkEl.style.display = 'inline-block';
         }
+      }
+    } else if (isStillCurrent()) {
+      if (snap.guestPass.qrDataUrl && qrImg) {
+        qrImg.src = snap.guestPass.qrDataUrl;
+        qrImg.style.display = 'block';
+        if (qrPh) qrPh.style.display = 'none';
+        if (qrHint) qrHint.style.display = 'block';
+      }
+      const token = snap.guestPass.token || snap.guestPass.token_plain;
+      const gUrl = snap.guestPass.galleryUrl || (token ? `/gallery/g/${token}` : null);
+      if (linkEl && gUrl) {
+        linkEl.href = gUrl;
+        linkEl.style.display = 'inline-block';
       }
     }
 
@@ -3165,6 +3340,9 @@ class MingleBoothEngine {
           if (paperConfirmed) formData.append('paperConfirmed', 'true');
           if (completedLocally) formData.append('completedLocally', 'true');
           if (localPrinterName) formData.append('printerName', localPrinterName);
+          if (window.MafazaMingleRunning && window.MafazaMingleRunning.enabled && window.MafazaMingleRunning.printerStation) {
+            formData.append('printerStation', window.MafazaMingleRunning.printerStation);
+          }
         }
         if (reqOrderPaper !== undefined || reqOrderCopies !== undefined) {
           formData.append('requestedPrintCopies', String(reqOrderCopies || 0));
@@ -3217,6 +3395,9 @@ class MingleBoothEngine {
           if (paperConfirmed) formData.append('paperConfirmed', 'true');
           if (completedLocally) formData.append('completedLocally', 'true');
           if (localPrinterName) formData.append('printerName', localPrinterName);
+          if (window.MafazaMingleRunning && window.MafazaMingleRunning.enabled && window.MafazaMingleRunning.printerStation) {
+            formData.append('printerStation', window.MafazaMingleRunning.printerStation);
+          }
         }
         if (isLastBatch && (reqOrderPaper !== undefined || reqOrderCopies !== undefined)) {
           formData.append('requestedPrintCopies', String(reqOrderCopies || 0));
@@ -3708,6 +3889,25 @@ class MingleBoothEngine {
   }
 
   nextGuest() {
+    if (window.MafazaMingleRunning && window.MafazaMingleRunning.enabled) {
+      if (window.MafazaMingleRunning.walkinCart.length > 0) {
+        const msg = 'Masih ada foto di keranjang walk-in yang belum di-checkout. Yakin lanjut ke tamu berikutnya?';
+        if (window.showAppConfirm) {
+          window.showAppConfirm(msg, {
+            title: 'Keranjang Walk-In Belum Selesai',
+            icon: '🛒',
+            confirmText: 'Ya, Lanjut Tamu Berikutnya',
+            cancelText: 'Kembali'
+          }).then((ok) => {
+            if (ok) this.proceedNextGuest();
+          });
+          return;
+        }
+        if (!confirm(msg)) return;
+      }
+      this.proceedNextGuest();
+      return;
+    }
     if (!this.filesOnlyMode && (this.capturedPhotos || []).length > 0 && !this._sessionPrintDispatched && !this._finishPrintOrderResolved) {
       const modal = document.getElementById('mingleFinishPrintOrderModal');
       if (modal) {
@@ -3724,6 +3924,9 @@ class MingleBoothEngine {
     this.stopLiveViewLoop();
     this.stopWebcam();
     this.resetSessionCaptureState();
+    if (window.MafazaMingleRunning && window.MafazaMingleRunning.enabled) {
+      window.MafazaMingleRunning.clearActiveOrder(true);
+    }
     this.showScreen('screenMingleWelcome');
   }
 
@@ -3811,7 +4014,7 @@ class MingleBoothEngine {
       tenantId: this.tenantId,
       eventId: this.eventId,
       guestPass: this.guestPass || null,
-      templateId: this.selectedTemplate ? this.selectedTemplate.id : null,
+      templateId: (this.selectedTemplate && !this.selectedTemplate.isBorderlessRunning) ? this.selectedTemplate.id : null,
       templateName: this.selectedTemplate ? this.selectedTemplate.name : null,
       photos: [...(this.capturedPhotos || [])],
       filesOnlyMode: Boolean(this.filesOnlyMode),

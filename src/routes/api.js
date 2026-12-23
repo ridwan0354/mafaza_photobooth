@@ -18,6 +18,8 @@ import * as auditService from '../services/audit.js';
 import * as appBuilder from '../services/appBuilder.js';
 import * as cameraService from '../services/camera.js';
 import * as salesService from '../services/sales.js';
+import * as runningService from '../services/running.js';
+import * as qrisService from '../services/qris.js';
 import { optimizePhotoFile, generateThumbnailFile } from '../services/imageOptimizer.js';
 import QRCode from 'qrcode';
 
@@ -619,13 +621,24 @@ function sanitizeEventForPublic(event, isAuthed, scopedEventId = null) {
   const canSeeSecrets = Boolean(isAuthed && (!scopedEventId || scopedEventId === event.id));
   if (canSeeSecrets) return event;
   const safeCfg = (event.config && typeof event.config === 'object') ? { ...event.config } : undefined;
-  if (safeCfg) delete safeCfg.pinLock;
+  if (safeCfg) {
+    delete safeCfg.pinLock;
+    if (safeCfg.runningMode && typeof safeCfg.runningMode === 'object') {
+      safeCfg.runningMode = { ...safeCfg.runningMode };
+      delete safeCfg.runningMode.crewConfirmCode;
+      safeCfg.runningMode.hasDynamicQris = Boolean(safeCfg.runningMode.qrisPayload);
+      delete safeCfg.runningMode.qrisPayload;
+    }
+  }
   let safeConfigJson = event.config_json;
   if (typeof safeConfigJson === 'string') {
     try {
       const parsedJson = JSON.parse(safeConfigJson);
       if (parsedJson && typeof parsedJson === 'object') {
         delete parsedJson.pinLock;
+        if (parsedJson.runningMode && typeof parsedJson.runningMode === 'object') {
+          delete parsedJson.runningMode.crewConfirmCode;
+        }
         safeConfigJson = JSON.stringify(parsedJson);
       }
     } catch (e) {}
@@ -1766,6 +1779,11 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
       } catch (e) {}
     }
 
+    // Jika sesi terkait dengan Running Order yang sudah lunas & menunggu foto, tandai status photo_taken
+    if (session.guest_pass_id && hasSessionMedia) {
+      runningService.markOrderPhotoTakenByPass(session.guest_pass_id);
+    }
+
     // If print requested
     let printJob = null;
     if (req.body.printRequested === 'true') {
@@ -1775,6 +1793,7 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
         const paperConfirmed = req.body.paperConfirmed === 'true' || req.body.paperConfirmed === '1';
         const completedLocally = req.body.completedLocally === 'true' || req.body.completedLocally === '1' || req.body.completedLocally === true;
         const printerName = req.body.printerName || null;
+        const printerStation = req.body.printerStation || req.body.station || '';
         const baseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
         printJob = printService.createPrintJob(
           session.tenant_id,
@@ -1783,7 +1802,7 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
           sessionId,
           finalAssetId,
           copies,
-          { baseUrl, paperSize, paperConfirmed, completedLocally, printerName }
+          { baseUrl, paperSize, paperConfirmed, completedLocally, printerName, printerStation }
         );
       }
     }
@@ -2136,9 +2155,10 @@ apiRouter.get('/print-agent/info', authMiddleware(), (req, res) => {
     const tenantId = req.user.tenantId;
     const scopedEventId = getScopedEventId(req);
     const effectiveEventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
+    const station = req.query.station ? String(req.query.station).trim() : null;
     res.json({
       key: printService.getOrCreateAgentKey(tenantId),
-      status: printService.getAgentStatus(tenantId, effectiveEventId)
+      status: printService.getAgentStatus(tenantId, effectiveEventId, station)
     });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -2148,7 +2168,8 @@ apiRouter.get('/print-agent/info', authMiddleware(), (req, res) => {
 apiRouter.get('/print-agent/status', authMiddleware(), (req, res) => {
   const scopedEventId = getScopedEventId(req);
   const effectiveEventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
-  res.json(printService.getAgentStatus(req.user.tenantId, effectiveEventId));
+  const station = req.query.station ? String(req.query.station).trim() : null;
+  res.json(printService.getAgentStatus(req.user.tenantId, effectiveEventId, station));
 });
 
 apiRouter.post('/print-agent/regenerate', authMiddleware(), requireMasterSession, (req, res) => {
@@ -2165,14 +2186,18 @@ apiRouter.post('/print-agent/poll', agentAuth, (req, res) => {
     const body = req.body || {};
     const canClaim = body.canClaim !== false;
     const agentEventId = body.eventId ? String(body.eventId).trim().slice(0, 80) : null;
+    const agentStation = body.station ? String(body.station).trim().slice(0, 32) : null;
+    const acceptUnassigned = Boolean(body.acceptUnassigned);
     printService.touchAgent(req.agentTenantId, {
       host: String(body.host || '').slice(0, 80),
       platform: String(body.platform || '').slice(0, 20),
       printers: Array.isArray(body.printers) ? body.printers.slice(0, 40) : undefined,
       canClaim,
-      eventId: agentEventId
+      eventId: agentEventId,
+      station: agentStation,
+      acceptUnassigned
     });
-    res.json({ jobs: canClaim ? printService.claimAgentJobs(req.agentTenantId, agentEventId) : [] });
+    res.json({ jobs: canClaim ? printService.claimAgentJobs(req.agentTenantId, agentEventId, agentStation, { acceptUnassigned }) : [] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2202,9 +2227,15 @@ function resolveDownloadEventScope(req) {
   const scopedEventId = getScopedEventId(req);
   const reqEvId = req.query.eventId ? String(req.query.eventId).trim() : null;
   const targetEvId = scopedEventId || reqEvId || null;
-  if (!targetEvId) return null;
-  const ev = eventService.getEventById(targetEvId, req.user?.tenantId || null);
-  return ev ? { eventId: ev.id, eventName: ev.name } : { eventId: targetEvId, eventName: '' };
+  const station = printService.normalizePrinterStation(req.query.station || '');
+  const ev = targetEvId ? eventService.getEventById(targetEvId, req.user?.tenantId || null) : null;
+  const stationLabel = station ? runningService.getStationLabel(ev ? runningService.getEventRunningConfig(ev) : null, station) : '';
+  if (!targetEvId && !station) return null;
+  return {
+    eventId: ev ? ev.id : (targetEvId || ''),
+    eventName: ev ? ev.name : '',
+    ...(station ? { station, stationLabel } : {})
+  };
 }
 
 apiRouter.get('/print-agent/download/:os', authMiddleware(), async (req, res) => {
@@ -2216,11 +2247,14 @@ apiRouter.get('/print-agent/download/:os', authMiddleware(), async (req, res) =>
     const key = printService.getOrCreateAgentKey(tenantId);
     const eventScope = resolveDownloadEventScope(req);
     const zipBuf = appBuilder.buildPrintAgentZip(os, serverUrl.replace(/\/+$/, ''), key, eventScope);
-    const suffix = eventScope && eventScope.eventName
-      ? '-' + eventScope.eventName.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 28)
+    const evSuffix = eventScope && eventScope.eventName
+      ? '-' + eventScope.eventName.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 24)
+      : '';
+    const stSuffix = eventScope && eventScope.station
+      ? '-' + eventScope.station.replace(/[^A-Za-z0-9_-]+/g, '_')
       : '';
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="Mafaza-Print-Agent-${os === 'windows' ? 'Windows' : 'macOS'}${suffix}.zip"`);
+    res.setHeader('Content-Disposition', `attachment; filename="Mafaza-Print-Agent-${os === 'windows' ? 'Windows' : 'macOS'}${evSuffix}${stSuffix}.zip"`);
     res.send(zipBuf);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2243,7 +2277,9 @@ apiRouter.post('/print-jobs/:id/browser-printed', (req, res) => {
 apiRouter.get('/print-jobs', authMiddleware(), (req, res) => {
   const scopedEventId = getScopedEventId(req);
   const eventId = scopedEventId || req.query.eventId || null;
-  const jobs = printService.getPrintJobs(req.user.tenantId, eventId);
+  const station = req.query.station ? String(req.query.station).trim() : null;
+  const includeUnassigned = req.query.includeUnassigned === '1' || req.query.includeUnassigned === 'true';
+  const jobs = printService.getPrintJobs(req.user.tenantId, eventId, station, { includeUnassigned });
   res.json(jobs);
 });
 
@@ -3437,5 +3473,416 @@ apiRouter.delete('/sales/transactions/:id', authMiddleware(), (req, res) => {
   } catch (err) {
     const code = err.statusCode || (/tidak ditemukan/i.test(err.message) ? 404 : 400);
     res.status(code).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// 11. RUNNING EVENT MINGLE (STRAVA STICKER, PRE-ORDER QRIS/CASH, WALK-IN & MULTI-OPERATOR)
+// ==========================================
+
+function resolveRequestBaseUrl(req) {
+  const proto = req.headers['x-forwarded-proto']
+    ? String(req.headers['x-forwarded-proto']).split(',')[0].trim()
+    : req.protocol;
+  return `${proto}://${req.get('host')}`;
+}
+
+function authorizeRunningCrewOrAdmin(req, eventId) {
+  const opt = resolveOptionalAuth(req);
+  if (opt.isAuthed) {
+    if (opt.scopedEventId && eventId && opt.scopedEventId !== eventId) {
+      return { ok: false, status: 403, error: 'Akses ditolak: sesi admin terkunci ke event lain.' };
+    }
+    return { ok: true, isAdmin: true, tenantId: opt.tenantId, actorName: 'Operator Admin' };
+  }
+  const crewCode = String(req.headers['x-crew-code'] || req.query?.crewCode || req.body?.crewCode || '').trim();
+  const ev = eventId ? eventService.getEventById(eventId) : runningService.resolveRunningEvent(null);
+  if (!ev) return { ok: false, status: 404, error: 'Event lari tidak ditemukan.' };
+  if (crewCode && runningService.verifyCrewCode(ev, crewCode)) {
+    return { ok: true, isAdmin: false, tenantId: ev.tenant_id, eventId: ev.id, actorName: 'Kru Lapangan' };
+  }
+  return { ok: false, status: 401, error: 'Kode konfirmasi kru atau sesi Admin diperlukan.' };
+}
+
+// Info publik event lari (untuk halaman /run & /run/:eventId — tidak memuat kode rahasia!)
+apiRouter.get(['/running/event', '/running/event/:eventId'], (req, res) => {
+  try {
+    const info = runningService.getPublicRunningEventInfo(req.params.eventId || req.query.eventId || null);
+    if (!info) return res.status(404).json({ error: 'Belum ada event lari yang aktif.' });
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json(info);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Pin event sebagai tujuan QR Banner Permanen (/run)
+apiRouter.post('/running/active-event', authMiddleware(), (req, res) => {
+  try {
+    const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
+    const eventId = scopedEventId || String(req.body?.eventId || '').trim();
+    if (!eventId) return res.status(400).json({ error: 'eventId wajib diisi.' });
+    const result = runningService.setActiveRunningEvent(tenantId, eventId);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// QR Banner Pendaftaran siap cetak (permanen /run atau khusus /run/:eventId)
+apiRouter.get(['/running/banner-qr', '/running/banner-qr/:eventId'], async (req, res) => {
+  try {
+    const baseUrl = resolveRequestBaseUrl(req);
+    const specificEventId = req.params.eventId ? String(req.params.eventId).trim() : '';
+    const isPermanent = !specificEventId || req.query.permanent === '1';
+    const targetPath = isPermanent ? '/run' : `/run/${encodeURIComponent(specificEventId)}`;
+    const fullUrl = `${baseUrl.replace(/\/+$/, '')}${targetPath}`;
+    const size = Math.max(240, Math.min(900, parseInt(req.query.size, 10) || 460));
+    const qrDataUrl = await qrService.createQrWithLogoDataUrl(fullUrl, { size });
+    if (req.query.format === 'png') {
+      const base64 = qrDataUrl.replace(/^data:image\/png;base64,/, '');
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.send(Buffer.from(base64, 'base64'));
+    }
+    res.json({ url: fullUrl, path: targetPath, isPermanent, qrDataUrl });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// QR Code Tiket + Galeri Pribadi Pelari (PNG cached — 0 beban library di HP pelari!)
+apiRouter.get('/running/ticket-qr/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length > 100) return res.status(400).end();
+    const pass = qrService.resolveGuestPass(token);
+    if (!pass) return res.status(404).end();
+    const baseUrl = resolveRequestBaseUrl(req);
+    const fullUrl = `${baseUrl.replace(/\/+$/, '')}/gallery/g/${pass.token_plain}`;
+    const qrDataUrl = await qrService.createQrWithLogoDataUrl(fullUrl, { size: 360 });
+    const base64 = qrDataUrl.replace(/^data:image\/png;base64,/, '');
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(base64, 'base64'));
+  } catch (err) {
+    res.status(500).end();
+  }
+});
+
+// Validasi payload QRIS EMVCo (untuk QRIS Dinamis nominal otomatis)
+apiRouter.post('/running/qris/inspect', authMiddleware(), (req, res) => {
+  try {
+    const info = qrisService.inspectQrisPayload(req.body?.payload || '');
+    res.json({
+      valid: Boolean(info.valid),
+      error: info.error || null,
+      merchantName: info.merchantName || '',
+      merchantCity: info.merchantCity || '',
+      normalized: info.normalized || ''
+    });
+  } catch (err) {
+    res.status(400).json({ valid: false, error: err.message });
+  }
+});
+
+// Generate gambar QRIS Dinamis (nominal otomatis) untuk 1 order lari
+apiRouter.get('/running/orders/:id/qris-qr', async (req, res) => {
+  try {
+    const data = await runningService.getOrderDynamicQris(req.params.id, {
+      width: req.query.size ? parseInt(req.query.size, 10) : 520
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(data);
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Upload gambar QRIS khusus event lari
+apiRouter.post('/running/upload-qris', authMiddleware(), upload.single('qrisFile'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'File gambar QRIS wajib diunggah.' });
+    const opt = optimizePhotoFile(req.file.path, { quality: 90, maxDimension: 1200 });
+    const finalName = opt ? path.basename(opt.path) : req.file.filename;
+    res.json({ success: true, url: `/uploads/${finalName}`, size: opt ? opt.size : req.file.size });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Upload gambar Maps Rute Lari (PERTAHANKAN PNG TRANSPARAN tanpa konversi JPEG!)
+apiRouter.post('/running/upload-map', authMiddleware(), upload.single('mapFile'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'File gambar Maps Rute (PNG/JPG/WEBP) wajib diunggah.' });
+    res.json({ success: true, url: `/uploads/${req.file.filename}`, size: req.file.size });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Buat Order Pre-Order dari HP Pelari (/run)
+apiRouter.post('/running/orders', (req, res) => {
+  try {
+    const body = req.body || {};
+    const baseUrl = resolveRequestBaseUrl(req);
+    const order = runningService.createRunnerOrder(body.eventId || null, body, baseUrl);
+    res.status(201).json({ success: true, order });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Polling status super ringan (< 250 byte) untuk halaman tunggu bayar (/run) & galeri (/gallery)
+apiRouter.get('/running/orders/:id/status', (req, res) => {
+  const status = runningService.getLightweightOrderStatus({ orderId: req.params.id });
+  if (!status) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(status);
+});
+
+apiRouter.get('/running/status-by-token/:token', (req, res) => {
+  const status = runningService.getLightweightOrderStatus({ token: req.params.token });
+  if (!status) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(status);
+});
+
+// Verifikasi kode rahasia kru (untuk login Panel Kru /crew-run atau unlock Mingle)
+apiRouter.post('/running/crew/verify', (req, res) => {
+  try {
+    const ev = runningService.resolveRunningEvent(req.body?.eventId || null);
+    if (!ev) return res.status(404).json({ valid: false, error: 'Event lari tidak ditemukan.' });
+    const valid = runningService.verifyCrewCode(ev, req.body?.crewCode);
+    if (!valid) {
+      return res.status(403).json({ valid: false, error: 'Kode konfirmasi kru salah.' });
+    }
+    const pub = runningService.getPublicRunningEventInfo(ev.id);
+    res.json({ valid: true, event: pub });
+  } catch (err) {
+    res.status(400).json({ valid: false, error: err.message });
+  }
+});
+
+// Konfirmasi pembayaran order (bisa via Kode Kru di HP customer / Panel Kru, atau sesi Admin Booth)
+apiRouter.post('/running/orders/:id/confirm-payment', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT event_id, tenant_id FROM running_orders WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+
+    const opt = resolveOptionalAuth(req);
+    const isAdminValid = opt.isAuthed && (!opt.scopedEventId || opt.scopedEventId === existing.event_id);
+    const baseUrl = resolveRequestBaseUrl(req);
+    const result = runningService.confirmOrderPayment(req.params.id, {
+      crewCode: req.body?.crewCode || req.headers['x-crew-code'] || '',
+      paymentMethod: req.body?.paymentMethod || null,
+      actorName: req.body?.actorName || (isAdminValid ? 'Operator Booth' : 'Kru Lapangan'),
+      skipCodeCheck: isAdminValid,
+      baseUrl
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Daftar Order Event Lari (untuk Tab Operator Booth di Admin & Panel Kru /crew-run)
+apiRouter.get('/running/orders', (req, res) => {
+  try {
+    const rawEvId = req.query.eventId ? String(req.query.eventId).trim() : null;
+    const resolvedEv = runningService.resolveRunningEvent(rawEvId);
+    const targetEventId = resolvedEv ? resolvedEv.id : rawEvId;
+    const auth = authorizeRunningCrewOrAdmin(req, targetEventId);
+    if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
+    const data = runningService.listEventOrders(targetEventId, auth.tenantId, {
+      station: req.query.station || '',
+      status: req.query.status || '',
+      q: req.query.q || '',
+      limit: req.query.limit
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Scan QR / Cari Order Pelari dari layar Mingle (/mingle)
+apiRouter.post('/running/mingle/resolve', (req, res) => {
+  try {
+    const eventId = req.body?.eventId ? String(req.body.eventId).trim() : null;
+    const query = String(req.body?.query || req.body?.token || '').trim();
+    if (!query) return res.status(400).json({ error: 'Masukkan nomor order atau scan QR pelari.' });
+    const order = runningService.resolveRunnerOrderForMingle(eventId, query);
+    if (!order) return res.status(404).json({ error: 'Order pelari tidak ditemukan pada event ini.' });
+    res.json({ success: true, order });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Upload 1 gambar hasil final cetak (berstiker Strava) tersendiri ke sesi agar banyak pose berbeda tidak saling menimpa!
+apiRouter.post('/running/mingle/upload-item-image', upload.single('finalImage'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Gambar hasil foto wajib diunggah.' });
+    const tenantId = req.body?.tenantId || 'tenant_studiokeren_01';
+    const eventId = req.body?.eventId || runningService.getActiveRunningEventId(tenantId);
+    let sessionId = req.body?.sessionId ? String(req.body.sessionId).trim() : '';
+    const guestPassId = req.body?.guestPassId ? String(req.body.guestPassId).trim() : null;
+    const templateId = req.body?.templateId ? String(req.body.templateId).trim() : null;
+    const mode = req.body?.mode || 'single';
+
+    let session = sessionId ? db.prepare('SELECT * FROM photo_sessions WHERE id = ?').get(sessionId) : null;
+    if (!session) {
+      sessionId = sessionId || ('sess_run_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex'));
+      const safeDeviceId = resolveValidDeviceId(req.body?.deviceId || 'dev_mingle_tablet_01');
+      db.prepare(`
+        INSERT INTO photo_sessions (id, tenant_id, event_id, device_id, guest_pass_id, mode, status, started_at, ended_at, template_id)
+        VALUES (?, ?, ?, ?, ?, ?, 'completed', datetime('now'), datetime('now'), ?)
+      `).run(sessionId, tenantId, eventId, safeDeviceId, guestPassId, mode, templateId);
+      session = db.prepare('SELECT * FROM photo_sessions WHERE id = ?').get(sessionId);
+    } else if (guestPassId && !session.guest_pass_id) {
+      db.prepare('UPDATE photo_sessions SET guest_pass_id = ? WHERE id = ?').run(guestPassId, sessionId);
+      session.guest_pass_id = guestPassId;
+    }
+
+    const opt = optimizePhotoFile(req.file.path, { quality: 88, maxDimension: 1920 });
+    const finalFileName = opt ? path.basename(opt.path) : req.file.filename;
+    const finalFileSize = opt ? opt.size : req.file.size;
+    const finalUrl = `/uploads/${finalFileName}`;
+
+    const assetId = 'asset_run_' + crypto.randomBytes(8).toString('hex');
+    const variantKey = `run_item_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+    db.prepare(`
+      INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+      VALUES (?, ?, ?, ?, 'final_photo', ?, ?, ?, 'ready')
+    `).run(assetId, session.tenant_id, session.event_id, sessionId, variantKey, finalUrl, finalFileSize);
+
+    scheduleUploadThumbnailPrewarm(finalFileName);
+    if (session.guest_pass_id) {
+      runningService.markOrderPhotoTakenByPass(session.guest_pass_id);
+    }
+
+    res.status(201).json({
+      success: true,
+      sessionId,
+      mediaAssetId: assetId,
+      filePath: finalUrl,
+      variant: variantKey
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Kirim 1 foto cetak dari Mingle untuk Pre-Order Pelari (mengurangi kuota 4R/5R/Magnet)
+apiRouter.post('/running/orders/:id/dispatch-print', (req, res) => {
+  try {
+    const baseUrl = resolveRequestBaseUrl(req);
+    const result = runningService.dispatchOrderPrintItem(req.params.id, {
+      ...(req.body || {}),
+      baseUrl
+    });
+    res.status(201).json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Tambah kuota cetak / magnet di tempat (Upgrade / Top-Up)
+apiRouter.post('/running/orders/:id/topup', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT event_id FROM running_orders WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+    const opt = resolveOptionalAuth(req);
+    const isAdminValid = opt.isAuthed && (!opt.scopedEventId || opt.scopedEventId === existing.event_id);
+    const result = runningService.addOrderTopUp(req.params.id, {
+      ...(req.body || {}),
+      crewCode: req.body?.crewCode || req.headers['x-crew-code'] || '',
+      skipCodeCheck: isAdminValid
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Buat Order Walk-In langsung dari Mingle (Jalur 2: Bayar di Kru -> Langsung Cetak; Jalur 3: Bayar di Booth -> Tahan Cetak!)
+apiRouter.post('/running/walkin-order', (req, res) => {
+  try {
+    const body = req.body || {};
+    const eventId = String(body.eventId || '').trim() || runningService.getActiveRunningEventId();
+    if (!eventId) return res.status(400).json({ error: 'eventId wajib diisi.' });
+    const opt = resolveOptionalAuth(req);
+    const isAdminValid = opt.isAuthed && (!opt.scopedEventId || opt.scopedEventId === eventId);
+    const baseUrl = resolveRequestBaseUrl(req);
+    const result = runningService.createWalkinOrderFromMingle(eventId, {
+      ...body,
+      crewCode: body.crewCode || req.headers['x-crew-code'] || '',
+      skipCodeCheck: isAdminValid
+    }, baseUrl);
+    res.status(201).json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Cetak ulang 1 item foto order lari (Operator Booth / Panel Kru)
+apiRouter.post('/running/items/:itemId/reprint', (req, res) => {
+  try {
+    const itemRow = db.prepare('SELECT event_id, tenant_id FROM running_order_items WHERE id = ?').get(req.params.itemId);
+    if (!itemRow) return res.status(404).json({ error: 'Item foto cetak tidak ditemukan.' });
+    const auth = authorizeRunningCrewOrAdmin(req, itemRow.event_id);
+    if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
+    const baseUrl = resolveRequestBaseUrl(req);
+    const result = runningService.reprintOrderItem(req.params.itemId, {
+      copies: req.body?.copies,
+      paperSize: req.body?.paperSize,
+      printerStation: req.body?.printerStation,
+      paperConfirmed: req.body?.paperConfirmed,
+      completedLocally: Boolean(req.body?.completedLocally),
+      operatorId: auth.user?.userId || null,
+      baseUrl
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Update status finishing & pickup order (Operator Booth / Panel Kru)
+apiRouter.patch('/running/orders/:id/pickup', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT event_id, tenant_id FROM running_orders WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+    const auth = authorizeRunningCrewOrAdmin(req, existing.event_id);
+    if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
+    const nextStatus = String(req.body?.pickupStatus || req.body?.status || '').trim();
+    const order = runningService.updateOrderPickupStatus(req.params.id, nextStatus, {
+      tenantId: existing.tenant_id,
+      printerStation: req.body?.printerStation || req.body?.station || ''
+    });
+    res.json({ success: true, order });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// Batalkan order (Admin / Kru)
+apiRouter.post('/running/orders/:id/cancel', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT event_id, tenant_id FROM running_orders WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+    const auth = authorizeRunningCrewOrAdmin(req, existing.event_id);
+    if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
+    const order = runningService.cancelRunnerOrder(req.params.id, existing.tenant_id);
+    res.json({ success: true, order });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message });
   }
 });

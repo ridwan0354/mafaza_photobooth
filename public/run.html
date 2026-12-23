@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Daftar Foto Lari &amp; Data Strava — Mafaza Photobooth</title>
+  <link rel="icon" type="image/jpeg" href="/assets/logo-mafaza.jpg">
+  <link rel="apple-touch-icon" href="/assets/logo-mafaza.jpg">
+  <style>
+    :root {
+      --bg: #FDF7F0;
+      --card: #FFFDF9;
+      --ink: #2C1A10;
+      --brown: #7B482E;
+      --muted: #846B5C;
+      --border: #EAD8C7;
+      --coral: #E6786B;
+      --strava: #FC4C02;
+      --teal: #1F5B56;
+      --gold: #D4A754;
+      --green: #16A34A;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Poppins, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100dvh;
+      line-height: 1.45;
+    }
+    .hero {
+      background: linear-gradient(135deg, #381E11 0%, #6B361C 58%, #C94916 100%);
+      color: #FFFBF5;
+      padding: 20px 16px 34px;
+      text-align: center;
+      position: relative;
+    }
+    .hero-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255,255,255,0.14);
+      border: 1px solid rgba(255,255,255,0.25);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .hero-brand img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+    .hero h1 { font-size: 22px; font-weight: 800; line-height: 1.2; margin-bottom: 4px; }
+    .hero p { font-size: 13px; opacity: 0.92; max-width: 440px; margin: 0 auto; }
+
+    .wrap { max-width: 520px; margin: -20px auto 40px; padding: 0 14px; position: relative; z-index: 5; }
+    .card {
+      background: var(--card);
+      border: 1.5px solid var(--border);
+      border-radius: 20px;
+      padding: 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 8px 24px rgba(56, 30, 17, 0.06);
+    }
+    .section-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .section-title h2 { font-size: 15.5px; font-weight: 800; color: var(--brown); display: flex; align-items: center; gap: 6px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 800;
+      background: rgba(252,76,2,0.12); color: var(--strava);
+    }
+    .pill-teal { background: rgba(31,91,86,0.12); color: var(--teal); }
+    .pill-green { background: rgba(22,163,74,0.14); color: #15803D; }
+
+    .field { margin-bottom: 11px; }
+    .field label { display: block; font-size: 12px; font-weight: 700; color: var(--brown); margin-bottom: 4px; }
+    .field input, .field select {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border);
+      background: #FFF;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+      outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--strava); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; background: #FFF7ED; border: 1.5px solid var(--border);
+      border-radius: 14px; margin-bottom: 12px; cursor: pointer;
+    }
+    .toggle-row input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--strava); }
+
+    /* Live mini preview stiker Strava */
+    .sticker-preview-box {
+      background: linear-gradient(135deg, #1E1714 0%, #3A2A22 100%);
+      border-radius: 14px;
+      padding: 12px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .sticker-stats { display: flex; gap: 14px; flex-wrap: wrap; }
+    .sticker-stat small { display: block; font-size: 10px; opacity: 0.78; font-weight: 700; text-transform: uppercase; }
+    .sticker-stat strong { font-size: 17px; font-weight: 800; color: #FFF; }
+    .sticker-map-thumb { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6)); }
+
+    /* Print Package Rows */
+    .pkg-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 12px;
+      background: #FFF;
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      margin-bottom: 9px;
+    }
+    .pkg-row.active { border-color: var(--strava); background: #FFF8F4; }
+    .pkg-info strong { display: block; font-size: 14px; font-weight: 800; color: var(--ink); }
+    .pkg-info small { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .stepper { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .stepper button {
+      width: 34px; height: 34px; border-radius: 50%;
+      border: 1.5px solid var(--border); background: #FFFDF9;
+      font-size: 18px; font-weight: 800; color: var(--brown);
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .stepper button:active { transform: scale(0.94); }
+    .stepper span { min-width: 24px; text-align: center; font-size: 16px; font-weight: 800; }
+
+    /* Payment Method Selector */
+    .pay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    .pay-card {
+      padding: 12px 10px; border-radius: 14px; border: 2px solid var(--border);
+      background: #FFF; text-align: center; cursor: pointer; font-weight: 800; font-size: 13.5px; color: var(--brown);
+    }
+    .pay-card.active { border-color: var(--strava); background: #FFF5EE; color: var(--strava); }
+    .pay-card span { display: block; font-size: 24px; margin-bottom: 3px; }
+
+    .summary-bar {
+      background: #FFF7ED; border: 1.5px dashed var(--gold); border-radius: 14px;
+      padding: 12px 14px; margin: 12px 0;
+    }
+    .summary-line { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; color: var(--brown); }
+    .summary-total {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--border);
+      font-size: 17px; font-weight: 900; color: var(--ink);
+    }
+
+    .btn {
+      width: 100%; border: none; border-radius: 14px; padding: 14px 16px;
+      font-size: 15px; font-weight: 800; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      text-decoration: none; transition: transform 0.15s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #FC4C02, #E6644B); color: #FFF; box-shadow: 0 8px 20px rgba(252,76,2,0.28); }
+    .btn-teal { background: var(--teal); color: #FFF; }
+    .btn-secondary { background: #FFF; color: var(--brown); border: 1.5px solid var(--border); }
+
+    .qris-frame {
+      background: #FFF; border: 2px solid var(--border); border-radius: 16px;
+      padding: 14px; text-align: center; margin: 12px 0;
+    }
+    .qris-frame img { max-width: 100%; max-height: 300px; border-radius: 10px; display: block; margin: 0 auto 10px; }
+
+    .order-code-big {
+      display: inline-block; padding: 6px 18px; border-radius: 999px;
+      background: #381E11; color: #FFE19C; font-size: 22px; font-weight: 900;
+      letter-spacing: 1px; margin: 6px 0;
+    }
+    .status-pulse {
+      display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px;
+      border-radius: 999px; background: #FFF7DB; border: 1.5px solid #E5BA4B;
+      color: #8A5B00; font-size: 12.5px; font-weight: 800;
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #EAB308; animation: pulse 1.4s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.75); } }
+
+    .modal-bg {
+      display: none; position: fixed; inset: 0; z-index: 999;
+      background: rgba(24, 14, 9, 0.78); backdrop-filter: blur(4px);
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-box {
+      background: #FFFDF9; border: 2px solid var(--border); border-radius: 22px;
+      padding: 20px; width: 100%; max-width: 390px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+    }
+    .alert-err {
+      background: #FEF2F2; border: 1.5px solid #FCA5A5; color: #B91C1C;
+      padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 700; margin-bottom: 12px; display: none;
+    }
+    .route-chip-list { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 8px; }
+    .route-chip {
+      padding: 7px 12px; border-radius: 999px; border: 1.5px solid var(--border);
+      background: #FFF; font-size: 12.5px; font-weight: 800; color: var(--brown); cursor: pointer;
+    }
+    .route-chip.active { background: var(--strava); color: #FFF; border-color: var(--strava); }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-brand">
+      <img src="/assets/logo-mafaza.jpg" alt="Mafaza">
+      <span>MAFAZA PHOTOBOOTH • EVENT LARI</span>
+    </div>
+    <h1 id="runEventTitle">Memuat Event Lari...</h1>
+    <p id="runEventSub">Isi data Strava &amp; pilih paket cetak foto, lalu konfirmasi ke tim untuk langsung dapat QR Foto &amp; Galeri!</p>
+  </header>
+
+  <main class="wrap">
+    <div id="runErrorBanner" class="alert-err"></div>
+
+    <!-- STATE: LOADING / DISABLED -->
+    <section id="viewLoading" class="card" style="text-align: center; padding: 36px 18px;">
+      <div style="font-size: 36px; margin-bottom: 8px;">🏃‍♂️</div>
+      <div id="viewLoadingText" style="font-weight: 800; color: var(--brown);">Menyiapkan formulir event lari...</div>
+    </section>
+
+    <!-- STATE 1: FORM PENDAFTARAN & PILIH PAKET -->
+    <form id="viewForm" style="display: none;" onsubmit="return false;">
+      <!-- 1. Data Pelari & Strava -->
+      <section class="card">
+        <div class="section-title">
+          <h2>🏃 1. Data Pelari &amp; Strava</h2>
+          <span class="pill">Stiker PNG di Foto</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="inpRunnerName">Nama Pelari *</label>
+            <input type="text" id="inpRunnerName" placeholder="Contoh: Budi" maxlength="60" autocomplete="name" required>
+          </div>
+          <div class="field">
+            <label for="inpBibNumber">No. BIB (Opsional)</label>
+            <input type="text" id="inpBibNumber" placeholder="Contoh: 1042" maxlength="20">
+          </div>
+        </div>
+
+        <label class="toggle-row" for="chkUseStrava">
+          <div>
+            <strong style="font-size: 13.5px; color: var(--ink); display: block;">✨ Tampilkan Stiker Data Strava di Foto</strong>
+            <small style="font-size: 11.5px; color: var(--muted);">Matikan jika ingin foto tanpa tulisan jarak/pace.</small>
+          </div>
+          <input type="checkbox" id="chkUseStrava" checked>
+        </label>
+
+        <div id="stravaFieldsWrap">
+          <div id="routeMapPickerWrap" class="field" style="display: none;">
+            <label>🗺️ Pilih Kategori / Maps Rute Lari</label>
+            <div id="routeChips" class="route-chip-list"></div>
+          </div>
+
+          <div class="grid-3">
+            <div class="field">
+              <label for="inpDistance">Jarak (km)</label>
+              <input type="text" id="inpDistance" inputmode="decimal" placeholder="10.02" maxlength="12">
+            </div>
+            <div class="field">
+              <label for="inpDuration">Waktu</label>
+              <input type="text" id="inpDuration" placeholder="54:20" maxlength="12">
+            </div>
+            <div class="field">
+              <label for="inpPace">Pace (/km)</label>
+              <input type="text" id="inpPace" placeholder="Otomatis" maxlength="16">
+            </div>
+          </div>
+
+          <div class="sticker-preview-box" id="liveStickerPreview" style="flex-direction: column; align-items: center; justify-content: center; text-align: center; background: #0A0A0A; padding: 18px 16px; gap: 10px; position: relative;">
+            <div style="display: flex; gap: 6px; margin-bottom: 2px;">
+              <button type="button" id="btnRunPrevLangEn" onclick="window.runApp.setPreviewLang('en')" style="border:1.5px solid #FC4C02; background:#FC4C02; color:#FFF; border-radius:999px; padding:3px 10px; font-size:11px; font-weight:800; cursor:pointer;">🇬🇧 Inggris</button>
+              <button type="button" id="btnRunPrevLangId" onclick="window.runApp.setPreviewLang('id')" style="border:1.5px solid rgba(255,255,255,0.3); background:transparent; color:rgba(255,255,255,0.85); border-radius:999px; padding:3px 10px; font-size:11px; font-weight:800; cursor:pointer;">🇮🇩 Indonesia</button>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 10px; align-items: center;">
+              <div>
+                <small id="prevLblDist" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Distance</small>
+                <strong id="prevDist" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">5.04 km</strong>
+              </div>
+              <div>
+                <small id="prevLblPace" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Pace</small>
+                <strong id="prevPace" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">6:18 /km</strong>
+              </div>
+              <div>
+                <small id="prevLblDur" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Time</small>
+                <strong id="prevDur" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">31m 44s</strong>
+              </div>
+            </div>
+            <img id="prevMapImg" class="sticker-map-thumb" style="display: none; width: 96px; height: 96px; margin-top: 4px;" alt="Rute">
+            <div style="font-size: 13px; font-weight: 900; letter-spacing: 2.5px; color: #FFFFFF; margin-top: 2px;">STRAVA</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Pilih Paket Cetak & Add-on Magnet -->
+      <section class="card">
+        <div class="section-title">
+          <h2>🖼️ 2. Pilih Ukuran &amp; Jumlah Cetak</h2>
+          <span class="pill pill-teal">Bisa Campur</span>
+        </div>
+
+        <div class="pkg-row" id="rowPkg4R">
+          <div class="pkg-info">
+            <strong>Cetak Foto 4R <small style="display:inline;">(10×15 cm)</small></strong>
+            <small id="lblPrice4R">Rp 20.000 / lembar • Termasuk Softcopy HD</small>
+          </div>
+          <div class="stepper">
+            <button type="button" onclick="window.runApp.adjustQty('4r', -1)">−</button>
+            <span id="qty4R">1</span>
+            <button type="button" onclick="window.runApp.adjustQty('4r', 1)">+</button>
+          </div>
+        </div>
+
+        <div class="pkg-row" id="rowPkg5R">
+          <div class="pkg-info">
+            <strong>Cetak Foto 5R <small style="display:inline;">(13×18 cm · Lebih Besar)</small></strong>
+            <small id="lblPrice5R">Rp 25.000 / lembar • Termasuk Softcopy HD</small>
+          </div>
+          <div class="stepper">
+            <button type="button" onclick="window.runApp.adjustQty('5r', -1)">−</button>
+            <span id="qty5R">0</span>
+            <button type="button" onclick="window.runApp.adjustQty('5r', 1)">+</button>
+          </div>
+        </div>
+
+        <div class="pkg-row" id="rowPkgMagnet">
+          <div class="pkg-info">
+            <strong>🧲 Add-on Magnet Foto</strong>
+            <small id="lblPriceMagnet">+Rp 5.000 / pcs • Tempel kulkas / medali (maks. sesuai jml cetak)</small>
+          </div>
+          <div class="stepper">
+            <button type="button" onclick="window.runApp.adjustQty('magnet', -1)">−</button>
+            <span id="qtyMagnet">0</span>
+            <button type="button" onclick="window.runApp.adjustQty('magnet', 1)">+</button>
+          </div>
+        </div>
+
+        <label class="toggle-row" id="rowPkgSoftcopy" for="chkSoftcopyOnly" style="margin-top: 6px; margin-bottom: 0; background: #F2FAF9; border-color: #B9D8D4;">
+          <div>
+            <strong style="font-size: 13.5px; color: var(--teal); display: block;">📱 Paket Softcopy / File Digital Saja (Tanpa Cetak)</strong>
+            <small id="lblPriceSoftcopy" style="font-size: 12px; color: var(--muted);">Rp 15.000 / sesi • Dapat foto HD + Stiker Strava PNG</small>
+          </div>
+          <input type="checkbox" id="chkSoftcopyOnly">
+        </label>
+      </section>
+
+      <!-- 3. Pembayaran & Total -->
+      <section class="card">
+        <div class="section-title">
+          <h2>💳 3. Metode Pembayaran</h2>
+        </div>
+
+        <div class="pay-grid">
+          <button type="button" class="pay-card active" id="payOptQRIS" onclick="window.runApp.selectPayment('QRIS')">
+            <span>📱</span>QRIS
+          </button>
+          <button type="button" class="pay-card" id="payOptCash" onclick="window.runApp.selectPayment('Tunai')">
+            <span>💵</span>Cash / Tunai
+          </button>
+        </div>
+
+        <div class="summary-bar" id="orderSummaryBox">
+          <div id="orderSummaryLines"></div>
+          <div class="summary-total">
+            <span>Total Bayar</span>
+            <span id="orderTotalText" style="color: var(--strava);">Rp 20.000</span>
+          </div>
+        </div>
+
+        <button type="button" id="btnSubmitOrder" class="btn btn-primary" onclick="window.runApp.submitOrder()">
+          🚀 Lanjut ke Pembayaran ➔
+        </button>
+      </section>
+    </form>
+
+    <!-- STATE 2: MENUNGGU PEMBAYARAN & KONFIRMASI TIM -->
+    <section id="viewPayment" class="card" style="display: none; text-align: center;">
+      <div class="status-pulse"><span class="dot"></span> Menunggu Konfirmasi Pembayaran Tim</div>
+      <div style="margin-top: 10px; font-size: 12.5px; color: var(--muted); font-weight: 700;">NOMOR PESANAN ANDA</div>
+      <div class="order-code-big" id="payOrderCode">RUN-001</div>
+      <div id="payRunnerLabel" style="font-size: 14px; font-weight: 800; color: var(--brown); margin-bottom: 8px;"></div>
+
+      <div class="summary-bar" style="text-align: left;">
+        <div id="paySummaryLines"></div>
+        <div class="summary-total">
+          <span>Nominal Bayar (<span id="payMethodBadge">QRIS</span>)</span>
+          <span id="payTotalAmount" style="color: var(--strava);">Rp 0</span>
+        </div>
+      </div>
+
+      <div id="payQrisBox" class="qris-frame" style="display: none;">
+        <div id="payQrisTitle" style="font-size: 13px; font-weight: 800; color: var(--brown); margin-bottom: 6px;">
+          📲 Scan QRIS di Bawah Ini
+        </div>
+        <div id="payQrisDynamicBadge" style="display: none; margin: 0 auto 10px; padding: 6px 12px; border-radius: 999px; background: #DCFCE7; border: 1.5px solid #16A34A; color: #166534; font-size: 12px; font-weight: 800; max-width: 95%;">
+          ⚡ Nominal otomatis terisi saat di-scan!
+        </div>
+        <div style="display:inline-block; background:#FFFFFF; padding:8px; border-radius:14px; border:1.5px solid #EAD8C7; margin-bottom:8px;">
+          <img id="payQrisImg" src="" alt="QRIS Pembayaran" style="display:block; margin:0 auto;">
+        </div>
+        <div id="payQrisAccount" style="font-size: 12.5px; color: var(--brown); font-weight: 800; margin-bottom: 2px;"></div>
+        <div id="payQrisAmountSub" style="font-size: 12px; color: var(--strava); font-weight: 800; margin-bottom: 10px;"></div>
+        <button type="button" id="btnDownloadQris" onclick="window.runApp.downloadQrisImage()" class="btn btn-secondary" style="padding: 9px 12px; font-size: 13px;">
+          ⬇️ Simpan Gambar QRIS (Untuk Scan dari Galeri)
+        </button>
+      </div>
+
+      <div id="payCashHint" style="display: none; background: #FFF8E6; border: 1.5px solid var(--gold); border-radius: 14px; padding: 12px; font-size: 13px; font-weight: 700; color: #7A4B0E; margin: 12px 0;">
+        💵 Silakan serahkan uang tunai sesuai nominal di atas kepada Tim Mafaza, lalu tim akan mengonfirmasi agar QR Foto Anda langsung aktif.
+      </div>
+
+      <p style="font-size: 12px; color: var(--muted); margin: 10px 0 14px;">
+        Setelah bayar, tunjukkan layar ini ke Tim Mafaza. Halaman ini otomatis terbuka menjadi <strong>QR Mulai Foto &amp; Galeri</strong> begitu tim mengonfirmasi!
+      </p>
+
+      <button type="button" class="btn btn-teal" onclick="window.runApp.openCrewConfirmModal()" style="margin-bottom: 9px;">
+        🔐 Konfirmasi Pembayaran (Khusus Tim)
+      </button>
+      <button type="button" class="btn btn-secondary" onclick="window.runApp.startNewOrder()" style="font-size: 13px; padding: 10px;">
+        ← Buat Pesanan Baru / Ubah Data
+      </button>
+    </section>
+  </main>
+
+  <!-- MODAL KONFIRMASI KODE KHUSUS TIM -->
+  <div id="crewModal" class="modal-bg" onclick="if(event.target===this) window.runApp.closeCrewConfirmModal()">
+    <div class="modal-box">
+      <h3 style="font-size: 17px; font-weight: 800; color: var(--brown); margin-bottom: 4px;">🔐 Konfirmasi Lunas (Tim Mafaza)</h3>
+      <p style="font-size: 12.5px; color: var(--muted); margin-bottom: 12px;">
+        Pastikan bukti QRIS / uang tunai sudah diterima sesuai nominal, lalu masukkan <strong>Kode Khusus Kru</strong>.
+      </p>
+      <div id="crewModalErr" class="alert-err"></div>
+      <div class="field">
+        <label for="inpCrewConfirmMethod">Metode Diterima</label>
+        <select id="inpCrewConfirmMethod">
+          <option value="QRIS">📱 QRIS</option>
+          <option value="Tunai">💵 Tunai / Cash</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="inpCrewConfirmCode">Kode Khusus Konfirmasi Tim</label>
+        <input type="password" id="inpCrewConfirmCode" inputmode="numeric" placeholder="Masukkan kode kru..." autocomplete="off" onkeydown="if(event.key==='Enter'){window.runApp.submitCrewConfirm();}">
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin-top: 12px;">
+        <button type="button" class="btn btn-secondary" style="padding: 11px;" onclick="window.runApp.closeCrewConfirmModal()">Batal</button>
+        <button type="button" id="btnCrewConfirmSubmit" class="btn btn-primary" style="padding: 11px;" onclick="window.runApp.submitCrewConfirm()">✅ Lunas &amp; Terbitkan QR</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/notify.js?v=run-v1.0"></script>
+  <script src="/js/strava-stickers.js?v=run-v1.3"></script>
+  <script src="/js/run.js?v=run-v1.3"></script>
+</body>
+</html>

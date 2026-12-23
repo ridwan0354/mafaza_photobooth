@@ -1019,6 +1019,9 @@
   <!-- 3. Main Gallery Container -->
   <div class="gallery-main-wrap">
 
+    <!-- Banner Tiket QR, Status Cetak/Ambil & Stiker Strava PNG (Khusus Order Event Lari) -->
+    <div id="runningOrderBannerCard" style="display: none; margin-bottom: 20px;"></div>
+
     <!-- Customer-Friendly 3-Step Quick Guide (Self-explanatory, dismissible) -->
     <div id="galleryQuickGuideCard" class="quick-guide-card" style="display: none;">
       <div class="quick-guide-top">
@@ -1135,7 +1138,199 @@
     }
 
     let currentEventName = 'Photobooth Event';
+    let currentRunningConfig = null;
+    let currentRunningOrder = null;
+    let runningStatusPollTimer = null;
     const galleryLightboxItems = [];
+
+    function formatIdrGallery(val) {
+      return 'Rp ' + Math.round(Number(val) || 0).toLocaleString('id-ID');
+    }
+
+    let currentStickerLang = 'en';
+
+    function toggleGalleryStickerLang() {
+      currentStickerLang = currentStickerLang === 'id' ? 'en' : 'id';
+      if (currentRunningOrder) {
+        renderRunningOrderBanner(currentRunningOrder, document.querySelectorAll('.session-card').length > 0);
+      }
+    }
+
+    async function downloadStravaStickerPng(theme = 'white') {
+      if (!currentRunningOrder || !currentRunningOrder.strava || !window.MafazaStravaStickers) {
+        showToast('Data stiker Strava belum tersedia.');
+        return;
+      }
+      showToast('✨ Menyiapkan Stiker Strava PNG transparan...');
+      try {
+        const res = await window.MafazaStravaStickers.renderTransparentStickerPng(currentRunningOrder.strava, {
+          theme,
+          lang: currentStickerLang,
+          showRunner: false,
+          showBrandWordmark: true,
+          showPillBackdrop: false
+        });
+        const code = (currentRunningOrder.orderCode || 'Run').replace(/[^A-Za-z0-9_-]/g, '');
+        if (res && res.blob) {
+          await downloadMediaFile(res.blob, `Stiker_Strava_${code}_${currentStickerLang}_${theme}.png`, 'image/png');
+        }
+      } catch (e) {
+        showToast('Gagal membuat stiker PNG.');
+      }
+    }
+
+    function renderRunningOrderBanner(order, hasSessions) {
+      const wrap = document.getElementById('runningOrderBannerCard');
+      if (!wrap) return;
+      if (!order) {
+        wrap.style.display = 'none';
+        return;
+      }
+      wrap.style.display = 'block';
+      const isPaid = order.paymentStatus === 'paid';
+      const st = order.pickupStatus || 'waiting_photo';
+      const pkgParts = [];
+      if (order.qty4R > 0) pkgParts.push(`4R × ${order.qty4R}`);
+      if (order.qty5R > 0) pkgParts.push(`5R × ${order.qty5R}`);
+      if (order.qtyMagnet > 0) pkgParts.push(`🧲 Magnet × ${order.qtyMagnet}`);
+      if (order.includeSoftcopy) pkgParts.push('Softcopy Digital');
+
+      const boothTarget = order.printerStationLabel
+        ? `${order.pickupBoothNote || 'Booth Mafaza'} — <strong>Meja ${escapeHtmlAttr(order.printerStationLabel)}</strong>`
+        : (order.pickupBoothNote || 'Booth Mafaza Photobooth');
+
+      const hasStrava = Boolean(order.strava && order.strava.enabled && (order.strava.distanceKm || order.strava.duration || order.strava.routeMapUrl));
+      const isIdLang = currentStickerLang === 'id';
+      const lblDist = isIdLang ? 'JARAK' : 'DISTANCE';
+      const lblPace = isIdLang ? 'KECEPATAN' : 'PACE';
+      const lblTime = isIdLang ? 'WAKTU' : 'TIME';
+      const stravaBox = hasStrava ? `
+        <div style="margin-top: 12px; padding: 12px 14px; background: #1F1713; color: #FFF; border-radius: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div style="display: flex; gap: 14px; flex-wrap: wrap;">
+            ${order.strava.distanceKm ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblDist}</small><strong style="font-size:16px;">${escapeHtmlAttr(order.strava.distanceKm)} km</strong></div>` : ''}
+            ${order.strava.pace ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblPace}</small><strong style="font-size:16px;">${escapeHtmlAttr(order.strava.pace)}</strong></div>` : ''}
+            ${order.strava.duration ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblTime}</small><strong style="font-size:16px;">${escapeHtmlAttr(window.MafazaStravaStickers ? window.MafazaStravaStickers.formatDuration(order.strava.duration) : order.strava.duration)}</strong></div>` : ''}
+          </div>
+          ${isPaid ? `
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer; background: ${isIdLang ? '#FC4C02' : '#FFF'}; color: ${isIdLang ? '#FFF' : '#261A14'};" onclick="toggleGalleryStickerLang()" title="Ganti bahasa stiker PNG (Inggris ↔ Indonesia)">🌐 ${isIdLang ? 'ID' : 'EN'}</button>
+              <button type="button" class="btn btn-coral" style="padding: 7px 12px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('white')">⬇️ Stiker PNG (Putih)</button>
+              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('strava')">🟠 Oranye</button>
+              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('dark')">⚫ Hitam</button>
+            </div>
+          ` : ''}
+        </div>
+      ` : '';
+
+      if (!isPaid) {
+        wrap.innerHTML = `
+          <div class="session-card" style="margin-bottom: 0; border-color: #F59E0B; background: #FFFDF4; padding: 22px; text-align: center;">
+            <span class="sticker-badge" style="background: #FEF3C7; color: #92400E; border: 1.5px solid #F59E0B; margin-bottom: 8px;">🔒 MENUNGGU PEMBAYARAN DI BOOTH</span>
+            <h2 style="font-family: var(--font-heading); font-size: 24px; color: var(--dark-roast); margin: 4px 0;">
+              ${escapeHtmlAttr(order.orderCode)} — ${escapeHtmlAttr(order.runnerName || 'Pelari')}
+            </h2>
+            <p style="font-size: 13.5px; color: #7A4B0E; margin: 6px auto 12px; max-width: 480px;">
+              Paket: <strong>${escapeHtmlAttr(pkgParts.join(' · ') || '-')}</strong> • Total Tagihan: <strong>${formatIdrGallery(order.totalAmount)}</strong><br>
+              Silakan selesaikan pembayaran di ${boothTarget}. Foto cetak &amp; unduhan HD Anda akan langsung aktif otomatis begitu pembayaran dikonfirmasi!
+            </p>
+            ${stravaBox}
+          </div>
+        `;
+        return;
+      }
+
+      let statusBanner = '';
+      if (st === 'ready_for_pickup') {
+        statusBanner = `
+          <div style="background: linear-gradient(135deg, #15803D, #16A34A); color: #FFF; padding: 16px 18px; border-radius: 16px; text-align: left; margin-bottom: 12px; box-shadow: 0 8px 20px rgba(22,163,74,0.28);">
+            <div style="font-size: 17px; font-weight: 900; margin-bottom: 4px;">🎉 Foto Cetak Anda Sudah Selesai &amp; Siap Diambil!</div>
+            <div style="font-size: 13px; line-height: 1.45; opacity: 0.96;">
+              Silakan ambil hasil cetak Anda di ${boothTarget} dengan menunjukkan nomor <strong>${escapeHtmlAttr(order.orderCode)}</strong>${order.qtyMagnet > 0 ? ` (termasuk <strong>🧲 ${order.qtyMagnet} Magnet</strong>)` : ''}.
+            </div>
+          </div>
+        `;
+      } else if (st === 'picked_up') {
+        statusBanner = `
+          <div style="background: #F1F5F9; border: 1.5px solid #94A3B8; color: #334155; padding: 12px 16px; border-radius: 14px; font-size: 13px; font-weight: 700; margin-bottom: 12px;">
+            🤝 Foto cetak <strong>${escapeHtmlAttr(order.orderCode)}</strong> sudah diambil. Terima kasih &amp; selamat atas finish-nya! Anda tetap bisa mengunduh foto HD &amp; stiker Strava di bawah kapan saja.
+          </div>
+        `;
+      } else if (st === 'printing' || (hasSessions && (order.qty4R + order.qty5R) > 0)) {
+        const progressTxt = (order.qty4R + order.qty5R) > 0
+          ? ` (${order.printedSheets || 0}/${order.qty4R + order.qty5R} lembar tercetak)`
+          : '';
+        statusBanner = `
+          <div style="background: #FFF7ED; border: 2px solid #FC4C02; color: #9A3412; padding: 13px 16px; border-radius: 14px; font-size: 13px; font-weight: 700; margin-bottom: 12px;">
+            ⏳ <strong>Foto sedang dicetak di ${boothTarget}</strong>${progressTxt}. Halaman ini akan otomatis menampilkan info <em>"Siap Diambil"</em> begitu selesai!
+          </div>
+        `;
+      } else if (!hasSessions) {
+        statusBanner = `
+          <div style="background: #EFF6FF; border: 2px solid #3B82F6; color: #1E40AF; padding: 13px 16px; border-radius: 14px; font-size: 13px; font-weight: 700; margin-bottom: 12px;">
+            ✅ <strong>Pembayaran Lunas!</strong> Tunjukkan QR Tiket di bawah ini ke Tim Fotografer Mafaza Mingle untuk mulai sesi foto (data Strava Anda sudah tersimpan otomatis).
+          </div>
+        `;
+      }
+
+      const showBigTicketQr = !hasSessions || st === 'waiting_photo';
+      const qrBlock = showBigTicketQr ? `
+        <div style="text-align: center; background: #FFF; border: 2px dashed #FC4C02; border-radius: 18px; padding: 16px; margin: 10px 0;">
+          <div style="font-size: 12px; font-weight: 800; color: #C2410C; margin-bottom: 6px;">📲 QR TIKET MULAI FOTO &amp; GALERI PRIBADI</div>
+          <img src="${escapeHtmlAttr(order.ticketQrImageUrl)}" alt="QR Tiket Pelari" style="width: 220px; height: 220px; border-radius: 14px; border: 2px solid var(--border-soft); padding: 6px; background: #FFF; display: block; margin: 0 auto 8px;">
+          <div style="display: inline-block; background: #381E11; color: #FFE19C; padding: 5px 16px; border-radius: 999px; font-size: 18px; font-weight: 900; letter-spacing: 1px;">${escapeHtmlAttr(order.orderCode)}</div>
+          <div style="font-size: 12px; color: var(--text-muted); font-weight: 600; margin-top: 6px;">Tip: Screenshot layar ini agar mudah ditunjukkan ke fotografer &amp; meja pengambilan foto.</div>
+        </div>
+      ` : '';
+
+      wrap.innerHTML = `
+        <div class="session-card" style="margin-bottom: 0; border-color: ${st === 'ready_for_pickup' ? '#16A34A' : '#FC4C02'}; padding: 18px 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+            <div>
+              <span class="sticker-badge" style="background: #381E11; color: #FFE19C; border: none; font-weight: 900;">🏃 ${escapeHtmlAttr(order.orderCode)}</span>
+              <strong style="font-size: 16px; color: var(--dark-roast); margin-left: 6px;">${escapeHtmlAttr(order.runnerName || 'Pelari')}${order.bibNumber ? ` (#${escapeHtmlAttr(order.bibNumber)})` : ''}</strong>
+            </div>
+            <span class="sticker-badge sticker-teal" style="font-size: 11.5px;">${escapeHtmlAttr(pkgParts.join(' · ') || 'Order Lari')}</span>
+          </div>
+          ${statusBanner}
+          ${qrBlock}
+          ${stravaBox}
+        </div>
+      `;
+    }
+
+    function startRunningOrderStatusPolling(initialHasSessions) {
+      if (runningStatusPollTimer) { clearInterval(runningStatusPollTimer); runningStatusPollTimer = null; }
+      if (!currentGuestToken || !currentRunningOrder) return;
+      if (currentRunningOrder.pickupStatus === 'picked_up' && currentRunningOrder.paymentStatus === 'paid') return;
+
+      const intervalMs = currentRunningOrder.paymentStatus !== 'paid' ? 6000 : 8500;
+      runningStatusPollTimer = setInterval(async () => {
+        if (document.hidden || !currentGuestToken) return;
+        try {
+          const res = await fetch(`/api/running/status-by-token/${encodeURIComponent(currentGuestToken)}`, { cache: 'no-store' });
+          if (!res.ok) return;
+          const st = await res.json();
+          const prevPaid = currentRunningOrder.paymentStatus;
+          const prevPickup = currentRunningOrder.pickupStatus;
+          currentRunningOrder = { ...currentRunningOrder, ...st };
+
+          // Jika baru saja dilunasi atau foto baru saja masuk setelah waiting_photo -> reload penuh agar foto HD tampil!
+          if ((prevPaid !== 'paid' && st.paymentStatus === 'paid') || (!initialHasSessions && st.pickupStatus !== 'waiting_photo' && st.pickupStatus !== 'waiting_payment')) {
+            clearInterval(runningStatusPollTimer);
+            runningStatusPollTimer = null;
+            window.location.reload();
+            return;
+          }
+          if (prevPickup !== st.pickupStatus || st.printedSheets !== undefined) {
+            renderRunningOrderBanner(currentRunningOrder, initialHasSessions);
+          }
+          if (st.pickupStatus === 'picked_up' && st.paymentStatus === 'paid') {
+            clearInterval(runningStatusPollTimer);
+            runningStatusPollTimer = null;
+          }
+        } catch (e) {}
+      }, intervalMs);
+    }
 
     function escapeHtmlAttr(val) {
       return String(val || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1380,8 +1575,10 @@
     }
 
     function renderSingleSessionCard(s, sIndex, totalCount, container) {
-      const genuineFinal = s.media && s.media.find(m => m.type === 'final_photo');
+      const allFinals = (s.media && s.media.filter(m => m.type === 'final_photo')) || [];
+      const genuineFinal = allFinals[0] || null;
       const finalPhoto = genuineFinal || (s.media && s.media[0]);
+      const extraFinals = allFinals.length > 1 ? allFinals : [];
       const rawCaptures = (s.media && s.media.filter(m => m.type === 'raw_capture')) || [];
       const liveClips = (s.media && s.media.filter(m => m.type === 'live_clip')) || [];
       const boomerangAsset = s.media && s.media.find(m => m.type === 'boomerang');
@@ -1549,6 +1746,40 @@
         ? 'Live Video AR'
         : (hasRealBoomerang ? 'Boomerang AR' : 'Magic AR');
 
+      const extraFinalsHtml = extraFinals.length > 1 ? `
+        <div class="gallery-feature-box">
+          <div class="gallery-feature-box-header">
+            <div>
+              <div class="gallery-feature-box-title">
+                <span>🖼️</span> Semua Foto Hasil Cetak &amp; Stiker (${extraFinals.length} Foto)
+              </div>
+              <div class="gallery-feature-box-desc">
+                Simpan setiap foto cetak HD Anda satu per satu langsung ke Galeri HP.
+              </div>
+            </div>
+          </div>
+          <div class="raw-poses-grid">
+            ${extraFinals.map((ef, fIdx) => {
+              registerLightboxImage(ef.filePath);
+              const safeEf = escapeHtmlAttr(ef.filePath);
+              return `
+                <div class="pose-card">
+                  <div style="position:relative;width:100%;aspect-ratio:3/4;border-radius:12px;overflow:hidden;margin-bottom:8px;cursor:pointer;background:#1C120C;border:1px solid var(--border-soft);" onclick="openLightbox('${safeEf}')">
+                    <img src="${safeEf}" loading="lazy" alt="Cetak #${fIdx + 1}" style="width:100%;height:100%;object-fit:contain;display:block;">
+                  </div>
+                  <div style="font-size:12px;font-weight:800;color:var(--caramel-brown);margin-bottom:6px;">Hasil #${fIdx + 1}</div>
+                  <button type="button" class="btn btn-coral" style="width:100%;font-size:11px;font-weight:700;padding:7px 8px;border-radius:12px;cursor:pointer;" onclick="downloadMediaFile('${safeEf}', 'Mafaza_Hasil_${fIdx + 1}_${safeSid}.jpg', 'image/jpeg')">
+                    ⬇️ Simpan HD
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : '';
+
+      const hideZipBtn = Boolean(currentRunningConfig && currentRunningConfig.disableGalleryZip);
+
       // 3. MAIN SESSION CARD
       const card = document.createElement('div');
       card.className = 'session-card';
@@ -1655,13 +1886,16 @@
               <button type="button" class="btn btn-teal" id="btnShareMain_${safeSid}" onclick="shareMedia('${safeFinalSrc}', 'Foto Photobooth')" style="cursor: pointer;">
                 📲 Bagikan
               </button>
-              <a href="/api/gallery/s/${encodeURIComponent(s.id)}/zip" download class="btn btn-secondary btn-zip-span" style="cursor: pointer; text-decoration: none; padding: 10px 14px;" title="Unduh semua file sesi ini sebagai ZIP">
-                📦 ZIP
-              </a>
+              ${hideZipBtn ? '' : `
+                <a href="/api/gallery/s/${encodeURIComponent(s.id)}/zip" download class="btn btn-secondary btn-zip-span" style="cursor: pointer; text-decoration: none; padding: 10px 14px;" title="Unduh semua file sesi ini sebagai ZIP">
+                  📦 ZIP
+                </a>
+              `}
             </div>
           </div>
 
           <div class="session-col-side">
+            ${extraFinalsHtml}
             ${rawPhotosHtml}
           </div>
         </div>
@@ -1799,13 +2033,30 @@
           }
 
           const container = document.getElementById('galleryContainer');
+          currentRunningConfig = data.runningConfig || null;
+          currentRunningOrder = data.runningOrder || null;
+          const disableZip = Boolean(currentRunningConfig && currentRunningConfig.disableGalleryZip);
+          const disableAutoAr = Boolean(currentRunningConfig && currentRunningConfig.disableGalleryAutoArPrewarm);
+          const hasSessions = Boolean(data.sessions && data.sessions.length > 0);
+
+          if (currentRunningOrder) {
+            renderRunningOrderBanner(currentRunningOrder, hasSessions);
+            startRunningOrderStatusPolling(hasSessions);
+          }
+
+          // Jika Walk-in Bayar di Booth belum lunas -> tahan akses download foto HD sampai lunas
+          if (currentRunningOrder && currentRunningOrder.paymentStatus !== 'paid') {
+            container.innerHTML = '';
+            return;
+          }
+
           const zipWrap = document.getElementById('galleryHeroDownloadAllWrap');
           const zipBtn = document.getElementById('btnGalleryDownloadAllZip');
-          if (zipWrap && zipBtn && !data.isEventGallery && currentGuestToken && data.sessions && data.sessions.length > 0) {
+          if (zipWrap && zipBtn && !disableZip && !data.isEventGallery && currentGuestToken && hasSessions) {
             zipBtn.href = `/api/gallery/g/${encodeURIComponent(currentGuestToken)}/zip`;
             zipWrap.style.display = 'flex';
           }
-          if (data.sessions && data.sessions.length > 0) {
+          if (hasSessions) {
             container.innerHTML = '';
             const guideCard = document.getElementById('galleryQuickGuideCard');
             let guideHidden = false;
@@ -1822,16 +2073,21 @@
             updateLoadMoreButton();
 
             // Pre-warm mesin AR (Three.js + MindAR + file .mind) secara senyap setelah galeri tampil
-            // agar di HP baru sekalipun saat tamu klik "Hidupkan Foto Cetak (AR)" langsung menyala cepat!
-            const primaryArSession = data.sessions[0];
-            setTimeout(() => {
-              if (window.MafazaArLivingPrint && typeof window.MafazaArLivingPrint.prewarm === 'function') {
-                window.MafazaArLivingPrint.prewarm(
-                  primaryArSession && primaryArSession.arTargetUrl ? primaryArSession.arTargetUrl : null,
-                  primaryArSession && primaryArSession.id ? primaryArSession.id : ''
-                );
-              }
-            }, 900);
+            // Dilewati pada Event Lari jika disableGalleryAutoArPrewarm aktif (hemat bandwidth 1000+ pelari)
+            if (!disableAutoAr) {
+              const primaryArSession = data.sessions[0];
+              setTimeout(() => {
+                if (window.MafazaArLivingPrint && typeof window.MafazaArLivingPrint.prewarm === 'function') {
+                  window.MafazaArLivingPrint.prewarm(
+                    primaryArSession && primaryArSession.arTargetUrl ? primaryArSession.arTargetUrl : null,
+                    primaryArSession && primaryArSession.id ? primaryArSession.id : ''
+                  );
+                }
+              }, 900);
+            }
+          } else if (currentRunningOrder) {
+            // Untuk Event Lari yang baru lunas dan belum difoto, Tiket QR besar sudah tampil di atas
+            container.innerHTML = '';
           } else {
             // EMPTY STATE JIKA BELUM ADA FOTO
             container.innerHTML = `
@@ -3399,6 +3655,7 @@
     })();
   </script>
   <script src="/js/photo-filters.js?v=1.0"></script>
+  <script src="/js/strava-stickers.js?v=run-v1.3"></script>
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
   <script src="/js/gallery-frame-editor.js?v=gfe-v1.2"></script>
   <script src="/js/notify.js?v=warm-retro-v3.2"></script>

@@ -5,5 +5,7 @@ npm-debug.log*
 .system_generated/
 photobooth.db
 photobooth.db-journal
+photobooth.db-wal
+photobooth.db-shm
 public/uploads/*
 !public/uploads/.gitkeep

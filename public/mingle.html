@@ -1091,6 +1091,10 @@
 
         <div class="mingle-topbar-actions">
           <span id="mingleCamStatusPill" class="mingle-status-pill offline">⏳ Memeriksa kamera...</span>
+          <span id="mingleRunStationWrapTop" style="display: none;">
+            <select id="mingleRunStationSelectTop" onchange="window.MafazaMingleRunning && window.MafazaMingleRunning.setStation(this.value)" style="padding: 6px 10px; border-radius: 999px; border: 2px solid #FC4C02; background: #FFF5EE; color: #C93B00; font-size: 12px; font-weight: 800; cursor: pointer;" title="Pilih Laptop Operator tujuan cetak"></select>
+          </span>
+          <button type="button" id="btnMingleRunScanTop" class="btn" style="display: none; padding: 7px 12px; font-size: 12px; font-weight: 800; background: #FC4C02; color: #FFF; border-radius: 999px;" onclick="window.MafazaMingleRunning && window.MafazaMingleRunning.openScanOrderModal()">🏃 Scan QR Pelari</button>
           <button type="button" id="btnMingleDeviceEventLock" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800; border-color: #D4A754; color: #7B482E;" onclick="mingle.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini">🎪 Event</button>
           <button type="button" id="btnMingleEventPhotos" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800; border-color: #7B482E; color: #7B482E;" onclick="mingle.openEventPhotosModal()">🖼️ Hasil Foto</button>
           <button type="button" id="btnMingleOfflineGallery" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 800;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(mingle.eventId, mingle.eventName)">📂 Antrean Offline</button>
@@ -1100,6 +1104,9 @@
           <a id="linkMingleToKioskTop" href="/kiosk?fullscreen=1" class="btn btn-coral" style="padding: 7px 14px; font-size: 12px; text-decoration: none;">🖥️ Mode Kiosk</a>
         </div>
       </header>
+
+      <!-- Banner Order Pelari Aktif (Hanya tampil saat Event Lari & sudah scan QR pelari) -->
+      <div id="mingleRunActiveOrderBar" style="display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: linear-gradient(135deg, #FFF5EE, #FFF9E6); border: 2px solid #FC4C02; border-radius: 16px; padding: 8px 14px; box-shadow: 0 4px 12px rgba(252,76,2,0.12);"></div>
 
       <!-- SCREEN 0: WELCOME SAMBUTAN EVENT (SAMA PERSIS TAMPILAN KIOSK) -->
       <section id="screenMingleWelcome" class="mingle-screen active">
@@ -1112,6 +1119,10 @@
 
         <div class="mingle-welcome-top-right">
           <span id="mingleWelcomeCamPill" class="mingle-status-pill offline" style="background: var(--cream-card); box-shadow: 0 4px 12px rgba(123,72,46,0.12);">📷 Mode Kamera Tablet</span>
+          <span id="mingleRunStationWrapWelcome" style="display: none;">
+            <select id="mingleRunStationSelectWelcome" onchange="window.MafazaMingleRunning && window.MafazaMingleRunning.setStation(this.value)" style="background: #FFF5EE; padding: 8px 12px; border-radius: var(--radius-pill); border: 2px solid #FC4C02; font-size: 13px; font-weight: 800; color: #C93B00; cursor: pointer; box-shadow: 0 4px 12px rgba(252,76,2,0.14);"></select>
+          </span>
+          <button type="button" id="btnMingleDeviceEventLockWelcomeUnused" style="display:none;"></button>
           <button type="button" id="btnMingleWelcomeDeviceEventLock" onclick="mingle.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #D4A754; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
             🎪 Event
           </button>
@@ -1141,6 +1152,9 @@
             <button id="mingleWelcomeStartBtn" type="button" class="btn btn-coral btn-large" style="cursor: pointer;" onclick="mingle.enterFrameSelection()">
               Mulai Foto ➔
             </button>
+            <button id="btnMingleRunScanWelcome" type="button" class="btn btn-large" style="display: none; cursor: pointer; background: linear-gradient(135deg, #FC4C02, #E6644B); color: #FFF; box-shadow: 0 10px 24px rgba(252,76,2,0.34);" onclick="window.MafazaMingleRunning && window.MafazaMingleRunning.openScanOrderModal()">
+              🏃 Scan QR Pelari (Strava)
+            </button>
           </div>
           <div style="margin-top: 14px;">
             <button type="button" onclick="mingle.startFilesOnlyMode()" style="background: rgba(255, 251, 245, 0.88); backdrop-filter: blur(8px); padding: 6px 14px; border-radius: 999px; border: 1.5px solid var(--border-soft); color: var(--caramel-brown); font-size: 12px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.12);">
@@ -1152,6 +1166,20 @@
 
       <!-- SCREEN 1: PILIH BINGKAI ATAU MODE JUAL FILE -->
       <section id="screenMingleSelect" class="mingle-screen">
+      <!-- Shortcut Event Lari: Full Foto Tanpa Frame + Stiker Strava (Hanya muncul di Mode Event Lari) -->
+      <div id="mingleRunBorderlessCard" style="display: none; background: linear-gradient(135deg, #381E11 0%, #9A3412 60%, #FC4C02 100%); color: #FFFDF9; border-radius: 20px; padding: 14px 18px; box-shadow: 0 8px 22px rgba(252,76,2,0.22);">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div>
+            <div style="font-size: 16px; font-weight: 800;">🏃 Full Foto Tanpa Frame + Stiker Strava PNG</div>
+            <div style="font-size: 12px; opacity: 0.92; margin-top: 2px;">Foto bersih 1 layar penuh (4R / 5R) dengan stiker Jarak, Waktu, Pace &amp; Maps Rute yang bisa digeser bebas!</div>
+          </div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <button type="button" class="btn" style="background: #FFF9F2; color: #C2410C; font-weight: 800; font-size: 13px; padding: 9px 15px; border-radius: 999px;" onclick="window.MafazaMingleRunning.startBorderlessSession('4R_portrait')">📱 Full Potret</button>
+            <button type="button" class="btn" style="background: #FFE8B5; color: #7C2D12; font-weight: 800; font-size: 13px; padding: 9px 15px; border-radius: 999px;" onclick="window.MafazaMingleRunning.startBorderlessSession('4R_landscape')">🖼️ Full Lanskap</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Shortcut Mode Jual File / Banyak Foto (Tanpa Bingkai) -->
       <div class="mingle-files-mode-card" onclick="mingle.startFilesOnlyMode()">
         <div style="display: flex; align-items: center; gap: 14px; min-width: 0;">
@@ -1367,6 +1395,8 @@
           </div>
 
           <div id="mingleFilterPanel" style="display: flex; flex-direction: column;">
+            <!-- Toolbar Stiker Strava & Maps PNG (Hanya muncul di Mode Event Lari) -->
+            <div id="mingleRunningStickerBar" style="display: none; flex-direction: column; gap: 5px; background: #FFF8F2; border: 1.5px solid #FC4C02; border-radius: 12px; padding: 7px 9px; margin-bottom: 6px;"></div>
             <div class="mingle-filter-row" id="mingleFilterRow">
               <button type="button" class="mingle-filter-btn active" data-filter="normal" onclick="mingle.setFilter('normal')">🌿 Normal</button>
               <button type="button" class="mingle-filter-btn" data-filter="glowing" onclick="mingle.setFilter('glowing')">✨ Glowing</button>
@@ -1395,6 +1425,9 @@
             </a>
             <div id="mingleSyncStatus" style="font-size: 11.5px; color: #219653; font-weight: 700;">⏳ Menyimpan hasil ke server...</div>
           </div>
+
+          <!-- Panel Order Event Lari / Kuota Cetak & Walk-in (Hanya muncul di Mode Event Lari) -->
+          <div id="mingleRunningOrderPanel" style="display: none; flex-shrink: 0; flex-direction: column; gap: 7px; background: #FFF8F2; border: 2px solid #FC4C02; border-radius: 14px; padding: 10px;"></div>
 
           <!-- Pemilih Slot & Hasil Foto di Bawah QR -->
           <div id="mingleResultSlotBar" style="display: none; flex-shrink: 0; flex-direction: column; gap: 8px; background: #FFF; border: 1.5px solid var(--border-soft); border-radius: 14px; padding: 10px;">
@@ -1437,7 +1470,11 @@
       </div>
       <div id="mingleChangeFrameGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; max-height: 56vh; overflow-y: auto; padding: 6px 4px; margin-bottom: 16px;">
       </div>
-      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <div id="mingleChangeFrameBorderlessRow" style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary" style="padding: 7px 14px; font-size: 12.5px; font-weight: 800; border-color: #FC4C02; color: #C2410C;" onclick="window.MafazaMingleRunning && window.MafazaMingleRunning.switchResultToBorderless('4R_portrait')">📱 Full Potret</button>
+          <button type="button" class="btn btn-secondary" style="padding: 7px 14px; font-size: 12.5px; font-weight: 800; border-color: #FC4C02; color: #C2410C;" onclick="window.MafazaMingleRunning && window.MafazaMingleRunning.switchResultToBorderless('4R_landscape')">🖼️ Full Lanskap</button>
+        </div>
         <button type="button" class="btn btn-secondary" style="padding: 8px 20px; font-size: 13px;" onclick="mingle.closeChangeFrameModal()">Tutup</button>
       </div>
     </div>
@@ -1613,12 +1650,181 @@
     </div>
   </div>
 
+  <!-- ================= MODALS KHUSUS MODE EVENT LARI ================= -->
+  <!-- 1. Modal Scan QR Pelari / Cari Order -->
+  <div id="mingleRunScanModal" style="display: none; position: fixed; inset: 0; z-index: 10070; background: rgba(24, 14, 9, 0.86); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 16px;" onclick="if(event.target===this) window.MafazaMingleRunning.closeScanOrderModal()">
+    <div style="background: #FFFDF9; border: 2px solid #FC4C02; border-radius: 22px; padding: 18px 20px; max-width: 440px; width: 94vw; box-shadow: 0 24px 60px rgba(0,0,0,0.45);" onclick="event.stopPropagation()">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong style="font-size:17px;color:#381E11;">🏃 Scan QR Tiket Pelari</strong>
+        <button type="button" onclick="window.MafazaMingleRunning.closeScanOrderModal()" style="width:32px;height:32px;border-radius:50%;border:none;background:rgba(123,72,46,0.12);font-weight:800;cursor:pointer;">✕</button>
+      </div>
+      <div style="position:relative;border-radius:14px;overflow:hidden;background:#1B1614;aspect-ratio:4/3;margin-bottom:8px;">
+        <video id="mingleRunQrVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;"></video>
+      </div>
+      <div id="mingleRunQrCamStatus" style="font-size:11.5px;color:var(--text-muted);text-align:center;font-weight:700;margin-bottom:10px;">Memulai kamera scanner...</div>
+      <div style="font-size:11.5px;font-weight:800;color:var(--caramel-brown);margin-bottom:4px;">Atau ketik Nomor Order / Nama / BIB:</div>
+      <div style="display:flex;gap:6px;margin-bottom:8px;">
+        <input type="text" id="mingleRunManualQuery" placeholder="Contoh: 014 atau RUN-014 atau Budi" style="flex:1;padding:10px 12px;border-radius:12px;border:1.5px solid var(--border-soft);font-size:14px;font-weight:700;" onkeydown="if(event.key==='Enter') window.MafazaMingleRunning.lookupOrderQuery()">
+        <button type="button" class="btn btn-coral" style="padding:10px 14px;font-size:13px;" onclick="window.MafazaMingleRunning.lookupOrderQuery()">🔍 Cari</button>
+      </div>
+      <div id="mingleRunScanErr" style="display:none;background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:8px 10px;border-radius:10px;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <div id="mingleRunFoundOrderBox" style="display:none;background:#FFFBEB;border:1.5px solid #F59E0B;border-radius:12px;padding:10px;"></div>
+    </div>
+  </div>
+
+  <!-- 2. Modal Edit Data Strava Manual (Untuk Walk-in / Koreksi Cepat) -->
+  <div id="mingleRunManualStravaModal" style="display: none; position: fixed; inset: 0; z-index: 10075; background: rgba(24, 14, 9, 0.84); align-items: center; justify-content: center; padding: 16px;" onclick="if(event.target===this) this.style.display='none'">
+    <div style="background: #FFFDF9; border: 2px solid #FC4C02; border-radius: 20px; padding: 18px 20px; max-width: 410px; width: 92vw;" onclick="event.stopPropagation()">
+      <h3 style="margin:0 0 10px;font-size:17px;font-weight:800;color:#381E11;">✏️ Isi / Edit Data Stiker Strava</h3>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <div><label style="font-size:11px;font-weight:700;">Nama Pelari</label><input type="text" id="mingleManualRunnerName" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></div>
+        <div><label style="font-size:11px;font-weight:700;">No. BIB</label><input type="text" id="mingleManualBib" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;">
+        <div><label style="font-size:11px;font-weight:700;">Jarak (km)</label><input type="text" id="mingleManualDist" placeholder="10.0" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></div>
+        <div><label style="font-size:11px;font-weight:700;">Waktu</label><input type="text" id="mingleManualDur" placeholder="54:20" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></div>
+        <div><label style="font-size:11px;font-weight:700;">Pace</label><input type="text" id="mingleManualPace" placeholder="Auto" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;">Maps Rute</label>
+        <select id="mingleManualRouteSelect" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></select>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" style="padding:8px 14px;" onclick="document.getElementById('mingleRunManualStravaModal').style.display='none'">Batal</button>
+        <button type="button" class="btn btn-coral" style="padding:8px 16px;" onclick="window.MafazaMingleRunning.saveManualStravaModal()">✅ Pasang ke Foto</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Modal Kirim Cetak Pre-Order per Foto -->
+  <div id="mingleRunDispatchModal" style="display: none; position: fixed; inset: 0; z-index: 10075; background: rgba(24, 14, 9, 0.84); align-items: center; justify-content: center; padding: 16px;" onclick="if(event.target===this) this.style.display='none'">
+    <div style="background: #FFFDF9; border: 2px solid #FC4C02; border-radius: 20px; padding: 18px 20px; max-width: 400px; width: 92vw;" onclick="event.stopPropagation()">
+      <h3 id="mingleRunDispTitle" style="margin:0 0 10px;font-size:16px;font-weight:800;color:#381E11;">🖨️ Kirim Cetak Foto Ini</h3>
+      <div id="mingleRunDispErr" style="display:none;background:#FEF2F2;color:#B91C1C;padding:8px;border-radius:10px;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:3px;">Label Foto / Pose</label>
+        <input type="text" id="mingleRunDispPoseLabel" style="width:100%;padding:8px 10px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;">
+      </div>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:3px;">Ukuran Kertas (sesuai sisa kuota)</label>
+        <select id="mingleRunDispPaper" style="width:100%;padding:9px 10px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;"></select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <div>
+          <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:3px;">Jumlah Cetak Foto Ini</label>
+          <input type="number" id="mingleRunDispCopies" min="1" max="20" value="1" style="width:100%;padding:8px 10px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+        </div>
+        <div>
+          <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:3px;">🧲 Pasang Magnet</label>
+          <input type="number" id="mingleRunDispMagnet" min="0" max="20" value="0" style="width:100%;padding:8px 10px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+        </div>
+      </div>
+      <div id="mingleRunDispMagnetHint" style="font-size:11px;color:var(--text-muted);margin-bottom:12px;font-weight:700;"></div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-secondary" style="padding:10px 14px;" onclick="document.getElementById('mingleRunDispatchModal').style.display='none'">Batal</button>
+        <button type="button" id="btnMingleRunDispSubmit" class="btn btn-coral" style="flex:1;padding:10px;" onclick="window.MafazaMingleRunning.submitDispatchPrint()">🚀 Kirim ke Laptop Operator</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Modal Tambah Order / Upgrade Cetak di Tempat -->
+  <div id="mingleRunTopupModal" style="display: none; position: fixed; inset: 0; z-index: 10076; background: rgba(24, 14, 9, 0.84); align-items: center; justify-content: center; padding: 16px;" onclick="if(event.target===this) this.style.display='none'">
+    <div style="background: #FFFDF9; border: 2px solid var(--gold); border-radius: 20px; padding: 18px 20px; max-width: 390px; width: 92vw;" onclick="event.stopPropagation()">
+      <h3 style="margin:0 0 10px;font-size:16px;font-weight:800;color:#381E11;">➕ Tambah Kuota Cetak / Magnet</h3>
+      <div id="mingleRunTopupErr" style="display:none;background:#FEF2F2;color:#B91C1C;padding:8px;border-radius:10px;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;">
+        <div><label style="font-size:11px;font-weight:700;">+ 4R</label><input type="number" id="mingleRunTopup4R" min="0" value="0" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;"></div>
+        <div><label style="font-size:11px;font-weight:700;">+ 5R</label><input type="number" id="mingleRunTopup5R" min="0" value="0" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;"></div>
+        <div><label style="font-size:11px;font-weight:700;">+ 🧲 Mag</label><input type="number" id="mingleRunTopupMag" min="0" value="0" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+        <div>
+          <label style="font-size:11px;font-weight:700;">Metode Bayar</label>
+          <select id="mingleRunTopupMethod" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"><option value="Tunai">💵 Tunai</option><option value="QRIS">📱 QRIS</option></select>
+        </div>
+        <div>
+          <label style="font-size:11px;font-weight:700;">Kode Kru</label>
+          <input type="password" id="mingleRunTopupCode" inputmode="numeric" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-secondary" style="padding:10px;" onclick="document.getElementById('mingleRunTopupModal').style.display='none'">Batal</button>
+        <button type="button" class="btn btn-coral" style="flex:1;padding:10px;" onclick="window.MafazaMingleRunning.submitTopup()">✅ Konfirmasi Tambahan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Modal Tambah Foto ke Keranjang Walk-In -->
+  <div id="mingleRunWalkinItemModal" style="display: none; position: fixed; inset: 0; z-index: 10075; background: rgba(24, 14, 9, 0.84); align-items: center; justify-content: center; padding: 16px;" onclick="if(event.target===this) this.style.display='none'">
+    <div style="background: #FFFDF9; border: 2px solid #1F5B56; border-radius: 20px; padding: 18px 20px; max-width: 390px; width: 92vw;" onclick="event.stopPropagation()">
+      <h3 style="margin:0 0 10px;font-size:16px;font-weight:800;color:#1F5B56;">🛒 Tambah Foto Ini ke Daftar Cetak</h3>
+      <div id="mingleWalkinItemErr" style="display:none;background:#FEF2F2;color:#B91C1C;padding:8px;border-radius:10px;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:3px;">Label Pose</label>
+        <input type="text" id="mingleWalkinPoseLabel" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:12px;">
+        <div>
+          <label style="font-size:11px;font-weight:700;">Ukuran</label>
+          <select id="mingleWalkinPaper" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;"><option value="4R">4R</option><option value="5R">5R</option></select>
+        </div>
+        <div><label style="font-size:11px;font-weight:700;">Jumlah</label><input type="number" id="mingleWalkinCopies" min="1" max="20" value="1" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;"></div>
+        <div><label style="font-size:11px;font-weight:700;">🧲 Magnet</label><input type="number" id="mingleWalkinMagnet" min="0" max="20" value="0" style="width:100%;padding:8px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;"></div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-secondary" style="padding:10px;" onclick="document.getElementById('mingleRunWalkinItemModal').style.display='none'">Batal</button>
+        <button type="button" id="btnMingleWalkinAddSubmit" class="btn btn-coral" style="flex:1;padding:10px;" onclick="window.MafazaMingleRunning.confirmAddWalkinItem()">➕ Tambahkan ke Keranjang</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Modal Checkout Walk-In (Bayar di Kru vs Bayar di Booth Tahan Cetak) -->
+  <div id="mingleRunWalkinCheckoutModal" style="display: none; position: fixed; inset: 0; z-index: 10076; background: rgba(24, 14, 9, 0.84); align-items: center; justify-content: center; padding: 16px;" onclick="if(event.target===this) this.style.display='none'">
+    <div style="background: #FFFDF9; border: 2px solid #FC4C02; border-radius: 20px; padding: 18px 20px; max-width: 410px; width: 92vw;" onclick="event.stopPropagation()">
+      <h3 id="mingleWalkinCoTitle" style="margin:0 0 6px;font-size:16.5px;font-weight:800;color:#381E11;">Checkout Walk-In</h3>
+      <p id="mingleWalkinCoDesc" style="margin:0 0 10px;font-size:12px;color:var(--text-muted);line-height:1.4;"></p>
+      <div id="mingleWalkinCoErr" style="display:none;background:#FEF2F2;color:#B91C1C;padding:8px;border-radius:10px;font-size:12px;font-weight:700;margin-bottom:8px;"></div>
+      <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-bottom:8px;">
+        <div><label style="font-size:11.5px;font-weight:700;">Nama Pelari *</label><input type="text" id="mingleWalkinCoName" placeholder="Contoh: Rina" style="width:100%;padding:9px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></div>
+        <div><label style="font-size:11.5px;font-weight:700;">No. BIB</label><input type="text" id="mingleWalkinCoBib" placeholder="Opsional" style="width:100%;padding:9px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;"></div>
+      </div>
+      <div style="margin-bottom:8px;">
+        <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:3px;">Metode Bayar</label>
+        <select id="mingleWalkinCoMethod" style="width:100%;padding:9px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:700;">
+          <option value="Tunai">💵 Cash / Tunai</option>
+          <option value="QRIS">📱 QRIS</option>
+        </select>
+      </div>
+      <div id="mingleWalkinCoCrewWrap" style="margin-bottom:12px;">
+        <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:3px;">Kode Konfirmasi Kru *</label>
+        <input type="password" id="mingleWalkinCoCode" inputmode="numeric" placeholder="Masukkan kode khusus kru..." style="width:100%;padding:9px;border-radius:10px;border:1.5px solid #FC4C02;font-weight:800;">
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-secondary" style="padding:10px;" onclick="document.getElementById('mingleRunWalkinCheckoutModal').style.display='none'">Batal</button>
+        <button type="button" id="btnMingleWalkinCoSubmit" class="btn btn-coral" style="flex:1;padding:10px;" onclick="window.MafazaMingleRunning.submitWalkinCheckout()">✅ Konfirmasi Order</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. Modal Info Nomor Order Setelah Walk-In Selesai -->
+  <div id="mingleRunOrderDoneModal" style="display: none; position: fixed; inset: 0; z-index: 10078; background: rgba(24, 14, 9, 0.86); align-items: center; justify-content: center; padding: 16px;" onclick="if(event.target===this) this.style.display='none'">
+    <div style="background: #FFFDF9; border: 3px solid #16A34A; border-radius: 24px; padding: 24px; max-width: 400px; width: 92vw; text-align: center;" onclick="event.stopPropagation()">
+      <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">NOMOR ORDER PELARI</div>
+      <div id="mingleRunDoneCode" style="display:inline-block;margin:8px 0;padding:8px 22px;border-radius:999px;background:#381E11;color:#FFE19C;font-size:28px;font-weight:900;letter-spacing:1.5px;">RUN-001</div>
+      <div id="mingleRunDoneName" style="font-size:15px;font-weight:800;color:#381E11;margin-bottom:8px;"></div>
+      <p id="mingleRunDoneNote" style="font-size:13px;color:var(--caramel-brown);line-height:1.45;margin:0 0 16px;"></p>
+      <button type="button" class="btn btn-coral" style="width:100%;padding:12px;font-size:14.5px;" onclick="document.getElementById('mingleRunOrderDoneModal').style.display='none'">✅ Oke, Siap!</button>
+    </div>
+  </div>
+
   <script src="/js/notify.js?v=warm-retro-v3.6"></script>
   <script src="/js/offline-store.js?v=2.0"></script>
   <script src="/js/event-gallery-viewer.js?v=1.4"></script>
   <script src="/js/print-client.js?v=2.0"></script>
   <script src="/js/photo-filters.js?v=1.0"></script>
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
-  <script src="/js/mingle.js?v=4.1.6"></script>
+  <script src="/js/strava-stickers.js?v=run-v1.3"></script>
+  <script src="/js/mingle-running.js?v=run-v1.5"></script>
+  <script src="/js/mingle.js?v=4.19-run2"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#381E11">
   <link rel="icon" type="image/jpeg" href="/assets/logo-mafaza.jpg">
   <link rel="apple-touch-icon" href="/assets/logo-mafaza.jpg">
-  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v2.1">
+  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v2.2">
   <style>
     .admin-container {
       display: flex;
@@ -625,6 +625,145 @@
       min-width: 0;
       box-sizing: border-box;
     }
+
+    /* Modal Buat Event Baru: lega, tidak terpotong atas/bawah, header & footer sticky */
+    #createEventModal .create-event-modal-card {
+      max-width: 780px !important;
+      width: 94vw !important;
+      max-height: calc(100dvh - 36px);
+      padding: 0 !important;
+      overflow: hidden !important;
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+    }
+    #createEventModal .create-event-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 18px 24px;
+      background: linear-gradient(180deg, #FFFDF9 0%, var(--cream-card) 100%);
+      border-bottom: 1.5px solid var(--border-soft);
+      flex-shrink: 0;
+    }
+    #createEventModal .create-event-form {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    #createEventModal .create-event-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    #createEventModal .create-event-footer {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 14px 24px;
+      background: var(--cream-bg);
+      border-top: 1.5px solid var(--border-soft);
+      flex-shrink: 0;
+    }
+    #createEventModal .ce-section {
+      background: #FFFDF9;
+      border: 1.5px solid var(--border-soft);
+      border-radius: 16px;
+      padding: 14px 16px;
+    }
+    #createEventModal .ce-section-title {
+      font-size: 12.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #createEventModal .ce-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    #createEventModal .ce-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    #createEventModal .ce-grid-schedule {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.55fr);
+      gap: 12px;
+    }
+    #createEventModal .ce-grid-bg {
+      display: grid;
+      grid-template-columns: 200px minmax(0, 1fr);
+      gap: 10px;
+      align-items: center;
+    }
+    #createEventModal .ce-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--caramel-brown);
+      margin-bottom: 6px;
+    }
+    #createEventModal .ce-input,
+    #createEventModal .ce-select {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      padding: 10px 13px;
+      background: #fff;
+      border: 2px solid var(--border-soft);
+      border-radius: 11px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--dark-roast);
+    }
+    #createEventModal .ce-input:focus,
+    #createEventModal .ce-select:focus {
+      outline: none;
+      border-color: var(--coral);
+      box-shadow: 0 0 0 3px rgba(230, 120, 107, 0.16);
+    }
+    #createEventModal .ce-mode-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 12px;
+      background: #fff;
+      border: 1.5px solid var(--border-soft);
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--dark-roast);
+      cursor: pointer;
+    }
+    @media (max-width: 720px) {
+      #createEventModal .create-event-header,
+      #createEventModal .create-event-body,
+      #createEventModal .create-event-footer {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+      #createEventModal .ce-grid-2,
+      #createEventModal .ce-grid-3,
+      #createEventModal .ce-grid-schedule,
+      #createEventModal .ce-grid-bg {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
     .sg-session-card {
       display: flex;
       gap: 10px;
@@ -1122,8 +1261,8 @@
             </p>
           </div>
           <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
-            <a id="quickDownloadAndroidApkBtn" href="/Mafaza-Photobooth-Kiosk.apk?v=2.6.0" download="Mafaza-Photobooth-Kiosk-v2.6.0.apk" class="btn btn-coral" style="padding: 10px 18px; font-size: 13.5px; font-weight: 800; text-decoration: none; background: #27ae60; border-color: #219653; box-shadow: 0 4px 12px rgba(39, 174, 96, 0.35);">
-              🤖 Download APK Android v2.6.0
+            <a id="quickDownloadAndroidApkBtn" href="/Mafaza-Photobooth-Kiosk.apk?v=2.7.0" download="Mafaza-Photobooth-Kiosk-v2.7.0.apk" class="btn btn-coral" style="padding: 10px 18px; font-size: 13.5px; font-weight: 800; text-decoration: none; background: #27ae60; border-color: #219653; box-shadow: 0 4px 12px rgba(39, 174, 96, 0.35);">
+              🤖 Download APK Android v2.7.0
             </a>
             <a id="quickDownloadWinBtn" href="/api/apps/download/windows" class="btn btn-secondary" style="padding: 10px 16px; font-size: 13px; text-decoration: none; background: #FFF8EF; color: #381E11;">
               🪟 Windows (.zip)
@@ -1247,12 +1386,21 @@
 
         <!-- 1. Daftar Event Tersedia -->
         <div class="card-pop" style="margin-bottom: 28px; padding: 24px;">
-          <div style="display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-              <h3 style="font-size: 19px; font-weight: 800; color: var(--caramel-brown); margin: 0;">Daftar Semua Event</h3>
-              <span class="mobile-table-hint">👉 Geser tabel ke samping</span>
+          <div style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <h3 style="font-size: 19px; font-weight: 800; color: var(--caramel-brown); margin: 0;">Daftar Semua Event</h3>
+                <span id="eventTableSummary" style="font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--cream-bg); border: 1.5px solid var(--border-soft); color: var(--caramel-brown);"></span>
+                <span class="mobile-table-hint">👉 Geser tabel ke samping</span>
+              </div>
+              <p style="font-size: 13px; color: var(--text-muted); margin: 0;">Menampilkan maksimal 10 event per halaman. Gunakan pencarian untuk menemukan event lainnya.</p>
             </div>
-            <p style="font-size: 13px; color: var(--text-muted); margin: 0;">Pilih event untuk mengaktifkannya di Layar Kiosk Booth</p>
+            <div style="display: flex; align-items: center; gap: 6px; min-width: 260px; max-width: 380px; flex: 1;">
+              <div style="position: relative; flex: 1;">
+                <input type="text" id="eventTableSearchInput" oninput="onEventsTableSearch(this.value)" placeholder="🔍 Cari nama event, kode akses, tanggal..." style="width: 100%; box-sizing: border-box; padding: 9px 34px 9px 13px; background: #fff; border: 2px solid var(--border-soft); border-radius: 11px; font-size: 13.5px; font-weight: 600; color: var(--dark-roast);">
+                <button type="button" id="btnClearEventSearch" onclick="clearEventsTableSearch()" title="Hapus pencarian" style="display: none; position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: var(--cream-bg); color: var(--caramel-brown); width: 22px; height: 22px; border-radius: 999px; font-size: 12px; font-weight: 800; cursor: pointer; line-height: 1;">✕</button>
+              </div>
+            </div>
           </div>
 
           <div class="table-responsive">
@@ -1273,6 +1421,7 @@
               </tbody>
             </table>
           </div>
+          <div id="eventTableFooter" style="display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1.5px solid var(--border-soft); font-size: 13px; color: var(--text-muted);"></div>
         </div>
 
         <!-- 2. Konfigurasi Event Terpilih -->
@@ -1616,6 +1765,132 @@
               <label style="font-weight: 600; font-size: 13.5px;"><input type="checkbox" id="m_collage" checked> Collage 4-Pose</label>
               <label style="font-weight: 600; font-size: 13.5px;"><input type="checkbox" id="m_gif" checked> Animated GIF</label>
               <label style="font-weight: 600; font-size: 13.5px;"><input type="checkbox" id="m_boomerang"> Boomerang</label>
+            </div>
+          </div>
+
+          <!-- PENGATURAN KHUSUS MODE EVENT LARI (STRAVA, QRIS, MAPS RUTE, MULTI-OPERATOR) -->
+          <div style="margin-top: 24px; background: linear-gradient(135deg, #FFF8F2 0%, #FFFDF9 100%); border: 2px solid #FC4C02; border-radius: 18px; padding: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div>
+                <h4 style="margin: 0 0 3px; font-size: 17px; font-weight: 800; color: #C2410C;">🏃 Mode Event Lari (Stiker Strava PNG, Pre-Order QRIS/Cash, Magnet &amp; 2 Operator)</h4>
+                <p style="margin: 0; font-size: 12.5px; color: var(--text-muted);">Terisolasi per event: jika MATI, sistem Mingle, Kiosk &amp; Galeri berjalan 100% seperti biasa.</p>
+              </div>
+              <label style="display: inline-flex; align-items: center; gap: 8px; padding: 9px 15px; background: #FFF; border: 2px solid #FC4C02; border-radius: 999px; font-size: 13px; font-weight: 800; color: #C2410C; cursor: pointer;">
+                <input type="checkbox" id="cfgRunEnabled" onchange="window.AdminRunning && window.AdminRunning.onRunningToggleChange()" style="width: 18px; height: 18px; accent-color: #FC4C02;">
+                <span>Aktifkan Mode Event Lari</span>
+              </label>
+            </div>
+
+            <div id="cfgRunSettingsBody" style="display: none; margin-top: 16px; border-top: 1.5px dashed rgba(252,76,2,0.3); padding-top: 16px;">
+              <!-- Harga Fleksibel & Kode Kru -->
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 14px;">
+                <div>
+                  <label style="display:block;font-size:12px;font-weight:700;color:var(--caramel-brown);margin-bottom:4px;">Harga Cetak 4R (Rp)</label>
+                  <input type="number" id="cfgRunPrice4R" value="20000" min="0" step="1000" style="width:100%;padding:9px 11px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+                </div>
+                <div>
+                  <label style="display:block;font-size:12px;font-weight:700;color:var(--caramel-brown);margin-bottom:4px;">Harga Cetak 5R (Rp)</label>
+                  <input type="number" id="cfgRunPrice5R" value="25000" min="0" step="1000" style="width:100%;padding:9px 11px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+                </div>
+                <div>
+                  <label style="display:block;font-size:12px;font-weight:700;color:var(--caramel-brown);margin-bottom:4px;">🧲 Add-on Magnet (Rp/pcs)</label>
+                  <input type="number" id="cfgRunPriceMagnet" value="5000" min="0" step="1000" style="width:100%;padding:9px 11px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+                </div>
+                <div>
+                  <label style="display:block;font-size:12px;font-weight:700;color:var(--caramel-brown);margin-bottom:4px;">📱 Harga Softcopy Saja (Rp)</label>
+                  <input type="number" id="cfgRunPriceSoftcopy" value="15000" min="0" step="1000" style="width:100%;padding:9px 11px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+                </div>
+                <div>
+                  <label style="display:block;font-size:12px;font-weight:700;color:#C2410C;margin-bottom:4px;">🔐 Kode Konfirmasi Kru</label>
+                  <input type="text" id="cfgRunCrewCode" value="2026" maxlength="20" style="width:100%;padding:9px 11px;border-radius:10px;border:2px solid #FC4C02;font-weight:900;font-family:monospace;">
+                </div>
+                <div>
+                  <label style="display:block;font-size:12px;font-weight:700;color:var(--caramel-brown);margin-bottom:4px;">📸 Default Pose Mingle</label>
+                  <input type="number" id="cfgRunDefaultShots" value="3" min="1" max="10" style="width:100%;padding:9px 11px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:800;">
+                </div>
+              </div>
+
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-bottom: 14px;">
+                <label style="display:flex;align-items:center;gap:8px;padding:9px 12px;background:#FFF;border:1.5px solid var(--border-soft);border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="cfgRunSoftcopyEnabled" checked style="accent-color:var(--teal);">
+                  <span>Aktifkan Opsi Beli Softcopy Saja (Tanpa Cetak)</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;padding:9px 12px;background:#FFF;border:1.5px solid var(--border-soft);border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="cfgRunDisableZip" checked style="accent-color:#FC4C02;">
+                  <span>⚡ Matikan Download ZIP (Hemat RAM VPS 1000+ Pelari)</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;padding:9px 12px;background:#FFF;border:1.5px solid var(--border-soft);border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="cfgRunDisableAutoAr" checked style="accent-color:#FC4C02;">
+                  <span>⚡ Matikan Auto-Prewarm AR di Galeri (Hemat Bandwidth)</span>
+                </label>
+              </div>
+
+              <div style="margin-bottom: 14px;">
+                <label style="display:block;font-size:12px;font-weight:700;color:var(--caramel-brown);margin-bottom:4px;">📍 Info Lokasi Ambil Foto (Tampil di Galeri HP Pelari saat Siap Diambil)</label>
+                <input type="text" id="cfgRunBoothNote" value="Booth Mafaza Photobooth (Area Finish)" style="width:100%;padding:9px 12px;border-radius:10px;border:1.5px solid var(--border-soft);font-weight:600;">
+              </div>
+
+              <!-- Upload QRIS & Maps Rute PNG -->
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-bottom: 14px;">
+                <!-- QRIS -->
+                <div style="background:#FFF;border:1.5px solid var(--border-soft);border-radius:14px;padding:14px;">
+                  <strong style="font-size:13.5px;color:var(--caramel-brown);display:block;margin-bottom:6px;">💳 QRIS Khusus Event Ini (Otomatis Nominal!)</strong>
+                  <input type="text" id="cfgRunQrisName" placeholder="Nama Merchant QRIS (mis. Mafaza Photobooth)" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:9px;border:1.5px solid var(--border-soft);font-size:12.5px;margin-bottom:8px;">
+                  <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+                    <input type="text" id="cfgRunQrisUrl" placeholder="/uploads/qris.jpg" oninput="window.AdminRunning.renderQrisPreview()" style="flex:1;min-width:140px;padding:8px 10px;border-radius:9px;border:1.5px solid var(--border-soft);font-size:12px;">
+                    <input type="file" id="cfgRunQrisFile" accept="image/*" style="display:none;" onchange="window.AdminRunning.uploadQrisFile(this)">
+                    <button type="button" class="btn btn-teal" style="padding:8px 12px;font-size:12px;white-space:nowrap;" onclick="document.getElementById('cfgRunQrisFile').click()">📤 Upload QRIS</button>
+                    <button type="button" class="btn btn-secondary" style="padding:8px 10px;font-size:12px;white-space:nowrap;" onclick="window.AdminRunning.detectQrisFromCurrentImage(true)" title="Baca kode QRIS dari gambar agar nominal pembayaran otomatis muncul saat pelari scan">🔍 Deteksi QR</button>
+                  </div>
+                  <div id="cfgRunQrisPreviewWrap" style="display:none;align-items:center;gap:10px;padding:8px 10px;background:#FDF7F0;border-radius:10px;margin-bottom:8px;">
+                    <img id="cfgRunQrisPreviewImg" src="" alt="QRIS" style="width:74px;height:74px;object-fit:contain;border-radius:8px;background:#FFF;border:1px solid var(--border-soft);flex-shrink:0;">
+                    <div style="flex:1;min-width:0;">
+                      <div id="cfgRunQrisDynamicStatus" style="font-size:11.5px;color:#15803D;font-weight:800;line-height:1.35;">✅ QRIS terpasang &amp; siap tampil di HP pelari!</div>
+                    </div>
+                  </div>
+                  <details style="font-size:11.5px;color:var(--text-muted);">
+                    <summary style="cursor:pointer;font-weight:700;color:var(--caramel-brown);">⚙️ Kode Payload QRIS Dinamis (terisi otomatis saat upload)</summary>
+                    <input type="text" id="cfgRunQrisPayload" placeholder="000201010211... (otomatis terbaca dari gambar QRIS)" oninput="window.AdminRunning.onManualQrisPayloadInput()" style="width:100%;box-sizing:border-box;margin-top:6px;padding:7px 9px;border-radius:8px;border:1.5px solid var(--border-soft);font-size:11px;font-family:monospace;">
+                  </details>
+                </div>
+
+                <!-- Maps Rute PNG -->
+                <div style="background:#FFF;border:1.5px solid var(--border-soft);border-radius:14px;padding:14px;">
+                  <strong style="font-size:13.5px;color:var(--caramel-brown);display:block;margin-bottom:6px;">🗺️ Maps Rute Lari (PNG Transparan)</strong>
+                  <div style="display:flex;gap:6px;margin-bottom:8px;">
+                    <input type="text" id="cfgRunNewMapLabel" placeholder="Label rute (mis. 5K / 10K / 21K)" style="flex:1;padding:8px 10px;border-radius:9px;border:1.5px solid var(--border-soft);font-size:12.5px;">
+                    <input type="file" id="cfgRunMapFile" accept="image/png,image/webp,image/jpeg" style="display:none;" onchange="window.AdminRunning.uploadRouteMapFile(this)">
+                    <button type="button" class="btn btn-coral" style="padding:8px 12px;font-size:12px;" onclick="document.getElementById('cfgRunMapFile').click()">📤 + Upload Maps</button>
+                  </div>
+                  <div id="cfgRunRouteMapsList" style="display:flex;flex-direction:column;gap:6px;max-height:170px;overflow-y:auto;"></div>
+                </div>
+              </div>
+
+              <!-- QR Banner Permanen, Panel Kru & Print Agent Operator 1 / Operator 2 -->
+              <div style="background:#FFF;border:1.5px solid var(--border-soft);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:13.5px;color:var(--caramel-brown);">📲 QR Banner Pendaftaran &amp; Panel Kru Lapangan</strong>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-coral" style="padding:7px 12px;font-size:12px;" onclick="window.AdminRunning.pinAsBannerEvent()">📌 Jadikan Tujuan QR Banner (/run)</button>
+                    <button type="button" class="btn btn-secondary" style="padding:7px 12px;font-size:12px;" onclick="window.AdminRunning.openBannerQrPreview(true)">📲 QR Banner Permanen</button>
+                    <button type="button" class="btn btn-secondary" style="padding:7px 12px;font-size:12px;" onclick="window.AdminRunning.openBannerQrPreview(false)">📲 QR Event Ini</button>
+                    <a id="cfgRunPreviewRegLink" href="/run" target="_blank" class="btn btn-secondary" style="padding:7px 12px;font-size:12px;text-decoration:none;">👁️ Tes Form Pelari</a>
+                    <a id="cfgRunCrewLink" href="/crew-run" target="_blank" class="btn btn-teal" style="padding:7px 12px;font-size:12px;text-decoration:none;">🏃 Buka Panel Kru</a>
+                  </div>
+                </div>
+                <div style="border-top:1px dashed var(--border-soft);padding-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <strong style="font-size:13px;color:var(--caramel-brown);display:block;">🖨️ Pengaturan 2 Laptop Printer (Tetap Pakai Paket All-in-One Windows!)</strong>
+                    <span style="font-size:11.5px;color:var(--text-muted);">Sudah pasang <strong>Paket All-in-One Windows</strong>? <strong>Tidak perlu download ulang</strong> — cukup klik 2x <code>Restart-Layanan.bat</code> di laptop lalu pilih <strong>Operator 1 / Operator 2</strong> langsung di tab <strong>Progres Print</strong> (bisa sekalian centang <em>+ Terima Cetak Kiosk Tenan</em>). Tombol di kanan hanya opsional jika butuh Print Agent terpisah.</span>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <a id="btnDlAgentWinOp1" href="/api/print-agent/download/windows?station=operator_1" class="btn btn-secondary" style="padding:6px 11px;font-size:11.5px;text-decoration:none;">🪟 Win · Op 1</a>
+                    <a id="btnDlAgentWinOp2" href="/api/print-agent/download/windows?station=operator_2" class="btn btn-secondary" style="padding:6px 11px;font-size:11.5px;text-decoration:none;">🪟 Win · Op 2</a>
+                    <a id="btnDlAgentMacOp1" href="/api/print-agent/download/macos?station=operator_1" class="btn btn-secondary" style="padding:6px 11px;font-size:11.5px;text-decoration:none;">🍎 Mac · Op 1</a>
+                    <a id="btnDlAgentMacOp2" href="/api/print-agent/download/macos?station=operator_2" class="btn btn-secondary" style="padding:6px 11px;font-size:11.5px;text-decoration:none;">🍎 Mac · Op 2</a>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2137,6 +2412,16 @@
             <select id="pqTopEventFilter" onchange="onPrintQueueEventFilterChange(this.value)" style="padding: 8px 14px; background: #fff; border: 2px solid var(--coral); border-radius: 10px; font-size: 13.5px; font-weight: 800; color: var(--dark-roast); min-width: 220px;">
               <option value="">Semua Event</option>
             </select>
+            <select id="pqStationFilter" onchange="window.AdminRunning && window.AdminRunning.setAdminStation(this.value)" style="padding: 8px 12px; background: #FFF8F2; border: 2px solid #FC4C02; border-radius: 10px; font-size: 13px; font-weight: 800; color: #C2410C;" title="Otomatis menyetel Print Agent lokal di laptop ini ke Mode Normal, Operator 1, atau Operator 2">
+              <option value="">🖨️ Mode Normal (Kiosk &amp; Event Reguler)</option>
+              <option value="operator_1">🖨️ Khusus Operator 1 (Mingle 1)</option>
+              <option value="operator_2">🖨️ Khusus Operator 2 (Mingle 2)</option>
+            </select>
+            <label id="pqStationAcceptKioskWrap" style="display: none; align-items: center; gap: 6px; padding: 7px 11px; background: #ECFDF5; border: 1.5px solid #10B981; border-radius: 10px; font-size: 12px; font-weight: 800; color: #065F46; cursor: pointer;" title="Centang di 1 laptop saja (mis. Laptop 1) agar printer ini juga otomatis mencetak foto dari Kiosk Photobooth di tenan">
+              <input type="checkbox" id="pqStationAcceptKiosk" onchange="window.AdminRunning && window.AdminRunning.setAcceptKiosk(this.checked)">
+              <span>🖥️ + Terima Cetak Kiosk Tenan</span>
+            </label>
+            <span id="pqLocalAgentStationBadge" style="display: none; font-size: 11.5px; font-weight: 800; padding: 5px 10px; border-radius: 999px; background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1;"></span>
           </div>
           <div id="pqEventSummaryBadge" style="font-size: 12.5px; font-weight: 700; color: var(--text-muted);">
             Menampilkan total cetak semua event (Server &amp; Cetak Lokal)
@@ -2246,6 +2531,56 @@
         <!-- Live Active Print Monitor Banner (Real-time tracking of current job) -->
         <div id="pqActiveJobBanner" style="margin-bottom: 24px;">
           <!-- Dynamically filled: either active printing state or ready state -->
+        </div>
+
+        <!-- PAPAN ORDER & PICKUP EVENT LARI (Hanya tampil saat Event Lari aktif / memiliki order) -->
+        <div id="adminRunningOrdersBoard" class="card-pop" style="display: none; padding: 20px 22px; margin-bottom: 22px; border: 2px solid #FC4C02; background: linear-gradient(135deg, #FFFBF7 0%, #FFFDF9 100%);">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+            <div>
+              <h3 style="margin: 0 0 3px; font-size: 19px; font-weight: 900; color: #C2410C;">🏃 Papan Order, Magnet &amp; Pickup Event Lari — <span id="runBoardEventName">Event Lari</span></h3>
+              <p style="margin: 0; font-size: 12.5px; color: var(--text-muted);">Kelompokkan per nomor order pelari, konfirmasi lunas Walk-in Booth, cek tanda 🧲 Magnet, dan kirim notifikasi <strong>"Siap Diambil"</strong> ke HP pelari!</p>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px;" onclick="window.AdminRunning.loadRunningOrdersBoard(true)">🔄 Segarkan Order</button>
+              <a href="/crew-run" target="_blank" class="btn btn-teal" style="padding: 7px 12px; font-size: 12px; text-decoration: none;">📱 Buka Panel Kru</a>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin-bottom: 14px;">
+            <div style="background:#FFFBEB;border:1.5px solid #F59E0B;border-radius:12px;padding:8px 10px;text-align:center;">
+              <div style="font-size:11px;font-weight:700;color:#92400E;">🔒 Belum Bayar</div>
+              <strong id="runBoardCountUnpaid" style="font-size:20px;color:#B45309;">0</strong>
+            </div>
+            <div style="background:#FFF5EE;border:1.5px solid #FC4C02;border-radius:12px;padding:8px 10px;text-align:center;">
+              <div style="font-size:11px;font-weight:700;color:#C2410C;">🖨️ Sedang Cetak</div>
+              <strong id="runBoardCountPrinting" style="font-size:20px;color:#FC4C02;">0</strong>
+            </div>
+            <div style="background:#F0FDF4;border:1.5px solid #16A34A;border-radius:12px;padding:8px 10px;text-align:center;">
+              <div style="font-size:11px;font-weight:700;color:#15803D;">✅ Siap Diambil</div>
+              <strong id="runBoardCountReady" style="font-size:20px;color:#16A34A;">0</strong>
+            </div>
+            <div style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-radius:12px;padding:8px 10px;text-align:center;">
+              <div style="font-size:11px;font-weight:700;color:#475569;">🤝 Sudah Diambil</div>
+              <strong id="runBoardCountDone" style="font-size:20px;color:#334155;">0</strong>
+            </div>
+            <div style="background:#FEFCE8;border:1.5px solid #EAB308;border-radius:12px;padding:8px 10px;text-align:center;">
+              <div style="font-size:11px;font-weight:700;color:#854D0E;">🧲 Total Magnet</div>
+              <strong id="runBoardMagnetTotal" style="font-size:20px;color:#A16207;">0</strong>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <div id="adminRunBoardTabs" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary run-board-tab" data-st="" style="padding:6px 12px;font-size:12px;background:#FC4C02;color:#FFF;" onclick="window.AdminRunning.setBoardStatusFilter('')">📋 Semua</button>
+              <button type="button" class="btn btn-secondary run-board-tab" data-st="pending_payment" style="padding:6px 12px;font-size:12px;" onclick="window.AdminRunning.setBoardStatusFilter('pending_payment')">🔒 Belum Bayar</button>
+              <button type="button" class="btn btn-secondary run-board-tab" data-st="printing" style="padding:6px 12px;font-size:12px;" onclick="window.AdminRunning.setBoardStatusFilter('printing')">🖨️ Proses Cetak</button>
+              <button type="button" class="btn btn-secondary run-board-tab" data-st="ready_for_pickup" style="padding:6px 12px;font-size:12px;" onclick="window.AdminRunning.setBoardStatusFilter('ready_for_pickup')">✅ Siap Diambil</button>
+              <button type="button" class="btn btn-secondary run-board-tab" data-st="picked_up" style="padding:6px 12px;font-size:12px;" onclick="window.AdminRunning.setBoardStatusFilter('picked_up')">🤝 Selesai</button>
+            </div>
+            <input type="text" id="adminRunBoardSearch" placeholder="🔍 Cari RUN-014 / Nama / BIB..." oninput="window.AdminRunning.scheduleBoardReload()" style="padding:7px 12px;border-radius:10px;border:1.5px solid var(--border-soft);font-size:13px;min-width:210px;">
+          </div>
+
+          <div id="adminRunOrdersCards"></div>
         </div>
 
         <!-- Print Queue Table Card with Filters -->
@@ -2661,7 +2996,7 @@
               </div>
 
               <h3 style="font-size: 21px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 6px;">APK Android (Kamera Bawaan &amp; USB)</h3>
-              <p id="androidApkReleaseText" style="font-size: 13px; font-weight: 800; color: #219653; margin-bottom: 8px;">Versi 2.6.0</p>
+              <p id="androidApkReleaseText" style="font-size: 13px; font-weight: 800; color: #219653; margin-bottom: 8px;">Versi 2.7.0</p>
               <p style="font-size: 13px; color: var(--text-muted); line-height: 1.55; margin-bottom: 12px;">
                 Aplikasi untuk Redmi Pad 2 &amp; tablet Android, mendukung <strong>Kamera Bawaan Tablet, Sony A7 III, Canon EOS, Nikon, Fujifilm &amp; Kamera USB/UVC</strong>. Otomatis berpindah saat kabel USB dicolok/dicabut.
               </p>
@@ -2684,8 +3019,8 @@
                   <strong style="color: #219653; display: block; margin-bottom: 3px;">📱 Scan untuk Download APK Langsung:</strong>
                   Scan QR ini dari kamera tablet/HP Android untuk download file installer APK secara instan:
                   <div style="margin-top: 4px;">
-                    <a id="androidApkDirectLink" href="/Mafaza-Photobooth-Kiosk.apk?v=2.6.0" download="Mafaza-Photobooth-Kiosk-v2.6.0.apk" style="font-family: monospace; font-size: 11.5px; color: #219653; font-weight: 700; word-break: break-all; text-decoration: underline;">
-                      Mafaza-Photobooth-Kiosk-v2.6.0.apk
+                    <a id="androidApkDirectLink" href="/Mafaza-Photobooth-Kiosk.apk?v=2.7.0" download="Mafaza-Photobooth-Kiosk-v2.7.0.apk" style="font-family: monospace; font-size: 11.5px; color: #219653; font-weight: 700; word-break: break-all; text-decoration: underline;">
+                      Mafaza-Photobooth-Kiosk-v2.7.0.apk
                     </a>
                   </div>
                 </div>
@@ -2693,8 +3028,8 @@
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 8px;">
-              <a id="btnDownloadAndroidApk" href="/Mafaza-Photobooth-Kiosk.apk?v=2.6.0" download="Mafaza-Photobooth-Kiosk-v2.6.0.apk" class="btn btn-coral" style="width: 100%; padding: 13px; font-size: 14.5px; font-weight: 800; text-align: center; text-decoration: none; display: flex; align-items: center; justify-content: center; gap: 8px; background: #27ae60; border-color: #219653; box-shadow: 0 4px 12px rgba(39, 174, 96, 0.35);">
-                ⬇️ Download APK Android v2.6.0
+              <a id="btnDownloadAndroidApk" href="/Mafaza-Photobooth-Kiosk.apk?v=2.7.0" download="Mafaza-Photobooth-Kiosk-v2.7.0.apk" class="btn btn-coral" style="width: 100%; padding: 13px; font-size: 14.5px; font-weight: 800; text-align: center; text-decoration: none; display: flex; align-items: center; justify-content: center; gap: 8px; background: #27ae60; border-color: #219653; box-shadow: 0 4px 12px rgba(39, 174, 96, 0.35);">
+                ⬇️ Download APK Android v2.7.0
               </a>
               <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5; margin: 0;">Pasang sebagai pembaruan aplikasi lama, lalu buka ulang aplikasi dan sambungkan kembali kamera.</p>
               <div style="display: flex; gap: 8px;">
@@ -3114,154 +3449,166 @@
     </div>
   <!-- Modal Buat Event Baru -->
   <div id="createEventModal" class="photo-modal-overlay" style="display: none;" onclick="closeCreateEventModal(event)">
-    <div class="photo-modal-card" style="max-width: 560px; padding: 28px 26px; text-align: left;" onclick="event.stopPropagation()">
-      <div class="photo-modal-header" style="margin-bottom: 18px;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <span style="font-size: 28px;">🎪</span>
-          <h3 style="font-size: 22px; font-weight: 800; color: var(--caramel-brown);">Buat Event Photobooth Baru</h3>
+    <div class="photo-modal-card create-event-modal-card" onclick="event.stopPropagation()">
+      <div class="create-event-header">
+        <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+          <span style="font-size: 28px; line-height: 1;">🎪</span>
+          <div style="min-width: 0;">
+            <h3 style="font-size: 20px; font-weight: 800; color: var(--caramel-brown); margin: 0; line-height: 1.2;">Buat Event Photobooth Baru</h3>
+            <p style="font-size: 12px; color: var(--text-muted); margin: 2px 0 0;">Atur identitas acara, kode kru, jadwal, dan preferensi kiosk</p>
+          </div>
         </div>
-        <button class="photo-modal-close" onclick="closeCreateEventModal()">✕</button>
+        <button type="button" class="photo-modal-close" onclick="closeCreateEventModal()">✕</button>
       </div>
 
-      <form onsubmit="createNewEvent(event)">
-        <div style="margin-bottom: 16px;">
-          <label style="display: block; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">
-            Nama Acara / Event <span style="color: var(--coral);">*</span>
-          </label>
-          <input type="text" id="newEventName" required placeholder="Contoh: Arum &amp; Ridwan / Sweet 17 Nadia" style="width: 100%; padding: 12px 14px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 15px; font-weight: 600; color: var(--dark-roast);">
-        </div>
+      <form class="create-event-form" onsubmit="createNewEvent(event)">
+        <div class="create-event-body">
+          <!-- 1. Nama & Kode Rahasia Event -->
+          <div class="ce-section">
+            <div class="ce-section-title">🏷️ Identitas &amp; Akses Event</div>
+            <div style="margin-bottom: 14px;">
+              <label class="ce-label" for="newEventName">
+                Nama Acara / Event <span style="color: var(--coral);">*</span>
+              </label>
+              <input type="text" id="newEventName" class="ce-input" required placeholder="Contoh: Arum &amp; Ridwan / Fun Run 10K Mataram" style="font-size: 15px; padding: 11px 14px;">
+            </div>
 
-        <div style="margin-bottom: 16px; background: #FFF8EB; border: 2px solid #E5C17B; border-radius: 14px; padding: 12px 14px;">
-          <label style="display: block; font-size: 13.5px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 6px;">
-            🔑 Kode Rahasia Khusus Event Baru <span style="color: var(--coral);">*</span>
-          </label>
-          <div style="display: flex; gap: 8px; align-items: center;">
-            <input type="text" id="newEventAccessCode" required minlength="4" maxlength="32" placeholder="Contoh: 354313 (unik untuk event ini)" style="flex: 1; padding: 11px 14px; background: #fff; border: 2px solid var(--border-soft); border-radius: 10px; font-size: 16px; font-weight: 800; letter-spacing: 2px; color: var(--dark-roast);">
-            <button type="button" class="btn btn-secondary" style="padding: 11px 14px; font-size: 12.5px; font-weight: 800; background: #fff; white-space: nowrap;" onclick="randomizeEventAccessCode('newEventAccessCode')">🎲 Acak Kode</button>
-          </div>
-          <p style="font-size: 11.5px; color: #7B5836; margin: 6px 0 0; line-height: 1.45;">
-            Kode ini dipakai crew untuk masuk ke <strong>Dashboard Admin khusus event ini</strong> dan untuk mengunci <strong>Redmi Pad / APK / Kiosk</strong> ke event ini tanpa mengganggu event lain.
-          </p>
-          <label style="display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 12px; font-weight: 700; color: var(--caramel-brown); cursor: pointer;">
-            <input type="checkbox" id="newEventSetAsGlobalActive" style="margin-top: 2px;">
-            <span>Langsung jadikan Event Aktif Utama global (<strong>jangan dicentang</strong> jika ada event lain sedang berjalan hari ini!)</span>
-          </label>
-        </div>
-
-        <!-- Tanggal Acara, Jam & Zona Waktu -->
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
-          <div>
-            <label style="display: block; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">
-              Tanggal Acara <span style="color: var(--coral);">*</span>
-            </label>
-            <input type="date" id="newEventDate" required style="width: 100%; padding: 12px 14px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14.5px; font-weight: 600; color: var(--dark-roast);">
-          </div>
-          <div>
-            <label style="display: block; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">
-              Jam Mulai Acara <span style="color: var(--coral);">*</span>
-            </label>
-            <input type="time" id="newEventTime" value="08:00" required style="width: 100%; padding: 12px 14px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14.5px; font-weight: 600; color: var(--dark-roast);">
-          </div>
-        </div>
-
-        <div style="margin-bottom: 16px;">
-          <label style="display: block; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">
-            🕒 Zona Waktu Acara (Timezone) <span style="color: var(--coral);">*</span>
-          </label>
-          <select id="newTimezone" style="width: 100%; padding: 12px 14px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--caramel-brown);">
-            <option value="Asia/Makassar" selected>🕒 WITA - Mataram, Bali, NTB, Makassar (UTC+8) [Rekomendasi]</option>
-            <option value="Asia/Jakarta">🕒 WIB - Jakarta, Surabaya, Bandung (UTC+7)</option>
-            <option value="Asia/Jayapura">🕒 WIT - Jayapura, Maluku, Papua (UTC+9)</option>
-          </select>
-          <div style="margin-top: 8px; background: rgba(95, 143, 138, 0.12); border: 1.5px solid var(--dusty-teal); border-radius: 10px; padding: 10px 14px; font-size: 12px; color: var(--dark-roast); display: flex; align-items: center; gap: 10px;">
-            <span style="font-size: 20px;">🗑️</span>
-            <span><strong>Penghapusan Otomatis (Retensi 1 Tahun):</strong> Foto otomatis disimpan dan dihapus permanen tepat 1 tahun setelah tanggal acara selesai sesuai zona waktu pilihan Anda.</span>
-          </div>
-        </div>
-
-        <!-- Berapa Kali Cekrek Foto & Sistem Pindai QR -->
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px;">
-          <div>
-            <label style="display: block; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">
-              Berapa Kali Cekrek? <span style="color: var(--coral);">*</span>
-            </label>
-            <select id="newShotsCount" style="width: 100%; padding: 12px 14px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--caramel-brown);">
-              <option value="3" selected>📸 3 Kali Cekrek (Strip 2x6)</option>
-              <option value="4">📸 4 Kali Cekrek (Collage 4)</option>
-              <option value="1">📸 1 Kali Cekrek (Single 4x6)</option>
-              <option value="6">📸 6 Kali Cekrek (6 Pose)</option>
-            </select>
-          </div>
-          <div>
-            <label style="display: block; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">
-              Sistem Pindai QR Awal
-            </label>
-            <select id="newQrRequirement" style="width: 100%; padding: 12px 14px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--caramel-brown);">
-              <option value="disabled" selected>🚫 Tidak Pakai QR (Langsung Frame)</option>
-              <option value="optional">🎟️ Pakai Pindai QR (Opsional)</option>
-              <option value="required">🔒 Wajib Scan QR Tamu</option>
-            </select>
-          </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 18px;">
-          <div>
-            <label style="display: block; font-size: 13px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">Countdown (detik)</label>
-            <input type="number" id="newCountdown" value="3" min="1" max="15" style="width: 100%; padding: 10px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700;">
-          </div>
-          <div>
-            <label style="display: block; font-size: 13px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">Maks Cetak</label>
-            <input type="number" id="newMaxCopies" value="2" min="1" max="10" style="width: 100%; padding: 10px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700;">
-          </div>
-          <div>
-            <label style="display: block; font-size: 13px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 6px;">PIN Kiosk</label>
-            <input type="text" id="newPinLock" value="1234" maxlength="6" style="width: 100%; padding: 10px; background: var(--cream-card); border: 2px solid var(--border-soft); border-radius: 12px; font-size: 14px; font-weight: 700;">
-          </div>
-        </div>
-
-        <!-- Background Layar Kiosk untuk Event Baru -->
-        <div style="margin-bottom: 18px; background: var(--cream-bg); border: 1.5px solid var(--border-soft); border-radius: 14px; padding: 14px;">
-          <label style="display: block; font-size: 13.5px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 8px;">
-            🖼️🎬 Background Layar Kiosk (Bisa Gambar / YouTube / S3 Video)
-          </label>
-          <div style="display: grid; grid-template-columns: 200px 1fr; gap: 10px; align-items: center; margin-bottom: 12px;">
-            <select id="newBgType" onchange="onNewEventBgTypeChange()" style="width: 100%; padding: 10px 12px; background: #ffffff; border: 2px solid var(--border-soft); border-radius: 10px; font-size: 13px; font-weight: 700; color: var(--caramel-brown);">
-              <option value="default" selected>🎨 Default Krem</option>
-              <option value="image">🖼️ Gambar</option>
-              <option value="video">🎬 Video S3 / MP4</option>
-              <option value="youtube">▶️ Link YouTube</option>
-            </select>
-            <div id="newBgSourceWrap" style="display: none; gap: 6px; align-items: center;">
-              <input type="text" id="newBgUrl" placeholder="Tempel link YouTube / S3 Video / Gambar..." style="flex: 1; padding: 10px 12px; background: #ffffff; border: 2px solid var(--border-soft); border-radius: 10px; font-size: 13px; font-weight: 600;">
-              <input type="file" id="newBgFileInput" accept="image/*,video/mp4,video/webm,video/quicktime" style="display: none;" onchange="handleUploadKioskBackground(this, 'new')">
-              <button type="button" class="btn btn-teal" style="padding: 9px 12px; font-size: 12px; white-space: nowrap;" onclick="document.getElementById('newBgFileInput').click()">
-                📤 Upload
-              </button>
+            <div style="background: #FFF8EB; border: 1.5px solid #E5C17B; border-radius: 12px; padding: 12px 14px;">
+              <label class="ce-label" for="newEventAccessCode" style="font-weight: 800;">
+                🔑 Kode Rahasia Khusus Event Baru <span style="color: var(--coral);">*</span>
+              </label>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <input type="text" id="newEventAccessCode" class="ce-input" required minlength="4" maxlength="32" placeholder="Contoh: 354313 (unik untuk event ini)" style="flex: 1; min-width: 220px; font-size: 15px; font-weight: 800; letter-spacing: 1.2px;">
+                <button type="button" class="btn btn-secondary" style="padding: 10px 14px; font-size: 12.5px; font-weight: 800; background: #fff; white-space: nowrap;" onclick="randomizeEventAccessCode('newEventAccessCode')">🎲 Acak Kode</button>
+              </div>
+              <p style="font-size: 11.5px; color: #7B5836; margin: 7px 0 0; line-height: 1.45;">
+                Kode ini dipakai crew untuk masuk ke <strong>Dashboard Admin khusus event ini</strong> dan untuk mengunci <strong>Redmi Pad / APK / Kiosk</strong> ke event ini tanpa mengganggu event lain.
+              </p>
+              <label style="display: flex; align-items: flex-start; gap: 8px; margin-top: 9px; font-size: 12px; font-weight: 700; color: var(--caramel-brown); cursor: pointer;">
+                <input type="checkbox" id="newEventSetAsGlobalActive" style="margin-top: 2px;">
+                <span>Langsung jadikan Event Aktif Utama global (<strong>jangan dicentang</strong> jika ada event lain sedang berjalan hari ini!)</span>
+              </label>
             </div>
           </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+
+          <!-- 2. Tanggal Acara, Jam & Zona Waktu -->
+          <div class="ce-section">
+            <div class="ce-section-title">📅 Jadwal &amp; Zona Waktu</div>
+            <div class="ce-grid-schedule">
+              <div>
+                <label class="ce-label" for="newEventDate">
+                  Tanggal Acara <span style="color: var(--coral);">*</span>
+                </label>
+                <input type="date" id="newEventDate" class="ce-input" required>
+              </div>
+              <div>
+                <label class="ce-label" for="newEventTime">
+                  Jam Mulai <span style="color: var(--coral);">*</span>
+                </label>
+                <input type="time" id="newEventTime" class="ce-input" value="08:00" required>
+              </div>
+              <div>
+                <label class="ce-label" for="newTimezone">
+                  🕒 Zona Waktu (Timezone) <span style="color: var(--coral);">*</span>
+                </label>
+                <select id="newTimezone" class="ce-select" style="font-weight: 700; color: var(--caramel-brown);">
+                  <option value="Asia/Makassar" selected>WITA - Bali, NTB, Makassar (UTC+8)</option>
+                  <option value="Asia/Jakarta">WIB - Jakarta, Surabaya, Bandung (UTC+7)</option>
+                  <option value="Asia/Jayapura">WIT - Jayapura, Maluku, Papua (UTC+9)</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-top: 10px; background: rgba(95, 143, 138, 0.11); border: 1.5px solid var(--dusty-teal); border-radius: 10px; padding: 9px 12px; font-size: 12px; color: var(--dark-roast); display: flex; align-items: center; gap: 10px; line-height: 1.4;">
+              <span style="font-size: 18px; flex-shrink: 0;">🗑️</span>
+              <span><strong>Retensi 1 Tahun:</strong> Foto otomatis disimpan dan dihapus permanen tepat 1 tahun setelah tanggal acara selesai sesuai zona waktu pilihan Anda.</span>
+            </div>
+          </div>
+
+          <!-- 3. Pengaturan Sesi Foto & Kiosk -->
+          <div class="ce-section">
+            <div class="ce-section-title">📸 Pengaturan Sesi Foto</div>
+            <div class="ce-grid-2" style="margin-bottom: 12px;">
+              <div>
+                <label class="ce-label" for="newShotsCount">
+                  Berapa Kali Cekrek? <span style="color: var(--coral);">*</span>
+                </label>
+                <select id="newShotsCount" class="ce-select" style="font-weight: 700; color: var(--caramel-brown);">
+                  <option value="3" selected>📸 3 Kali Cekrek (Strip 2x6)</option>
+                  <option value="4">📸 4 Kali Cekrek (Collage 4)</option>
+                  <option value="1">📸 1 Kali Cekrek (Single 4x6)</option>
+                  <option value="6">📸 6 Kali Cekrek (6 Pose)</option>
+                </select>
+              </div>
+              <div>
+                <label class="ce-label" for="newQrRequirement">
+                  Sistem Pindai QR Awal
+                </label>
+                <select id="newQrRequirement" class="ce-select" style="font-weight: 700; color: var(--caramel-brown);">
+                  <option value="disabled" selected>🚫 Tidak Pakai QR (Langsung Frame)</option>
+                  <option value="optional">🎟️ Pakai Pindai QR (Opsional)</option>
+                  <option value="required">🔒 Wajib Scan QR Tamu</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="ce-grid-3" style="margin-bottom: 14px;">
+              <div>
+                <label class="ce-label" for="newCountdown">Countdown (detik)</label>
+                <input type="number" id="newCountdown" class="ce-input" value="3" min="1" max="15" style="font-weight: 700;">
+              </div>
+              <div>
+                <label class="ce-label" for="newMaxCopies">Maks Cetak</label>
+                <input type="number" id="newMaxCopies" class="ce-input" value="2" min="1" max="10" style="font-weight: 700;">
+              </div>
+              <div>
+                <label class="ce-label" for="newPinLock">PIN Kiosk</label>
+                <input type="text" id="newPinLock" class="ce-input" value="1234" maxlength="6" style="font-weight: 700;">
+              </div>
+            </div>
+
             <div>
-              <label style="display: block; font-size: 12px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 4px;">Teks Judul Sambutan</label>
-              <input type="text" id="newWelcomeHeadline" value="Abadikan Momen Spesialmu Di Sini! 😊" style="width: 100%; padding: 8px 10px; background: #ffffff; border: 1.5px solid var(--border-soft); border-radius: 8px; font-size: 12.5px; font-weight: 600;">
+              <label class="ce-label" style="margin-bottom: 8px;">Mode Foto yang Diizinkan</label>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <label class="ce-mode-chip"><input type="checkbox" id="new_m_strip" checked> Photo Strip (2x6)</label>
+                <label class="ce-mode-chip"><input type="checkbox" id="new_m_single" checked> Single Photo (4x6)</label>
+                <label class="ce-mode-chip"><input type="checkbox" id="new_m_collage" checked> Collage 4-Pose</label>
+                <label class="ce-mode-chip"><input type="checkbox" id="new_m_gif" checked> GIF Animasi</label>
+              </div>
             </div>
-            <div>
-              <label style="display: block; font-size: 12px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 4px;">Teks Tombol Mulai</label>
-              <input type="text" id="newWelcomeBtnText" value="Mulai Foto ➔" style="width: 100%; padding: 8px 10px; background: #ffffff; border: 1.5px solid var(--border-soft); border-radius: 8px; font-size: 12.5px; font-weight: 600;">
+          </div>
+
+          <!-- 4. Background Layar Kiosk -->
+          <div class="ce-section" style="background: var(--cream-bg);">
+            <div class="ce-section-title">🖼️ Background &amp; Sambutan Layar Kiosk</div>
+            <div class="ce-grid-bg" style="margin-bottom: 12px;">
+              <select id="newBgType" class="ce-select" onchange="onNewEventBgTypeChange()" style="font-size: 13.5px; font-weight: 700; color: var(--caramel-brown);">
+                <option value="default" selected>🎨 Default Krem</option>
+                <option value="image">🖼️ Gambar</option>
+                <option value="video">🎬 Video S3 / MP4</option>
+                <option value="youtube">▶️ Link YouTube</option>
+              </select>
+              <div id="newBgSourceWrap" style="display: none; gap: 6px; align-items: center;">
+                <input type="text" id="newBgUrl" class="ce-input" placeholder="Tempel link YouTube / S3 Video / Gambar..." style="flex: 1; font-size: 13px;">
+                <input type="file" id="newBgFileInput" accept="image/*,video/mp4,video/webm,video/quicktime" style="display: none;" onchange="handleUploadKioskBackground(this, 'new')">
+                <button type="button" class="btn btn-teal" style="padding: 9px 12px; font-size: 12px; white-space: nowrap;" onclick="document.getElementById('newBgFileInput').click()">
+                  📤 Upload
+                </button>
+              </div>
+            </div>
+            <div class="ce-grid-2">
+              <div>
+                <label class="ce-label" for="newWelcomeHeadline" style="font-size: 12px;">Teks Judul Sambutan</label>
+                <input type="text" id="newWelcomeHeadline" class="ce-input" value="Abadikan Momen Spesialmu Di Sini! 😊" style="font-size: 13px; padding: 9px 11px;">
+              </div>
+              <div>
+                <label class="ce-label" for="newWelcomeBtnText" style="font-size: 12px;">Teks Tombol Mulai</label>
+                <input type="text" id="newWelcomeBtnText" class="ce-input" value="Mulai Foto ➔" style="font-size: 13px; padding: 9px 11px;">
+              </div>
             </div>
           </div>
         </div>
 
-        <div style="margin-bottom: 22px;">
-          <label style="display: block; font-size: 13.5px; font-weight: 700; color: var(--caramel-brown); margin-bottom: 8px;">Mode Foto yang Diizinkan:</label>
-          <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; font-weight: 600;">
-            <label style="display: flex; align-items: center; gap: 6px;"><input type="checkbox" id="new_m_strip" checked> Photo Strip (2x6)</label>
-            <label style="display: flex; align-items: center; gap: 6px;"><input type="checkbox" id="new_m_single" checked> Single Photo (4x6)</label>
-            <label style="display: flex; align-items: center; gap: 6px;"><input type="checkbox" id="new_m_collage" checked> Collage 4-Pose</label>
-            <label style="display: flex; align-items: center; gap: 6px;"><input type="checkbox" id="new_m_gif" checked> GIF Animasi</label>
-          </div>
-        </div>
-
-        <div style="display: flex; gap: 12px; justify-content: flex-end;">
+        <div class="create-event-footer">
           <button type="button" class="btn btn-secondary" onclick="closeCreateEventModal()">Batal</button>
           <button type="submit" class="btn btn-coral">✨ Simpan &amp; Buat Event Baru</button>
         </div>
@@ -4113,10 +4460,105 @@
     </div>
   </div>
 
+  <!-- Modal Cetak Ulang Order Event Lari (4R/5R + Server / Print Lokal) -->
+  <div id="adminRunningReprintModal" style="display: none; position: fixed; inset: 0; z-index: 10025; background: rgba(30, 15, 10, 0.82); backdrop-filter: blur(8px); align-items: center; justify-content: center; padding: 18px;" onclick="if(event.target===this) window.AdminRunning.closeReprintModal()">
+    <div class="card-pop" style="max-width: 470px; width: 100%; background: #FFFDF9; border: 2px solid var(--border-soft, #EAD8C7); padding: 22px 24px; border-radius: 24px; box-shadow: 0 24px 60px rgba(0,0,0,0.42); text-align: left;" onclick="event.stopPropagation()">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 14px;">
+        <div>
+          <h3 style="margin: 0; font-size: 19px; font-weight: 800; color: var(--caramel-brown);">🖨️ Atur Cetak Ulang Foto</h3>
+          <p style="margin: 2px 0 0; font-size: 12px; color: var(--text-muted);">Pilih jumlah lembar, kertas 4R / 5R, tujuan printer, atau Print Lokal</p>
+        </div>
+        <button type="button" onclick="window.AdminRunning.closeReprintModal()" style="width: 34px; height: 34px; border-radius: 50%; border: none; background: rgba(123,72,46,0.12); color: var(--caramel-brown); font-weight: 800; cursor: pointer; font-size: 15px;">✕</button>
+      </div>
+
+      <div style="background: var(--cream-bg); border: 1.5px solid var(--border-soft); border-radius: 16px; padding: 10px 12px; margin-bottom: 14px; display: flex; align-items: center; gap: 12px;">
+        <img id="adminRunReprintThumb" src="" alt="Foto" style="width: 54px; height: 72px; object-fit: contain; border-radius: 8px; background: #fff; border: 1px solid var(--border-soft);">
+        <div style="flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.45;">
+          <div id="adminRunReprintOrderLbl" style="font-weight: 900; color: var(--dark-roast);">RUN-001</div>
+          <div id="adminRunReprintPoseLbl" style="font-weight: 700; color: var(--caramel-brown);">Pose #1</div>
+          <div id="adminRunReprintOrigMeta" style="font-size: 11px; color: var(--text-muted);">-</div>
+        </div>
+      </div>
+
+      <div style="background: #FFF6EB; border: 1.5px solid var(--border-soft); border-radius: 16px; padding: 12px 14px; margin-bottom: 14px;">
+        <div style="font-size: 12px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 8px;">📄 Mau cetak berapa lembar?</div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+          <div style="display: inline-flex; align-items: center; gap: 10px;">
+            <button type="button" class="btn btn-secondary" style="width: 38px; height: 38px; padding: 0; font-size: 18px; font-weight: 800;" onclick="window.AdminRunning.adjustReprintCopies(-1)">−</button>
+            <strong id="adminRunReprintQtyDisplay" style="font-size: 22px; min-width: 32px; text-align: center; color: #381E11;">1</strong>
+            <button type="button" class="btn btn-secondary" style="width: 38px; height: 38px; padding: 0; font-size: 18px; font-weight: 800;" onclick="window.AdminRunning.adjustReprintCopies(1)">+</button>
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <button type="button" class="btn btn-secondary admin-rp-qty" data-q="1" onclick="window.AdminRunning.setReprintCopies(1)" style="padding: 6px 11px; font-size: 12px; font-weight: 800;">1×</button>
+            <button type="button" class="btn btn-secondary admin-rp-qty" data-q="2" onclick="window.AdminRunning.setReprintCopies(2)" style="padding: 6px 11px; font-size: 12px; font-weight: 800;">2×</button>
+            <button type="button" class="btn btn-secondary admin-rp-qty" data-q="3" onclick="window.AdminRunning.setReprintCopies(3)" style="padding: 6px 11px; font-size: 12px; font-weight: 800;">3×</button>
+            <button type="button" class="btn btn-secondary admin-rp-qty" data-q="4" onclick="window.AdminRunning.setReprintCopies(4)" style="padding: 6px 11px; font-size: 12px; font-weight: 800;">4×</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-bottom: 14px;">
+        <div style="font-size: 12px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 8px;">📐 Pilih Ukuran Kertas Cetak:</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <button type="button" id="adminRunReprintOpt4R" onclick="window.AdminRunning.setReprintPaper('4R')" style="text-align: left; padding: 11px 12px; border-radius: 14px; border: 2px solid var(--coral, #E6786B); background: rgba(230,120,107,0.1); cursor: pointer;">
+            <div style="font-size: 14.5px; font-weight: 800; color: #381E11;">📄 4R (10×15 cm)</div>
+            <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); margin-top: 2px;">Otomatis langsung cetak di printer</div>
+          </button>
+          <button type="button" id="adminRunReprintOpt5R" onclick="window.AdminRunning.setReprintPaper('5R')" style="text-align: left; padding: 11px 12px; border-radius: 14px; border: 2px solid var(--border-soft, #EAD8C7); background: #fff; cursor: pointer;">
+            <div style="font-size: 14.5px; font-weight: 800; color: #381E11;">📄 5R (13×18 cm)</div>
+            <div style="font-size: 11px; font-weight: 600; color: var(--text-muted); margin-top: 2px;">Minta konfirmasi ganti kertas 5R</div>
+          </button>
+        </div>
+      </div>
+
+      <div id="adminRunReprint5rNotice" style="display: none; background: #FFF8E6; border: 1.5px solid #D4A754; border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; font-size: 11.5px; color: #5a3e1b; line-height: 1.45;">
+        <div><strong>⚠️ Konfirmasi Kertas 5R:</strong> Laptop Operator akan diminta konfirmasi penggantian kertas 5R sebelum mencetak.</div>
+        <label style="display: flex; align-items: center; gap: 7px; margin-top: 7px; font-weight: 700; cursor: pointer;">
+          <input type="checkbox" id="adminRunReprint5rReadyChk" style="accent-color: var(--coral, #E6786B);">
+          <span>Kertas 5R sudah terpasang di printer (langsung cetak tanpa konfirmasi)</span>
+        </label>
+      </div>
+
+      <div style="margin-bottom: 14px;">
+        <label style="display: block; font-size: 12px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 5px;">🖨️ Tujuan Laptop Printer (Cetak Server):</label>
+        <select id="adminRunReprintStationSel" style="width: 100%; padding: 9px 12px; border-radius: 11px; border: 1.5px solid var(--border-soft); font-size: 13px; font-weight: 700; color: var(--dark-roast); background: #FFF;">
+          <option value="operator_1">🖨️ Operator 1</option>
+          <option value="operator_2">🖨️ Operator 2</option>
+        </select>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <button type="button" id="btnAdminRunReprintServer" class="btn btn-coral" style="width: 100%; padding: 12px; font-size: 14px; font-weight: 800;" onclick="window.AdminRunning.submitReprintServer()">
+          🚀 Kirim Cetak ke Server (<span id="adminRunReprintBtnQty">1</span>×)
+        </button>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" id="btnAdminRunReprintLocal" class="btn btn-secondary" style="flex: 1; padding: 9px 12px; font-size: 12.5px; font-weight: 800; background: var(--cream-bg); color: var(--caramel-brown);" onclick="window.AdminRunning.submitReprintLocal()">
+            🖨️ Print Lokal Langsung
+          </button>
+          <button type="button" class="btn btn-secondary" style="padding: 9px 16px; font-size: 12.5px; font-weight: 700; background: #fff;" onclick="window.AdminRunning.closeReprintModal()">Batal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal QR Banner Event Lari Siap Cetak -->
+  <div id="adminRunningQrBannerModal" style="display: none; position: fixed; inset: 0; z-index: 10050; background: rgba(24, 14, 9, 0.82); backdrop-filter: blur(5px); align-items: center; justify-content: center; padding: 18px;" onclick="if(event.target===this) this.style.display='none'">
+    <div style="background: #FFFDF9; border: 3px solid #FC4C02; border-radius: 24px; padding: 24px; max-width: 440px; width: 92vw; text-align: center;" onclick="event.stopPropagation()">
+      <h3 id="adminRunQrTitle" style="margin: 0 0 8px; font-size: 18px; font-weight: 800; color: var(--caramel-brown);">📲 QR Banner Event Lari</h3>
+      <img id="adminRunQrImg" src="" alt="QR Banner" style="width: 280px; height: 280px; max-width: 100%; border-radius: 16px; border: 2px solid var(--border-soft); padding: 8px; background: #FFF; margin: 8px auto; display: block;">
+      <div id="adminRunQrUrl" style="font-size: 12px; color: var(--text-muted); word-break: break-all; margin-bottom: 14px; font-weight: 700;"></div>
+      <div style="display: flex; gap: 8px;">
+        <a id="adminRunQrDownload" href="#" download="QR-Banner-Mafaza-Run.png" class="btn btn-coral" style="flex: 1; padding: 11px; text-decoration: none; text-align: center;">⬇️ Download PNG HD (Cetak Banner)</a>
+        <button type="button" class="btn btn-secondary" style="padding: 11px 16px;" onclick="document.getElementById('adminRunningQrBannerModal').style.display='none'">Tutup</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/js/notify.js?v=warm-retro-v3.6"></script>
   <script src="/js/offline-store.js?v=2.0"></script>
   <script src="/js/print-client.js?v=2.0"></script>
   <script src="/js/photo-filters.js?v=1.3"></script>
-  <script src="/js/admin.js?v=responsive-v9.5"></script>
+  <script src="/js/admin-running.js?v=run-v1.4"></script>
+  <script src="/js/admin.js?v=responsive-v9.6"></script>
 </body>
 </html>

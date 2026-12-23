@@ -428,9 +428,11 @@ CARA MENJALANKAN:
 function sanitizeEventScope(eventScope = null) {
   if (!eventScope || typeof eventScope !== 'object') return null;
   const eventId = String(eventScope.eventId || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
-  if (!eventId) return null;
+  const station = String(eventScope.station || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  if (!eventId && !station) return null;
   const eventName = String(eventScope.eventName || '').trim().replace(/[\r\n"<>`$&|]/g, '').slice(0, 80);
-  return { eventId, eventName };
+  const stationLabel = String(eventScope.stationLabel || '').trim().replace(/[\r\n"<>`$&|]/g, '').slice(0, 40);
+  return { eventId, eventName, station, stationLabel };
 }
 
 export function getWindowsAppFiles(serverUrl = 'http://localhost:3000', lanUrl = 'http://localhost:3000', eventScope = null) {
@@ -860,7 +862,8 @@ export function getWindowsPrintAgentFiles(serverUrl = 'http://localhost:3000', a
     server: serverUrl,
     key: agentKey,
     intervalMs: 2000,
-    ...(scope ? { eventId: scope.eventId, eventName: scope.eventName || '' } : {})
+    ...(scope && scope.eventId ? { eventId: scope.eventId, eventName: scope.eventName || '' } : {}),
+    ...(scope && scope.station ? { station: scope.station, stationLabel: scope.stationLabel || scope.station } : {})
   };
   const configJson = JSON.stringify(configObj, null, 2);
 
@@ -970,7 +973,8 @@ export function buildPrintAgentZip(targetOs = 'macos', serverUrl = 'http://local
     server: serverUrl,
     key: agentKey,
     intervalMs: 2000,
-    ...(scope ? { eventId: scope.eventId, eventName: scope.eventName || '' } : {})
+    ...(scope && scope.eventId ? { eventId: scope.eventId, eventName: scope.eventName || '' } : {}),
+    ...(scope && scope.station ? { station: scope.station, stationLabel: scope.stationLabel || scope.station } : {})
   };
   const configJson = JSON.stringify(configObj, null, 2);
 

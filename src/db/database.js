@@ -187,6 +187,12 @@ export function hashPassword(password) {
 }
 
 export function initDatabase() {
+  try { db.exec('PRAGMA busy_timeout = 5000;'); } catch (e) {}
+  try {
+    if (!db.isWasm) {
+      db.exec('PRAGMA journal_mode = WAL;');
+    }
+  } catch (e) {}
   try { db.exec('PRAGMA foreign_keys = ON;'); } catch (e) {}
   const schemaPath = path.join(__dirname, 'schema.sql');
   const schemaSql = fs.readFileSync(schemaPath, 'utf8');
@@ -243,6 +249,13 @@ function runMigrations() {
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_assets_event_type_created ON media_assets(tenant_id, event_id, type, created_at DESC)'); } catch (e) {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_assets_session_type_created ON media_assets(photo_session_id, type, created_at DESC)'); } catch (e) {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_photo_sessions_local_id ON photo_sessions(local_session_id)'); } catch (e) {}
+
+  // Multi-stasiun printer & relasi order event lari (opsional, NULL untuk event lama agar 100% aman)
+  ensureColumn('print_jobs', 'printer_station', 'TEXT');
+  ensureColumn('print_jobs', 'running_order_id', 'TEXT');
+  ensureColumn('print_jobs', 'running_order_item_id', 'TEXT');
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_print_jobs_station_state ON print_jobs(tenant_id, event_id, printer_station, state)'); } catch (e) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_print_jobs_running_order ON print_jobs(running_order_id)'); } catch (e) {}
 
   ensureStarterLandscapeTemplates();
   ensureStarterSalesProducts();

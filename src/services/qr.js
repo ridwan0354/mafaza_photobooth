@@ -656,6 +656,94 @@ export function getGuestGalleryData(token) {
     [tpl, ...sessions.map(s => s.template).filter(Boolean)]
   );
 
+  // Lampirkan metadata Event Lari & status order/pickup jika event mengaktifkan Mode Event Lari
+  let runningConfig = null;
+  let runningOrder = null;
+  try {
+    const evCfgRow = db.prepare('SELECT config_json FROM events WHERE id = ?').get(pass.event_id);
+    const parsedEvCfg = evCfgRow && evCfgRow.config_json ? safeParseJson(evCfgRow.config_json, {}) : {};
+    const rm = parsedEvCfg && parsedEvCfg.runningMode ? parsedEvCfg.runningMode : null;
+    if (rm && rm.enabled) {
+      runningConfig = {
+        enabled: true,
+        disableGalleryZip: rm.disableGalleryZip !== false,
+        disableGalleryAutoArPrewarm: rm.disableGalleryAutoArPrewarm !== false,
+        pickupBoothNote: rm.pickupBoothNote || 'Booth Mafaza Photobooth',
+        stations: Array.isArray(rm.stations) ? rm.stations : []
+      };
+    }
+    const ro = db.prepare('SELECT * FROM running_orders WHERE guest_pass_id = ? ORDER BY created_at DESC LIMIT 1').get(pass.id);
+    if (ro) {
+      const items = db.prepare(`
+        SELECT roi.id, roi.paper_size, roi.copies, roi.magnet_qty, roi.printer_station, roi.pose_label, roi.status,
+               pj.state as print_job_state
+        FROM running_order_items roi
+        LEFT JOIN print_jobs pj ON roi.print_job_id = pj.id
+        WHERE roi.order_id = ? AND roi.status != 'cancelled'
+        ORDER BY roi.created_at ASC
+      `).all(ro.id);
+      const stList = (runningConfig && runningConfig.stations) || [];
+      const resolveStLbl = (sid) => {
+        if (!sid) return '';
+        const found = stList.find(s => s.id === sid);
+        return found ? found.label : String(sid).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+      };
+      const stationId = ro.printer_station || (items[0]?.printer_station || '');
+      let dispatchedSheets = 0;
+      let printedSheets = 0;
+      for (const it of items) {
+        const c = Number(it.copies) || 0;
+        dispatchedSheets += c;
+        if (it.status === 'printed' || it.print_job_state === 'completed') printedSheets += c;
+      }
+      runningOrder = {
+        id: ro.id,
+        orderCode: ro.order_code,
+        orderNumber: Number(ro.order_number) || 0,
+        runnerName: ro.runner_name || '',
+        bibNumber: ro.bib_number || '',
+        routeCategory: ro.route_category || '',
+        routeMapUrl: ro.route_map_url || '',
+        strava: {
+          enabled: Boolean(ro.strava_enabled),
+          distanceKm: ro.strava_distance_km || '',
+          duration: ro.strava_duration || '',
+          pace: ro.strava_pace || '',
+          routeCategory: ro.route_category || '',
+          routeMapUrl: ro.route_map_url || '',
+          runnerName: ro.runner_name || '',
+          bibNumber: ro.bib_number || ''
+        },
+        qty4R: Number(ro.qty_4r) || 0,
+        qty5R: Number(ro.qty_5r) || 0,
+        qtyMagnet: Number(ro.qty_magnet) || 0,
+        includeSoftcopy: Boolean(ro.include_softcopy),
+        totalAmount: Number(ro.total_amount) || 0,
+        paymentMethod: ro.payment_method || 'QRIS',
+        paymentStatus: ro.payment_status || 'pending_payment',
+        paymentLocation: ro.payment_location || 'field',
+        pickupStatus: ro.pickup_status || 'waiting_photo',
+        printerStation: stationId,
+        printerStationLabel: resolveStLbl(stationId),
+        pickupBoothNote: (runningConfig && runningConfig.pickupBoothNote) || 'Booth Mafaza Photobooth',
+        readyAt: ro.ready_at || null,
+        pickedUpAt: ro.picked_up_at || null,
+        dispatchedSheets,
+        printedSheets,
+        items: items.map(it => ({
+          id: it.id,
+          paperSize: it.paper_size,
+          copies: Number(it.copies) || 1,
+          magnetQty: Number(it.magnet_qty) || 0,
+          poseLabel: it.pose_label || '',
+          status: it.status,
+          printJobState: it.print_job_state || null
+        })),
+        ticketQrImageUrl: `/api/running/ticket-qr/${encodeURIComponent(pass.token_plain)}`
+      };
+    }
+  } catch (e) {}
+
   return {
     guestPass: {
       id: pass.id,
@@ -670,6 +758,8 @@ export function getGuestGalleryData(token) {
       eventTemplates
     },
     eventTemplates,
+    runningConfig,
+    runningOrder,
     sessions
   };
 }
@@ -781,8 +871,17 @@ export function getEventGalleryData(eventId, options = {}) {
     [defaultTpl, ...sessions.map(s => s.template).filter(Boolean)]
   );
 
+  const rm = eventCfg && eventCfg.runningMode ? eventCfg.runningMode : null;
+  const runningConfig = (rm && rm.enabled) ? {
+    enabled: true,
+    disableGalleryZip: rm.disableGalleryZip !== false,
+    disableGalleryAutoArPrewarm: rm.disableGalleryAutoArPrewarm !== false,
+    pickupBoothNote: rm.pickupBoothNote || 'Booth Mafaza Photobooth'
+  } : null;
+
   return {
     isEventGallery: true,
+    runningConfig,
     galleryThumbnail: {
       mode: eventCfg.galleryThumbnailMode || 'latest',
       url: eventCfg.galleryThumbnailUrl || ''

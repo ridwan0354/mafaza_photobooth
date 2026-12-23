@@ -174,6 +174,14 @@ app.get('/mingle', (req, res) => {
   res.sendFile(path.join(publicDir, 'mingle.html'));
 });
 
+app.get(['/run', '/run/:eventId'], (req, res) => {
+  res.sendFile(path.join(publicDir, 'run.html'));
+});
+
+app.get(['/crew-run', '/crew-run/:eventId'], (req, res) => {
+  res.sendFile(path.join(publicDir, 'crew-run.html'));
+});
+
 let cachedGalleryHtml = null;
 let cachedGalleryMtime = 0;
 

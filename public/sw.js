@@ -66,7 +66,10 @@ const PRECACHE_ASSETS = [
   '/manifest-kiosk.json',
   '/js/kiosk.js',
   '/js/mingle.js',
+  '/js/mingle-running.js',
+  '/js/strava-stickers.js',
   '/js/admin.js',
+  '/js/admin-running.js',
   '/js/notify.js',
   '/js/print-client.js',
   '/js/offline-store.js',
@@ -154,11 +157,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Installer APK, thumbnail galeri immutable, dan health probe (/api/health) ditangani langsung ke jaringan tanpa cache SW.
+  // Installer APK, thumbnail galeri immutable, health probe (/api/health), dan rute Event Lari realtime ditangani langsung ke jaringan tanpa cache SW.
   if (
     url.pathname.endsWith('.apk') ||
     url.pathname.startsWith('/api/photos/thumb/') ||
-    url.pathname === '/api/health'
+    url.pathname === '/api/health' ||
+    url.pathname.startsWith('/api/running/') ||
+    url.pathname === '/run' ||
+    url.pathname.startsWith('/run/') ||
+    url.pathname === '/crew-run' ||
+    url.pathname.startsWith('/crew-run/')
   ) {
     return;
   }
