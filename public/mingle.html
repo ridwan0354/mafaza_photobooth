@@ -247,8 +247,8 @@
       grid-template-columns: minmax(400px, 1.55fr) minmax(270px, 0.85fr);
     }
 
-    /* Mode Full Layar Tablet/Desktop tanpa Scroll Bawah (Ready & Result pas 1 layar) */
-    @media (min-width: 861px) {
+    /* Mode Full Layar Tablet/Desktop tanpa Scroll Bawah (Ready & Result pas 1 layar saat Lanskap) */
+    @media (min-width: 861px) and (orientation: landscape) {
       body.mingle-on-ready,
       body.mingle-on-result {
         height: 100dvh;
@@ -443,7 +443,7 @@
       width: 100%;
     }
 
-    @media (max-width: 860px) {
+    @media (max-width: 860px), (orientation: portrait) {
       .mingle-ready-grid,
       .mingle-result-grid,
       .mingle-ready-grid.is-landscape,
@@ -451,6 +451,12 @@
       body.mingle-top-live .mingle-ready-grid,
       body.mingle-top-live .mingle-ready-grid.is-landscape {
         grid-template-columns: minmax(0, 1fr) !important;
+      }
+      .mingle-viewfinder.is-portrait {
+        height: min(68dvh, 96vw);
+        max-height: 74dvh;
+        width: auto;
+        max-width: 100%;
       }
       body.mingle-top-live .mingle-viewfinder,
       body.mingle-top-live .mingle-viewfinder.is-landscape {
@@ -816,7 +822,7 @@
     .mingle-thumb-item img {
       width: 100%;
       height: 100%;
-      object-fit: cover;
+      object-fit: contain;
       display: block;
     }
 
@@ -1037,6 +1043,9 @@
       background: #000000 !important;
       transition: none !important;
     }
+    body.mingle-live-fullscreen #screenMingleReady #mingleViewfinder canvas {
+      object-fit: contain !important;
+    }
     body.mingle-live-fullscreen #screenMingleReady .mingle-live-fs-minimize-btn {
       display: inline-flex !important;
     }
@@ -1226,7 +1235,8 @@
 
       <div id="mingleCameraOrientRow" style="display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; align-self: center; padding: 8px 14px; background: rgba(255, 251, 245, 0.94); border: 1.5px solid var(--border-soft); border-radius: 999px; box-shadow: 0 4px 12px rgba(123,72,46,0.08);">
         <span style="font-size: 12.5px; font-weight: 800; color: var(--caramel-brown); margin-right: 4px;">📷 Arah Foto Kamera:</span>
-        <button type="button" class="mingle-orient-tab active" data-cam-orient="auto" onclick="mingle.setCameraCaptureOrientation('auto')">🔄 Ikut Frame</button>
+        <button type="button" class="mingle-orient-tab active" data-cam-orient="original" onclick="mingle.setCameraCaptureOrientation('original')" title="Simpan foto utuh sesuai arah kamera (bebas campur potret & lanskap tanpa crop)">📷 Asli Kamera (Bebas)</button>
+        <button type="button" class="mingle-orient-tab" data-cam-orient="auto" onclick="mingle.setCameraCaptureOrientation('auto')">🔄 Ikut Frame</button>
         <button type="button" class="mingle-orient-tab" data-cam-orient="portrait" onclick="mingle.setCameraCaptureOrientation('portrait')">📱 Potret</button>
         <button type="button" class="mingle-orient-tab" data-cam-orient="landscape" onclick="mingle.setCameraCaptureOrientation('landscape')">🖼️ Lanskap</button>
       </div>
@@ -1244,8 +1254,9 @@
             <strong id="mingleReadyCamLabel" style="font-size: 15px; color: var(--caramel-brown);">📷 Siap Memotret Tamu</strong>
             <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
               <div style="display: inline-flex; gap: 2px; background: rgba(56, 30, 17, 0.85); padding: 3px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.22);">
-                <button type="button" id="btnMingleCaptureOrientPortrait" onclick="mingle.setCameraCaptureOrientation('portrait')" title="Ambil Foto Potret (Tegak)" style="background: transparent; color: #fff; border: none; border-radius: 999px; padding: 4px 9px; font-size: 11px; font-weight: 800; cursor: pointer;">📱 Potret</button>
-                <button type="button" id="btnMingleCaptureOrientLandscape" onclick="mingle.setCameraCaptureOrientation('landscape')" title="Ambil Foto Lanskap (Mendatar)" style="background: transparent; color: #fff; border: none; border-radius: 999px; padding: 4px 9px; font-size: 11px; font-weight: 800; cursor: pointer;">🖼️ Lanskap</button>
+                <button type="button" id="btnMingleCaptureOrientOriginal" onclick="mingle.setCameraCaptureOrientation('original')" title="Asli Kamera (Bebas campur Potret & Lanskap tanpa crop)" style="background: var(--coral, #E6786B); color: #fff; border: none; border-radius: 999px; padding: 4px 9px; font-size: 11px; font-weight: 800; cursor: pointer;">📷 Bebas</button>
+                <button type="button" id="btnMingleCaptureOrientPortrait" onclick="mingle.setCameraCaptureOrientation('portrait')" title="Paksa Potong Potret (Tegak)" style="background: transparent; color: #fff; border: none; border-radius: 999px; padding: 4px 9px; font-size: 11px; font-weight: 800; cursor: pointer;">📱 Potret</button>
+                <button type="button" id="btnMingleCaptureOrientLandscape" onclick="mingle.setCameraCaptureOrientation('landscape')" title="Paksa Potong Lanskap (Mendatar)" style="background: transparent; color: #fff; border: none; border-radius: 999px; padding: 4px 9px; font-size: 11px; font-weight: 800; cursor: pointer;">🖼️ Lanskap</button>
               </div>
               <button type="button" id="btnMingleTopLiveToggle" class="btn btn-secondary" style="font-size: 11.5px; padding: 5px 10px;" onclick="mingle.toggleTopLiveLayout()" title="Tampilkan Live View Kamera Besar di Atas">🖥️ Live Besar</button>
               <button type="button" id="btnMingleRotate" class="btn btn-secondary" style="font-size: 11.5px; padding: 5px 10px;" onclick="mingle.cycleCameraRotation()" title="Putar Kamera Live & Hasil Foto (0° / 90° / 270° / 180°)">🔁 Putar: 0°</button>
@@ -1824,7 +1835,7 @@
   <script src="/js/photo-filters.js?v=1.0"></script>
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
   <script src="/js/strava-stickers.js?v=run-v1.3"></script>
-  <script src="/js/mingle-running.js?v=run-v1.5"></script>
-  <script src="/js/mingle.js?v=4.19-run2"></script>
+  <script src="/js/mingle-running.js?v=run-v1.6"></script>
+  <script src="/js/mingle.js?v=4.19-orient"></script>
 </body>
 </html>

@@ -4202,3 +4202,164 @@ test('Galeri Khusus photo editor (brightness, highlights, contrast, saturation, 
   assert.match(adminJs, /function addSpecialGallerySpotAtNormalized\(/);
   assert.match(adminJs, /function updateActiveSpecialGallerySpot\(/);
 });
+
+test('Mingle preserves mixed portrait/landscape captures without forced crop, auto-rotates USB Live View, syncs borderless canvas, and APK v2.8.0 boots to Mingle with auto-rotate', async () => {
+  const vm = await import('node:vm');
+  const root = process.cwd();
+  const mingleHtml = fs.readFileSync(path.join(root, 'public/mingle.html'), 'utf8');
+  const mingleSrc = fs.readFileSync(path.join(root, 'public/js/mingle.js'), 'utf8');
+  const mingleRunSrc = fs.readFileSync(path.join(root, 'public/js/mingle-running.js'), 'utf8');
+  const galleryHtml = fs.readFileSync(path.join(root, 'public/gallery.html'), 'utf8');
+  const manifestXml = fs.readFileSync(path.join(root, 'android-kiosk/AndroidManifest.xml'), 'utf8');
+  const mainJava = fs.readFileSync(path.join(root, 'android-kiosk/src/com/mafaza/photobooth/kiosk/MainActivity.java'), 'utf8');
+  const releaseJson = JSON.parse(fs.readFileSync(path.join(root, 'public/android-kiosk-release.json'), 'utf8'));
+
+  // 1. UI & APK wiring assertions
+  assert.match(mingleHtml, /data-cam-orient="original"[^>]*setCameraCaptureOrientation\('original'\)/);
+  assert.match(mingleHtml, /id="btnMingleCaptureOrientOriginal"/);
+  assert.match(mingleHtml, /body\.mingle-live-fullscreen #screenMingleReady #mingleViewfinder canvas/);
+  assert.match(mingleHtml, /\.mingle-thumb-item img\s*\{[\s\S]*object-fit:\s*contain;/);
+  assert.match(galleryHtml, /Math\.min\(cw \/ Math\.max\(1, iw\), ch \/ Math\.max\(1, ih\)\)/);
+
+  assert.match(manifestXml, /android:versionCode="19"/);
+  assert.match(manifestXml, /android:versionName="2\.8\.0"/);
+  assert.match(manifestXml, /android:screenOrientation="fullSensor"/);
+  assert.match(mainJava, /DEFAULT_MINGLE_URL\s*=\s*"https:\/\/mafaza\.galipatsistem\.com\/mingle\?fullscreen=1"/);
+  assert.match(mainJava, /SCREEN_ORIENTATION_FULL_SENSOR/);
+  assert.match(mainJava, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
+  assert.match(mainJava, /public int getDisplayRotationDegrees\(\)/);
+  assert.match(mainJava, /public boolean isDisplayPortrait\(\)/);
+  assert.match(mainJava, /mafaza:display-rotation/);
+  assert.equal(releaseJson.version, '2.8.0');
+  assert.equal(releaseJson.versionCode, 19);
+
+  // 2. Runtime behavior in VM: mixed portrait + landscape without cropping, auto Live View rotation, 2-Up portrait slot detection, and borderless auto-orientation
+  const trimmedMingle = mingleSrc.replace(/\nwindow\.mingle\s*=\s*new MingleBoothEngine\(\);\s*$/, '\n');
+  const storageMap = new Map();
+  const canvases = [];
+  const elements = new Map();
+  const docEl = () => ({
+    style: {}, width: 0, height: 0, innerText: '', innerHTML: '', src: '', value: '',
+    classList: { toggle() {}, add() {}, remove() {} },
+    getContext: () => ({ drawImage() {}, fillRect() {}, translate() {}, rotate() {}, save() {}, restore() {}, clearRect() {} }),
+    toDataURL: () => 'data:image/jpeg;base64,T0s='
+  });
+  let mockDims = { w: 4000, h: 6000 };
+  const ctx = vm.createContext({
+    URL, URLSearchParams, AbortController, Promise, Math, Date, JSON, Set, Array, Number, String, Boolean,
+    createImageBitmap: async () => ({ width: mockDims.w, height: mockDims.h, close() {} }),
+    Image: class {
+      set src(v) {
+        this._src = v;
+        if (String(v).includes('PORTRAIT')) {
+          this.naturalWidth = 1365;
+          this.naturalHeight = 2048;
+        } else if (String(v).includes('LANDSCAPE')) {
+          this.naturalWidth = 2048;
+          this.naturalHeight = 1365;
+        } else {
+          this.naturalWidth = mockDims.w;
+          this.naturalHeight = mockDims.h;
+        }
+        queueMicrotask(() => this.onload?.());
+      }
+      get src() { return this._src; }
+    },
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v))
+    },
+    navigator: { onLine: true, mediaDevices: null },
+    document: {
+      body: docEl(),
+      getElementById(id) { if (!elements.has(id)) elements.set(id, docEl()); return elements.get(id); },
+      querySelectorAll: () => [],
+      createElement: (tag) => { const el = docEl(); if (tag === 'canvas') canvases.push(el); return el; }
+    },
+    window: { location: { search: '' }, addEventListener() {}, innerWidth: 1280, innerHeight: 800 },
+    setInterval: () => 1, clearInterval: () => {}, setTimeout, clearTimeout,
+    requestAnimationFrame: (fn) => fn(), console
+  });
+  ctx.window.document = ctx.document;
+  vm.runInContext(trimmedMingle, ctx);
+  vm.runInContext(mingleRunSrc, ctx);
+
+  const engine = vm.runInContext('Object.create(MingleBoothEngine.prototype)', ctx);
+  Object.assign(engine, {
+    cameraRotation: 0,
+    cameraCaptureOrientation: 'original',
+    landscapeBaselineDeg: 0,
+    displayRotationDeg: 0,
+    isDisplayPortrait: false,
+    autoLiveViewRotation: 0,
+    filesOnlyMode: true,
+    selectedTemplate: null,
+    capturedPhotos: [],
+    cachedPhotoMap: {},
+    slotAssignments: [0],
+    slotTransforms: [{ panX: 0, panY: 0, zoom: 1.0 }]
+  });
+
+  // 2a. Portrait photo (4000x6000) in Files-Only mode is NOT cropped to landscape
+  mockDims = { w: 4000, h: 6000 };
+  await engine.processIncomingPhotoBlobFast({ size: 500000 }, 2048);
+  assert.equal(canvases[0].width, 1365);
+  assert.equal(canvases[0].height, 2048);
+
+  // 2b. Landscape photo (6000x4000) in the SAME session is NOT cropped to portrait
+  mockDims = { w: 6000, h: 4000 };
+  await engine.processIncomingPhotoBlobFast({ size: 500000 }, 2048);
+  assert.equal(canvases[1].width, 2048);
+  assert.equal(canvases[1].height, 1365);
+
+  // 2c. Tablet auto-rotation computes exact USB Live View counter-rotation without affecting still captures
+  engine.syncDisplayRotationFromDevice(false, 0, false);
+  engine.applyViewfinderOrientation();
+  assert.equal(engine.getEffectiveLiveViewRotation(), 0);
+  assert.equal(elements.get('mingleViewfinder').style.aspectRatio, '3 / 2');
+
+  engine.syncDisplayRotationFromDevice(false, 270, true);
+  assert.equal(engine.getEffectiveLiveViewRotation(), 270);
+  assert.equal(elements.get('mingleViewfinder').style.aspectRatio, '2 / 3');
+
+  engine.syncDisplayRotationFromDevice(false, 90, true);
+  assert.equal(engine.getEffectiveLiveViewRotation(), 90);
+  assert.equal(elements.get('mingleViewfinder').style.aspectRatio, '2 / 3');
+
+  // Reversed landscape baseline (180°) tilted to 90° still yields 270° delta
+  engine.syncDisplayRotationFromDevice(false, 180, false);
+  assert.equal(engine.getEffectiveLiveViewRotation(), 0);
+  engine.syncDisplayRotationFromDevice(false, 90, true);
+  assert.equal(engine.getEffectiveLiveViewRotation(), 270);
+
+  // 2d. 2-Up Landscape template with portrait slots resolves 'portrait' under explicit 'auto' mode
+  engine.filesOnlyMode = false;
+  engine.cameraCaptureOrientation = 'auto';
+  engine.selectedTemplate = {
+    orientation: 'landscape',
+    width: 1800,
+    height: 1200,
+    slots: [{ width: 720, height: 825 }, { width: 720, height: 825 }]
+  };
+  assert.equal(engine.getEffectiveCaptureOrientation(), 'portrait');
+
+  // 2e. Running borderless mode auto-switches canvas orientation between Portrait and Landscape photos
+  const runMod = ctx.window.MafazaMingleRunning;
+  runMod.mingleRef = engine;
+  engine.cameraCaptureOrientation = 'original';
+  engine.capturedPhotos = ['data:image/jpeg;base64,PORTRAIT', 'data:image/jpeg;base64,LANDSCAPE'];
+  engine.selectedTemplate = runMod.createBorderlessTemplate('4R_landscape');
+  await engine.loadAndKeySelectedTemplate();
+  assert.equal(engine.selectedTemplate.orientation, 'landscape');
+
+  await runMod.syncBorderlessOrientationForPhoto(0); // Portrait photo
+  assert.equal(engine.selectedTemplate.orientation, 'portrait');
+  assert.equal(engine.selectedTemplate.width, 1200);
+  assert.equal(engine.selectedTemplate.height, 1800);
+
+  await runMod.syncBorderlessOrientationForPhoto(1); // Landscape photo
+  assert.equal(engine.selectedTemplate.orientation, 'landscape');
+  assert.equal(engine.selectedTemplate.width, 1800);
+  assert.equal(engine.selectedTemplate.height, 1200);
+});
+

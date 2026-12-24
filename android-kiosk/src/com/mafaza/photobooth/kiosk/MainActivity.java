@@ -9,10 +9,13 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.hardware.camera2.CameraManager;
+import android.hardware.display.DisplayManager;
 import android.hardware.usb.UsbManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
@@ -26,6 +29,7 @@ import android.print.PrintManager;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -53,18 +57,25 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "MafazaKioskPrefs";
     private static final String KEY_KIOSK_URL = "kiosk_url";
-    private static final String DEFAULT_KIOSK_URL = "https://mafaza.galipatsistem.com/kiosk";
+    private static final String KEY_START_URL_MIGRATED_MINGLE = "start_url_migrated_mingle_v280";
+    private static final String DEFAULT_MINGLE_URL = "https://mafaza.galipatsistem.com/mingle?fullscreen=1";
+    private static final String DEFAULT_KIOSK_URL = "https://mafaza.galipatsistem.com/kiosk?fullscreen=1";
+    private static final String APP_VERSION = "2.8.0";
     private static final int REQ_PERMISSIONS = 1001;
 
     private WebView webView;
     private TextView usbBadgeView;
     private TextView modeSwitchBtn;
-    private volatile boolean isCurrentlyMinglePage = false;
+    private volatile boolean isCurrentlyMinglePage = true;
     private volatile boolean triedCacheFallback = false;
     private CanonUsbPtpEngine canonEngine;
     private LocalCanonHttpServer localHttpServer;
     private CameraManager cameraManager;
     private CameraManager.AvailabilityCallback cameraAvailabilityCallback;
+    private DisplayManager displayManager;
+    private DisplayManager.DisplayListener displayListener;
+    private int lastNotifiedDisplayDeg = -1;
+    private boolean lastNotifiedPortrait = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -129,6 +140,7 @@ public class MainActivity extends Activity {
         localHttpServer.start();
         canonEngine.start();
         registerCameraAvailabilityMonitor();
+        registerDisplayRotationMonitor();
 
         // Build UI Layout
         FrameLayout rootLayout = new FrameLayout(this);
@@ -160,11 +172,11 @@ public class MainActivity extends Activity {
         });
 
         modeSwitchBtn = new TextView(this);
-        modeSwitchBtn.setText("📸 Buka Mingle");
+        modeSwitchBtn.setText("🖥️ Mode Kiosk");
         modeSwitchBtn.setTextColor(Color.WHITE);
         modeSwitchBtn.setTextSize(11.5f);
         modeSwitchBtn.setPadding(22, 10, 22, 10);
-        modeSwitchBtn.setBackgroundColor(Color.argb(215, 212, 92, 78));
+        modeSwitchBtn.setBackgroundColor(Color.argb(215, 46, 111, 105));
         LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -184,11 +196,13 @@ public class MainActivity extends Activity {
         setContentView(rootLayout);
 
         requestRuntimeCameraPermissions();
-        webView.loadUrl(getSavedKioskUrl());
+        String initialUrl = getSavedKioskUrl();
+        updateModeSwitchButton(initialUrl);
+        webView.loadUrl(initialUrl);
     }
 
     private void showUsbDiagnosticsDialog() {
-        final String report = "MAFAZA 2.7.0\n" + canonEngine.getUsbDiagnosticsReport();
+        final String report = "MAFAZA " + APP_VERSION + "\n" + canonEngine.getUsbDiagnosticsReport();
         new AlertDialog.Builder(this)
                 .setTitle("Diagnostik Kamera USB")
                 .setMessage(report)
@@ -226,7 +240,7 @@ public class MainActivity extends Activity {
         // Set Desktop User-Agent so public/js/kiosk.js automatically enables Canon USB 127.0.0.1:19898 polling
         // without modifying a single line of public/js/kiosk.js!
         settings.setUserAgentString(
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 MafazaKioskAPK/2.7.0");
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 MafazaKioskAPK/" + APP_VERSION);
 
         wv.addJavascriptInterface(new MafazaAndroidBridge(), "MafazaAndroidBridge");
 
@@ -271,6 +285,7 @@ public class MainActivity extends Activity {
                 }
                 injectAndroidKioskBridge(view);
                 updateModeSwitchButton(url);
+                notifyWebViewDisplayRotation(true);
             }
 
             @Override
@@ -322,7 +337,7 @@ public class MainActivity extends Activity {
         String js = "(function() {\n"
                 + "  if (window.__mafazaApkBridgeInjected) return;\n"
                 + "  window.__mafazaApkBridgeInjected = true;\n"
-                + "  console.log('[MafazaKioskAPK v2.7.0] Native USB PTP & Direct Canvas LiveView Bridge Active');\n"
+                + "  console.log('[MafazaKioskAPK v" + APP_VERSION + "] Native USB PTP & Direct Canvas LiveView Bridge Active');\n"
                 + "  const TRANSPARENT_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';\n"
                 + "  const origFetch = window.fetch.bind(window);\n"
                 + "  window.fetch = async function(input, init) {\n"
@@ -457,6 +472,88 @@ public class MainActivity extends Activity {
                 canonEngine.scanAndConnectIfAvailable();
             }
         }
+
+        @JavascriptInterface
+        public int getDisplayRotationDegrees() {
+            return MainActivity.this.getDisplayRotationDegrees();
+        }
+
+        @JavascriptInterface
+        public boolean isDisplayPortrait() {
+            return MainActivity.this.isDisplayCurrentlyPortrait();
+        }
+    }
+
+    private int getDisplayRotationDegrees() {
+        try {
+            int rot = getWindowManager().getDefaultDisplay().getRotation();
+            switch (rot) {
+                case Surface.ROTATION_90: return 90;
+                case Surface.ROTATION_180: return 180;
+                case Surface.ROTATION_270: return 270;
+                default: return 0;
+            }
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private boolean isDisplayCurrentlyPortrait() {
+        try {
+            return getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+        } catch (Throwable ignored) {
+            int deg = getDisplayRotationDegrees();
+            return deg == 90 || deg == 270;
+        }
+    }
+
+    private void applyOrientationForPage(boolean isMingle) {
+        try {
+            int desired = isMingle
+                    ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                    : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+            if (getRequestedOrientation() != desired) {
+                setRequestedOrientation(desired);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void registerDisplayRotationMonitor() {
+        try {
+            displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            if (displayManager != null) {
+                displayListener = new DisplayManager.DisplayListener() {
+                    @Override
+                    public void onDisplayAdded(int displayId) {}
+
+                    @Override
+                    public void onDisplayRemoved(int displayId) {}
+
+                    @Override
+                    public void onDisplayChanged(int displayId) {
+                        notifyWebViewDisplayRotation(false);
+                    }
+                };
+                displayManager.registerDisplayListener(displayListener, mainHandler);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void notifyWebViewDisplayRotation(boolean force) {
+        mainHandler.post(() -> {
+            if (webView == null) return;
+            int deg = getDisplayRotationDegrees();
+            boolean isPort = isDisplayCurrentlyPortrait();
+            if (!force && deg == lastNotifiedDisplayDeg && isPort == lastNotifiedPortrait) {
+                return;
+            }
+            lastNotifiedDisplayDeg = deg;
+            lastNotifiedPortrait = isPort;
+            webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('mafaza:display-rotation', { detail: { degrees: " + deg
+                            + ", isPortrait: " + isPort + " } }));",
+                    null);
+        });
     }
 
     private void updateUsbBadge(boolean connected, String label) {
@@ -473,6 +570,7 @@ public class MainActivity extends Activity {
     private void updateModeSwitchButton(String currentUrl) {
         mainHandler.post(() -> {
             isCurrentlyMinglePage = currentUrl != null && currentUrl.contains("/mingle");
+            applyOrientationForPage(isCurrentlyMinglePage);
             if (modeSwitchBtn == null) return;
             if (isCurrentlyMinglePage) {
                 modeSwitchBtn.setText("🖥️ Mode Kiosk");
@@ -493,7 +591,7 @@ public class MainActivity extends Activity {
             String origin = u.getScheme() + "://" + u.getAuthority();
             return origin + (toMingle ? "/mingle?fullscreen=1" : "/kiosk?fullscreen=1");
         } catch (Exception e) {
-            return toMingle ? "https://mafaza.galipatsistem.com/mingle?fullscreen=1" : DEFAULT_KIOSK_URL;
+            return toMingle ? DEFAULT_MINGLE_URL : DEFAULT_KIOSK_URL;
         }
     }
 
@@ -514,13 +612,14 @@ public class MainActivity extends Activity {
         input.setText(getSavedKioskUrl());
 
         new AlertDialog.Builder(this)
-                .setTitle("MAFAZA 2.7.0 · Pengaturan Kamera & USB")
-                .setMessage(canonEngine.getUsbDiagnosticsReport() + "\n\nURL Server Kiosk Photobooth:")
+                .setTitle("MAFAZA " + APP_VERSION + " · Pengaturan Kamera & USB")
+                .setMessage(canonEngine.getUsbDiagnosticsReport() + "\n\nURL Halaman Awal (Default: Mingle):")
                 .setView(input)
                 .setPositiveButton("Simpan & Muat Ulang", (dialog, which) -> {
                     String newUrl = input.getText().toString().trim();
                     if (!newUrl.isEmpty()) {
                         saveKioskUrl(newUrl);
+                        updateModeSwitchButton(newUrl);
                         webView.clearCache(true);
                         webView.loadUrl(newUrl);
                     }
@@ -533,12 +632,43 @@ public class MainActivity extends Activity {
 
     private String getSavedKioskUrl() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        return prefs.getString(KEY_KIOSK_URL, DEFAULT_KIOSK_URL);
+        if (!prefs.contains(KEY_KIOSK_URL)) {
+            prefs.edit().putBoolean(KEY_START_URL_MIGRATED_MINGLE, true).apply();
+            return DEFAULT_MINGLE_URL;
+        }
+        String saved = prefs.getString(KEY_KIOSK_URL, DEFAULT_MINGLE_URL);
+        if (saved == null || saved.trim().isEmpty()) {
+            return DEFAULT_MINGLE_URL;
+        }
+        if (!prefs.getBoolean(KEY_START_URL_MIGRATED_MINGLE, false)) {
+            String trimmed = saved.trim();
+            String migrated = trimmed;
+            try {
+                URI u = new URI(trimmed);
+                String p = u.getPath() == null ? "" : u.getPath();
+                if (p.isEmpty() || "/".equals(p) || "/kiosk".equals(p) || "/kiosk.html".equals(p)) {
+                    migrated = u.getScheme() + "://" + u.getAuthority() + "/mingle?fullscreen=1";
+                }
+            } catch (Exception ignored) {
+                if (trimmed.contains("/kiosk")) {
+                    migrated = DEFAULT_MINGLE_URL;
+                }
+            }
+            prefs.edit()
+                    .putString(KEY_KIOSK_URL, migrated)
+                    .putBoolean(KEY_START_URL_MIGRATED_MINGLE, true)
+                    .apply();
+            return migrated;
+        }
+        return saved;
     }
 
     private void saveKioskUrl(String url) {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        prefs.edit().putString(KEY_KIOSK_URL, url).apply();
+        prefs.edit()
+                .putString(KEY_KIOSK_URL, url)
+                .putBoolean(KEY_START_URL_MIGRATED_MINGLE, true)
+                .apply();
     }
 
     private void requestRuntimeCameraPermissions() {
@@ -601,6 +731,13 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        enableImmersiveFullscreen();
+        notifyWebViewDisplayRotation(true);
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -617,6 +754,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (webView != null) webView.onResume();
         enableImmersiveFullscreen();
+        notifyWebViewDisplayRotation(true);
         if (canonEngine != null && !canonEngine.isActive()) {
             canonEngine.scanAndConnectIfAvailable();
         }
@@ -659,6 +797,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try {
+            if (displayManager != null && displayListener != null) {
+                displayManager.unregisterDisplayListener(displayListener);
+            }
+        } catch (Throwable ignored) {}
         try {
             if (cameraManager != null && cameraAvailabilityCallback != null) {
                 cameraManager.unregisterAvailabilityCallback(cameraAvailabilityCallback);

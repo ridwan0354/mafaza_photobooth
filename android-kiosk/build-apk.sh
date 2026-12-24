@@ -7,7 +7,11 @@ BUILD_DIR="$SCRIPT_DIR/build"
 OUTPUT_APK="$PROJECT_ROOT/public/Mafaza-Photobooth-Kiosk.apk"
 
 ANDROID_SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-BUILD_TOOLS="$ANDROID_SDK/build-tools/34.0.0"
+if [ -d "$ANDROID_SDK/build-tools/35.0.0" ]; then
+  BUILD_TOOLS="$ANDROID_SDK/build-tools/35.0.0"
+else
+  BUILD_TOOLS="$ANDROID_SDK/build-tools/34.0.0"
+fi
 PLATFORM_JAR="$ANDROID_SDK/platforms/android-34/android.jar"
 
 if [ -d "/Users/ikhwan_rid1/Library/Java/JavaVirtualMachines/jbr-17.0.14/Contents/Home" ]; then

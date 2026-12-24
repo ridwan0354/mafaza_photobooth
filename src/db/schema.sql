@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS tenants (
   name TEXT NOT NULL,
   slug TEXT UNIQUE NOT NULL,
   brand_config_json TEXT DEFAULT '{}',
+  agent_key TEXT,
   status TEXT NOT NULL DEFAULT 'active', -- 'active', 'trial', 'suspended'
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );

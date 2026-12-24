@@ -2946,7 +2946,7 @@
         if (!controller.isPlaying) return;
         const curImg = controller.sequence[controller.currentSeqIndex % controller.sequence.length];
         if (curImg && curImg.complete) {
-          if (canvas.width !== curImg.naturalWidth && curImg.naturalWidth > 0) {
+          if (curImg.naturalWidth > 0 && curImg.naturalHeight > 0 && (canvas.width !== curImg.naturalWidth || canvas.height !== curImg.naturalHeight)) {
             canvas.width = curImg.naturalWidth;
             canvas.height = curImg.naturalHeight;
           }
@@ -3233,7 +3233,18 @@
 
         for (let i = 0; i < totalFrames; i++) {
           const img = ctrl.sequence[i % ctrl.sequence.length];
-          eCtx.drawImage(img, 0, 0, exportCanvas.width, exportCanvas.height);
+          const cw = exportCanvas.width;
+          const ch = exportCanvas.height;
+          const iw = img.naturalWidth || cw;
+          const ih = img.naturalHeight || ch;
+          const scale = Math.min(cw / Math.max(1, iw), ch / Math.max(1, ih));
+          const dw = Math.round(iw * scale);
+          const dh = Math.round(ih * scale);
+          const dx = Math.round((cw - dw) / 2);
+          const dy = Math.round((ch - dh) / 2);
+          eCtx.fillStyle = '#14100E';
+          eCtx.fillRect(0, 0, cw, ch);
+          eCtx.drawImage(img, dx, dy, dw, dh);
           await new Promise(r => setTimeout(r, durationPerFrame));
         }
 

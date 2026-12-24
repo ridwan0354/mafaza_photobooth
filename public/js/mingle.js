@@ -67,8 +67,19 @@ class MingleBoothEngine {
     this.cameraRotation = [0, 90, 180, 270].includes(savedRot) ? savedRot : 0;
     this.liveMirror = localStorage.getItem('pb_mingle_live_mirror') === 'true';
     this.liveViewFullscreen = localStorage.getItem('pb_mingle_live_fullscreen') === 'true';
-    const savedCamOrient = localStorage.getItem('pb_camera_capture_orientation') || 'auto';
-    this.cameraCaptureOrientation = ['auto', 'portrait', 'landscape'].includes(savedCamOrient) ? savedCamOrient : 'auto';
+    const savedCamOrient = (() => {
+      try { return localStorage.getItem('pb_mingle_camera_capture_orientation'); } catch (e) { return null; }
+    })();
+    this.cameraCaptureOrientation = ['original', 'auto', 'portrait', 'landscape'].includes(savedCamOrient)
+      ? savedCamOrient
+      : 'original';
+    const savedBaseDeg = parseInt((() => {
+      try { return localStorage.getItem('pb_mingle_landscape_baseline_deg') || '0'; } catch (e) { return '0'; }
+    })(), 10);
+    this.landscapeBaselineDeg = [0, 90, 180, 270].includes(savedBaseDeg) ? savedBaseDeg : 0;
+    this.displayRotationDeg = 0;
+    this.isDisplayPortrait = false;
+    this.autoLiveViewRotation = 0;
     this.liveViewTimerId = null;
     this.statusTimerId = null;
     this.webcamStream = null;
@@ -88,6 +99,7 @@ class MingleBoothEngine {
     // Tampilkan data event & frame dari cache lokal seketika (< 50ms) agar bebas lag meski sinyal lambat/mati
     await this.hydrateCacheFirst();
 
+    this.syncDisplayRotationFromDevice(true);
     this.updateCameraRotationUI();
     this.updateLiveMirrorUI();
     this.updateCameraCaptureOrientationUI();
@@ -364,9 +376,22 @@ class MingleBoothEngine {
       if (this._panZoomSyncTimer) { clearTimeout(this._panZoomSyncTimer); this._panZoomSyncTimer = null; }
       if (this._modeBroadcastChannel) { try { this._modeBroadcastChannel.close(); } catch (e) {} this._modeBroadcastChannel = null; }
     };
+    window.addEventListener('mafaza:display-rotation', (ev) => {
+      const detail = (ev && ev.detail) || {};
+      this.syncDisplayRotationFromDevice(false, detail.degrees, detail.isPortrait);
+    });
+    window.addEventListener('orientationchange', () => {
+      this.syncDisplayRotationFromDevice(false);
+    });
+    try {
+      if (window.screen && window.screen.orientation && typeof window.screen.orientation.addEventListener === 'function') {
+        window.screen.orientation.addEventListener('change', () => this.syncDisplayRotationFromDevice(false));
+      }
+    } catch (e) {}
     window.addEventListener('pagehide', releaseResources);
     window.addEventListener('beforeunload', releaseResources);
     window.addEventListener('resize', () => {
+      this.syncDisplayRotationFromDevice(false);
       if (this.currentScreen === 'screenMingleReady') {
         this.applyMingleVideoTransform();
       }
@@ -891,53 +916,151 @@ class MingleBoothEngine {
     return this.isTemplateLandscape(tpl) ? `${prefix} Lanskap` : `${prefix} Potret`;
   }
 
+  normalizeQuarterDeg(deg) {
+    const raw = parseInt(deg, 10);
+    if (isNaN(raw)) return 0;
+    const norm = ((Math.round(raw / 90) * 90) % 360 + 360) % 360;
+    return [0, 90, 180, 270].includes(norm) ? norm : 0;
+  }
+
+  readDeviceDisplayRotation() {
+    let degrees = null;
+    let isPortrait = null;
+    try {
+      if (window.MafazaAndroidBridge && typeof window.MafazaAndroidBridge.getDisplayRotationDegrees === 'function') {
+        degrees = this.normalizeQuarterDeg(window.MafazaAndroidBridge.getDisplayRotationDegrees());
+      }
+      if (window.MafazaAndroidBridge && typeof window.MafazaAndroidBridge.isDisplayPortrait === 'function') {
+        isPortrait = Boolean(window.MafazaAndroidBridge.isDisplayPortrait());
+      }
+    } catch (e) {}
+    if (degrees === null) {
+      try {
+        if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number') {
+          degrees = this.normalizeQuarterDeg(window.screen.orientation.angle);
+        } else if (typeof window.orientation === 'number') {
+          degrees = this.normalizeQuarterDeg(window.orientation);
+        }
+      } catch (e) {}
+    }
+    if (degrees === null) degrees = 0;
+    if (isPortrait === null) {
+      try {
+        if (window.screen && window.screen.orientation && typeof window.screen.orientation.type === 'string') {
+          isPortrait = window.screen.orientation.type.startsWith('portrait');
+        } else if (typeof window.innerWidth === 'number' && typeof window.innerHeight === 'number' && window.innerWidth > 0 && window.innerHeight > 0) {
+          isPortrait = window.innerHeight > window.innerWidth;
+        } else {
+          isPortrait = false;
+        }
+      } catch (e) {
+        isPortrait = false;
+      }
+    }
+    return { degrees, isPortrait };
+  }
+
+  syncDisplayRotationFromDevice(silent = false, explicitDeg = null, explicitPortrait = null) {
+    const probed = this.readDeviceDisplayRotation();
+    const deg = (explicitDeg !== null && explicitDeg !== undefined) ? this.normalizeQuarterDeg(explicitDeg) : probed.degrees;
+    const isPort = (explicitPortrait !== null && explicitPortrait !== undefined) ? Boolean(explicitPortrait) : probed.isPortrait;
+
+    const prevAuto = this.autoLiveViewRotation || 0;
+    const prevPort = Boolean(this.isDisplayPortrait);
+    this.displayRotationDeg = deg;
+    this.isDisplayPortrait = isPort;
+
+    if (!isPort) {
+      this.landscapeBaselineDeg = deg;
+      try { localStorage.setItem('pb_mingle_landscape_baseline_deg', String(deg)); } catch (e) {}
+      this.autoLiveViewRotation = 0;
+    } else {
+      const base = [0, 90, 180, 270].includes(this.landscapeBaselineDeg) ? this.landscapeBaselineDeg : 0;
+      const delta = ((deg - base) % 360 + 360) % 360;
+      this.autoLiveViewRotation = (delta === 90 || delta === 270) ? delta : 270;
+    }
+
+    if (document.body && document.body.classList) {
+      document.body.classList.toggle('mingle-device-portrait', isPort);
+    }
+
+    if (!silent && (prevAuto !== this.autoLiveViewRotation || prevPort !== isPort)) {
+      this.applyViewfinderOrientation();
+      this.updateCameraRotationUI();
+    }
+  }
+
+  getEffectiveLiveViewRotation() {
+    const manual = [0, 90, 180, 270].includes(this.cameraRotation) ? this.cameraRotation : 0;
+    const autoUsb = [0, 90, 180, 270].includes(this.autoLiveViewRotation) ? this.autoLiveViewRotation : 0;
+    return ((manual + autoUsb) % 360 + 360) % 360;
+  }
+
   getEffectiveCaptureOrientation() {
-    const pref = this.cameraCaptureOrientation || 'auto';
+    const pref = this.cameraCaptureOrientation || 'original';
+    if (pref === 'original') return 'original';
     if (pref === 'portrait' || pref === 'landscape') return pref;
     if (this.filesOnlyMode || !this.selectedTemplate) return 'landscape';
     const tpl = this.selectedTemplate;
-    if (this.isTemplateLandscape(tpl)) return 'landscape';
     const slots = Array.isArray(tpl.slots) ? tpl.slots : [];
     const primarySlot = slots[0];
     if (tpl.orientation !== 'strip' && primarySlot && primarySlot.height > primarySlot.width * 1.08) {
       return 'portrait';
     }
+    if (this.isTemplateLandscape(tpl)) return 'landscape';
     return 'landscape';
   }
 
-  setCameraCaptureOrientation(mode = 'auto') {
-    const clean = ['auto', 'portrait', 'landscape'].includes(mode) ? mode : 'auto';
+  setCameraCaptureOrientation(mode = 'original') {
+    const clean = ['original', 'auto', 'portrait', 'landscape'].includes(mode) ? mode : 'original';
     this.cameraCaptureOrientation = clean;
     try {
-      localStorage.setItem('pb_camera_capture_orientation', clean);
+      localStorage.setItem('pb_mingle_camera_capture_orientation', clean);
+      if (clean !== 'original') {
+        localStorage.setItem('pb_camera_capture_orientation', clean);
+      }
     } catch (e) {}
     this.applyViewfinderOrientation();
     this.updateCameraCaptureOrientationUI();
   }
 
   updateCameraCaptureOrientationUI() {
-    const mode = this.cameraCaptureOrientation || 'auto';
+    const mode = this.cameraCaptureOrientation || 'original';
     document.querySelectorAll('#mingleCameraOrientRow .mingle-orient-tab').forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-cam-orient') === mode);
     });
 
     const effective = this.getEffectiveCaptureOrientation();
+    const isOrig = effective === 'original';
     const isPort = effective === 'portrait';
+    const isLand = effective === 'landscape';
+    const btnO = document.getElementById('btnMingleCaptureOrientOriginal');
     const btnP = document.getElementById('btnMingleCaptureOrientPortrait');
     const btnL = document.getElementById('btnMingleCaptureOrientLandscape');
+    if (btnO) {
+      btnO.style.background = isOrig ? 'var(--coral, #E6786B)' : 'transparent';
+      btnO.style.color = '#ffffff';
+    }
     if (btnP) {
       btnP.style.background = isPort ? 'var(--coral, #E6786B)' : 'transparent';
       btnP.style.color = '#ffffff';
     }
     if (btnL) {
-      btnL.style.background = !isPort ? 'var(--coral, #E6786B)' : 'transparent';
+      btnL.style.background = isLand ? 'var(--coral, #E6786B)' : 'transparent';
       btnL.style.color = '#ffffff';
     }
   }
 
   applyViewfinderOrientation() {
     const effective = this.getEffectiveCaptureOrientation();
-    const isLand = effective === 'landscape';
+    let isLand;
+    if (effective === 'original') {
+      const liveRot = this.getEffectiveLiveViewRotation();
+      const isPort = Boolean(this.isDisplayPortrait) || liveRot === 90 || liveRot === 270;
+      isLand = !isPort;
+    } else {
+      isLand = effective === 'landscape';
+    }
     const ratioCss = isLand ? '3 / 2' : '2 / 3';
     const readyGrid = document.getElementById('mingleReadyGrid');
     const viewfinder = document.getElementById('mingleViewfinder');
@@ -1586,6 +1709,7 @@ class MingleBoothEngine {
       localStorage.setItem('pb_camera_rotation', String(clean));
     } catch (e) {}
     this.updateCameraRotationUI();
+    this.applyViewfinderOrientation();
     this.applyMingleVideoTransform();
     this.showToast(`🔁 Rotasi Kamera Mingle: ${clean}°`, '📷', 1600);
   }
@@ -1599,11 +1723,12 @@ class MingleBoothEngine {
 
   updateCameraRotationUI() {
     const cur = [0, 90, 180, 270].includes(this.cameraRotation) ? this.cameraRotation : 0;
+    const autoRot = [0, 90, 180, 270].includes(this.autoLiveViewRotation) ? this.autoLiveViewRotation : 0;
     const btn = document.getElementById('btnMingleRotate');
     if (btn) {
-      btn.innerText = `🔁 Putar: ${cur}°`;
-      btn.classList.toggle('btn-coral', cur !== 0);
-      btn.classList.toggle('btn-secondary', cur === 0);
+      btn.innerText = (cur === 0 && autoRot !== 0) ? `🔁 Auto: ${autoRot}°` : `🔁 Putar: ${cur}°`;
+      btn.classList.toggle('btn-coral', cur !== 0 || autoRot !== 0);
+      btn.classList.toggle('btn-secondary', cur === 0 && autoRot === 0);
     }
   }
 
@@ -1856,7 +1981,7 @@ class MingleBoothEngine {
     const liveImg = new Image();
     liveImg.crossOrigin = 'anonymous';
     liveImg.onload = () => {
-      const rot = [0, 90, 180, 270].includes(this.cameraRotation) ? this.cameraRotation : 0;
+      const rot = this.getEffectiveLiveViewRotation();
       const swap = (rot === 90 || rot === 270);
       const targetW = swap ? liveImg.naturalHeight : liveImg.naturalWidth;
       const targetH = swap ? liveImg.naturalWidth : liveImg.naturalHeight;
@@ -2227,6 +2352,9 @@ class MingleBoothEngine {
         }
         this.slotTransforms = Array.from({ length: slotsCount }, () => ({ panX: 0, panY: 0, zoom: 1.0 }));
         this.selectedSlotIdx = 0;
+        if (this.selectedTemplate && this.selectedTemplate.isBorderlessRunning && window.MafazaMingleRunning && typeof window.MafazaMingleRunning.syncBorderlessOrientationForPhoto === 'function') {
+          await window.MafazaMingleRunning.syncBorderlessOrientationForPhoto(this.slotAssignments[0] || 0);
+        }
         await this.renderResultCanvas();
         this.renderResultSlotBar();
         this.updateSlotZoomBadge();
@@ -2696,6 +2824,9 @@ class MingleBoothEngine {
   async assignPhotoToActiveSlot(photoIdx) {
     if (!this.slotAssignments) return;
     this.syncDuplicateSlotPhoto(this.selectedSlotIdx, photoIdx);
+    if (this.selectedTemplate && this.selectedTemplate.isBorderlessRunning && window.MafazaMingleRunning && typeof window.MafazaMingleRunning.syncBorderlessOrientationForPhoto === 'function') {
+      await window.MafazaMingleRunning.syncBorderlessOrientationForPhoto(photoIdx);
+    }
     this.renderResultSlotBar();
     await this.renderResultCanvas();
     await this.syncFinalImageOnly(false, false);

@@ -192,6 +192,33 @@
       m.showToast(`✨ Beralih ke ${tpl.name}`, '🖼️', 2000);
     },
 
+    async syncBorderlessOrientationForPhoto(photoIdx = 0) {
+      const m = this.mingleRef || window.mingle;
+      if (!m || !m.selectedTemplate || !m.selectedTemplate.isBorderlessRunning) return false;
+      const photos = Array.isArray(m.capturedPhotos) ? m.capturedPhotos : [];
+      if (photos.length === 0) return false;
+      const safeIdx = Math.max(0, Math.min(photos.length - 1, Number(photoIdx) || 0));
+      const pImg = typeof m.getCachedImage === 'function' ? await m.getCachedImage(photos[safeIdx]) : null;
+      const iw = (pImg && (pImg.naturalWidth || pImg.width)) || 0;
+      const ih = (pImg && (pImg.naturalHeight || pImg.height)) || 0;
+      if (!iw || !ih) return false;
+
+      const photoOrient = iw > ih ? 'landscape' : 'portrait';
+      const curOrient = m.selectedTemplate.orientation === 'landscape' ? 'landscape' : 'portrait';
+      if (photoOrient === curOrient) return false;
+
+      const paperPrefix = String(m.selectedTemplate.paper_size || '4R').toUpperCase() === '5R' ? '5R' : '4R';
+      const nextTpl = this.createBorderlessTemplate(`${paperPrefix}_${photoOrient}`);
+      m.selectedTemplate = nextTpl;
+      const nameEl = document.getElementById('mingleSelectedName');
+      const fmtBadge = document.getElementById('mingleSelectedFormatBadge');
+      if (nameEl) nameEl.innerText = nextTpl.name;
+      if (fmtBadge) fmtBadge.innerText = `${nextTpl.paper_size} ${photoOrient === 'landscape' ? 'Lanskap' : 'Potret'}`;
+      await m.loadAndKeySelectedTemplate();
+      m.slotTransforms = [{ panX: 0, panY: 0, zoom: 1.0 }];
+      return true;
+    },
+
     // =========================================================================
     // SCAN QR PELARI / CARI ORDER
     // =========================================================================
