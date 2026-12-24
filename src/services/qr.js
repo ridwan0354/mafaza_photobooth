@@ -696,24 +696,62 @@ export function getGuestGalleryData(token) {
         dispatchedSheets += c;
         if (it.status === 'printed' || it.print_job_state === 'completed') printedSheets += c;
       }
+      let stravaEntries = [];
+      if (ro.strava_enabled) {
+        const parsedEntries = ro.strava_entries_json ? safeParseJson(ro.strava_entries_json, []) : [];
+        if (Array.isArray(parsedEntries) && parsedEntries.length > 0) {
+          stravaEntries = parsedEntries.slice(0, 2).map((item, idx) => ({
+            enabled: true,
+            runnerName: String(item?.runnerName || (idx === 0 ? (ro.runner_name || '') : '')).trim(),
+            bibNumber: String(item?.bibNumber || (idx === 0 ? (ro.bib_number || '') : '')).trim(),
+            routeCategory: String(item?.routeCategory || (idx === 0 ? (ro.route_category || '') : '')).trim(),
+            routeMapUrl: String(item?.routeMapUrl || (idx === 0 ? (ro.route_map_url || '') : '')).trim(),
+            distanceKm: String(item?.distanceKm || '').trim(),
+            duration: String(item?.duration || '').trim(),
+            pace: String(item?.pace || '').trim()
+          }));
+        } else {
+          stravaEntries = [{
+            enabled: true,
+            runnerName: ro.runner_name || '',
+            bibNumber: ro.bib_number || '',
+            routeCategory: ro.route_category || '',
+            routeMapUrl: ro.route_map_url || '',
+            distanceKm: ro.strava_distance_km || '',
+            duration: ro.strava_duration || '',
+            pace: ro.strava_pace || ''
+          }];
+        }
+      }
+      const primaryStrava = stravaEntries[0] || {
+        distanceKm: ro.strava_distance_km || '',
+        duration: ro.strava_duration || '',
+        pace: ro.strava_pace || '',
+        routeCategory: ro.route_category || '',
+        routeMapUrl: ro.route_map_url || '',
+        runnerName: ro.runner_name || '',
+        bibNumber: ro.bib_number || ''
+      };
+
       runningOrder = {
         id: ro.id,
         orderCode: ro.order_code,
         orderNumber: Number(ro.order_number) || 0,
         runnerName: ro.runner_name || '',
         bibNumber: ro.bib_number || '',
-        routeCategory: ro.route_category || '',
-        routeMapUrl: ro.route_map_url || '',
+        routeCategory: ro.route_category || primaryStrava.routeCategory || '',
+        routeMapUrl: ro.route_map_url || primaryStrava.routeMapUrl || '',
         strava: {
           enabled: Boolean(ro.strava_enabled),
-          distanceKm: ro.strava_distance_km || '',
-          duration: ro.strava_duration || '',
-          pace: ro.strava_pace || '',
-          routeCategory: ro.route_category || '',
-          routeMapUrl: ro.route_map_url || '',
-          runnerName: ro.runner_name || '',
-          bibNumber: ro.bib_number || ''
+          distanceKm: primaryStrava.distanceKm || '',
+          duration: primaryStrava.duration || '',
+          pace: primaryStrava.pace || '',
+          routeCategory: primaryStrava.routeCategory || '',
+          routeMapUrl: primaryStrava.routeMapUrl || '',
+          runnerName: primaryStrava.runnerName || ro.runner_name || '',
+          bibNumber: primaryStrava.bibNumber || ro.bib_number || ''
         },
+        stravaEntries,
         qty4R: Number(ro.qty_4r) || 0,
         qty5R: Number(ro.qty_5r) || 0,
         qtyMagnet: Number(ro.qty_magnet) || 0,

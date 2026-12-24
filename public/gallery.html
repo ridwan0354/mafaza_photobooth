@@ -1156,23 +1156,40 @@
       }
     }
 
-    async function downloadStravaStickerPng(theme = 'white') {
-      if (!currentRunningOrder || !currentRunningOrder.strava || !window.MafazaStravaStickers) {
+    function getGalleryStravaEntries(order) {
+      if (!order) return [];
+      const fromArr = Array.isArray(order.stravaEntries)
+        ? order.stravaEntries.slice(0, 2).filter(e => e && e.enabled !== false && (e.distanceKm || e.duration || e.routeMapUrl || e.bibNumber))
+        : [];
+      if (fromArr.length > 0) return fromArr;
+      if (order.strava && order.strava.enabled && (order.strava.distanceKm || order.strava.duration || order.strava.routeMapUrl || order.strava.bibNumber)) {
+        return [order.strava];
+      }
+      return [];
+    }
+
+    async function downloadStravaStickerPng(theme = 'white', entryIdx = 0) {
+      const entries = getGalleryStravaEntries(currentRunningOrder);
+      const safeIdx = Math.max(0, Math.min(entries.length - 1, Number(entryIdx) || 0));
+      const targetStrava = entries[safeIdx] || (currentRunningOrder && currentRunningOrder.strava);
+      if (!currentRunningOrder || !targetStrava || !window.MafazaStravaStickers) {
         showToast('Data stiker Strava belum tersedia.');
         return;
       }
       showToast('✨ Menyiapkan Stiker Strava PNG transparan...');
       try {
-        const res = await window.MafazaStravaStickers.renderTransparentStickerPng(currentRunningOrder.strava, {
+        const res = await window.MafazaStravaStickers.renderTransparentStickerPng(targetStrava, {
           theme,
           lang: currentStickerLang,
+          showBib: true,
           showRunner: false,
           showBrandWordmark: true,
           showPillBackdrop: false
         });
         const code = (currentRunningOrder.orderCode || 'Run').replace(/[^A-Za-z0-9_-]/g, '');
+        const idxSuffix = entries.length >= 2 ? `_${safeIdx + 1}` : '';
         if (res && res.blob) {
-          await downloadMediaFile(res.blob, `Stiker_Strava_${code}_${currentStickerLang}_${theme}.png`, 'image/png');
+          await downloadMediaFile(res.blob, `Stiker_Strava_${code}${idxSuffix}_${currentStickerLang}_${theme}.png`, 'image/png');
         }
       } catch (e) {
         showToast('Gagal membuat stiker PNG.');
@@ -1199,28 +1216,36 @@
         ? `${order.pickupBoothNote || 'Booth Mafaza'} — <strong>Meja ${escapeHtmlAttr(order.printerStationLabel)}</strong>`
         : (order.pickupBoothNote || 'Booth Mafaza Photobooth');
 
-      const hasStrava = Boolean(order.strava && order.strava.enabled && (order.strava.distanceKm || order.strava.duration || order.strava.routeMapUrl));
+      const stravaList = getGalleryStravaEntries(order);
       const isIdLang = currentStickerLang === 'id';
       const lblDist = isIdLang ? 'JARAK' : 'DISTANCE';
       const lblPace = isIdLang ? 'KECEPATAN' : 'PACE';
       const lblTime = isIdLang ? 'WAKTU' : 'TIME';
-      const stravaBox = hasStrava ? `
-        <div style="margin-top: 12px; padding: 12px 14px; background: #1F1713; color: #FFF; border-radius: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+      const stravaBox = stravaList.length > 0 ? stravaList.map((entry, idx) => {
+        const bibClean = String(entry.bibNumber || '').trim().replace(/^bib\s*/i, '').replace(/^#+\s*/, '').trim();
+        const badgeLabel = stravaList.length >= 2
+          ? `<div style="width:100%;display:flex;align-items:center;gap:6px;margin-bottom:2px;"><span style="background:${idx === 0 ? '#FC4C02' : '#0EA5E9'};color:#FFF;padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:900;">${idx === 0 ? '🏃 Strava 1' : '🏃‍♀️ Strava 2'}${bibClean ? ` · BIB ${escapeHtmlAttr(bibClean.toUpperCase())}` : (entry.runnerName ? ` · ${escapeHtmlAttr(entry.runnerName)}` : '')}</span></div>`
+          : '';
+        return `
+        <div style="margin-top: ${idx === 0 ? 12 : 8}px; padding: 12px 14px; background: #1F1713; color: #FFF; border-radius: 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap;">
+          ${badgeLabel}
           <div style="display: flex; gap: 14px; flex-wrap: wrap;">
-            ${order.strava.distanceKm ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblDist}</small><strong style="font-size:16px;">${escapeHtmlAttr(order.strava.distanceKm)} km</strong></div>` : ''}
-            ${order.strava.pace ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblPace}</small><strong style="font-size:16px;">${escapeHtmlAttr(order.strava.pace)}</strong></div>` : ''}
-            ${order.strava.duration ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblTime}</small><strong style="font-size:16px;">${escapeHtmlAttr(window.MafazaStravaStickers ? window.MafazaStravaStickers.formatDuration(order.strava.duration) : order.strava.duration)}</strong></div>` : ''}
+            ${entry.distanceKm ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblDist}</small><strong style="font-size:16px;">${escapeHtmlAttr(entry.distanceKm)} km</strong></div>` : ''}
+            ${entry.pace ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblPace}</small><strong style="font-size:16px;">${escapeHtmlAttr(entry.pace)}</strong></div>` : ''}
+            ${entry.duration ? `<div><small style="display:block;font-size:10px;opacity:0.75;">${lblTime}</small><strong style="font-size:16px;">${escapeHtmlAttr(window.MafazaStravaStickers ? window.MafazaStravaStickers.formatDuration(entry.duration) : entry.duration)}</strong></div>` : ''}
+            ${bibClean ? `<div><small style="display:block;font-size:10px;opacity:0.75;">BIB</small><strong style="font-size:16px;">${escapeHtmlAttr(bibClean.toUpperCase())}</strong></div>` : ''}
           </div>
           ${isPaid ? `
             <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
-              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer; background: ${isIdLang ? '#FC4C02' : '#FFF'}; color: ${isIdLang ? '#FFF' : '#261A14'};" onclick="toggleGalleryStickerLang()" title="Ganti bahasa stiker PNG (Inggris ↔ Indonesia)">🌐 ${isIdLang ? 'ID' : 'EN'}</button>
-              <button type="button" class="btn btn-coral" style="padding: 7px 12px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('white')">⬇️ Stiker PNG (Putih)</button>
-              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('strava')">🟠 Oranye</button>
-              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('dark')">⚫ Hitam</button>
+              ${idx === 0 ? `<button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer; background: ${isIdLang ? '#FC4C02' : '#FFF'}; color: ${isIdLang ? '#FFF' : '#261A14'};" onclick="toggleGalleryStickerLang()" title="Ganti bahasa stiker PNG (Inggris ↔ Indonesia)">🌐 ${isIdLang ? 'ID' : 'EN'}</button>` : ''}
+              <button type="button" class="btn btn-coral" style="padding: 7px 12px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('white', ${idx})">⬇️ Stiker PNG${stravaList.length >= 2 ? ` #${idx + 1}` : ' (Putih)'}</button>
+              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('strava', ${idx})">🟠 Oranye</button>
+              <button type="button" class="btn btn-secondary" style="padding: 7px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer;" onclick="downloadStravaStickerPng('dark', ${idx})">⚫ Hitam</button>
             </div>
           ` : ''}
         </div>
-      ` : '';
+      `;
+      }).join('') : '';
 
       if (!isPaid) {
         wrap.innerHTML = `
@@ -3666,7 +3691,7 @@
     })();
   </script>
   <script src="/js/photo-filters.js?v=1.0"></script>
-  <script src="/js/strava-stickers.js?v=run-v1.3"></script>
+  <script src="/js/strava-stickers.js?v=run-v1.4"></script>
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
   <script src="/js/gallery-frame-editor.js?v=gfe-v1.2"></script>
   <script src="/js/notify.js?v=warm-retro-v3.2"></script>

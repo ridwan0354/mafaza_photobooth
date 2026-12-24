@@ -519,3 +519,298 @@ test('Running Event Mingle: 3 pathways (Pre-Order Strava, Walk-in Field, Walk-in
     }
   }
 });
+
+test('Running Event Dual Strava (max 2): /run form, API cap at 2, Gallery stravaEntries, legacy fallback & Mingle 2 interactive stickers', async () => {
+  const root = process.cwd();
+  const vm = await import('node:vm');
+
+  // 1. Verifikasi elemen UI /run untuk tambah Strava ke-2 & preview berdua
+  const runHtml = fs.readFileSync(path.join(root, 'public/run.html'), 'utf8');
+  assert.match(runHtml, /id="btnAddSecondStrava"/);
+  assert.match(runHtml, /id="stravaEntry2Card"/);
+  assert.match(runHtml, /id="inpRunnerName2"/);
+  assert.match(runHtml, /id="inpDistance2"/);
+  assert.match(runHtml, /id="inpDuration2"/);
+  assert.match(runHtml, /id="inpPace2"/);
+  assert.match(runHtml, /id="prevStickerCol2"/);
+  assert.match(runHtml, /id="prevBib"/);
+  assert.match(runHtml, /id="prevBib2"/);
+  assert.match(runHtml, /id="routeChips2"/);
+
+  const runJs = fs.readFileSync(path.join(root, 'public/js/run.js'), 'utf8');
+  assert.match(runJs, /MAX_STRAVA_ENTRIES\s*=\s*2/);
+  assert.match(runJs, /addSecondStrava\s*\(/);
+  assert.match(runJs, /removeSecondStrava\s*\(/);
+  assert.match(runJs, /stravaEntries\s*:/);
+
+  const galleryHtml = fs.readFileSync(path.join(root, 'public/gallery.html'), 'utf8');
+  assert.match(galleryHtml, /getGalleryStravaEntries/);
+  assert.match(galleryHtml, /downloadStravaStickerPng\('white',\s*\$\{idx\}\)/);
+
+  // 2. Uji API end-to-end: kirim 3 entri -> wajib dipotong maksimal 2 entri
+  const app = express();
+  app.use((req, res, next) => { req.cookies = {}; next(); });
+  app.use(express.json({ limit: '10mb' }));
+  app.use('/api', apiRouter);
+  const srv = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+
+  const tenantId = 'tenant_studiokeren_01';
+  const adminToken = createToken({ userId: 'user_business_owner_01', tenantId, role: 'business_admin', email: 'owner@studiokeren.id' });
+  const adminHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` };
+
+  let ev = null;
+  try {
+    ev = eventService.createEvent(tenantId, {
+      name: 'Duo Run Test 2 Strava',
+      eventDate: '2026-12-26',
+      shotsCount: 3
+    });
+
+    const patchRes = await fetch(`${baseUrl}/api/events/${ev.id}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        runningMode: {
+          enabled: true,
+          crewConfirmCode: '5566',
+          price4R: 20000,
+          price5R: 25000,
+          priceMagnet: 5000,
+          softcopyEnabled: true,
+          priceSoftcopy: 15000,
+          routeMaps: [
+            { id: 'r_5k', label: '5K Fun Run', imageUrl: '/assets/logo-mafaza.jpg' },
+            { id: 'r_10k', label: '10K Race', imageUrl: '/uploads/map_10k_dummy.png' }
+          ]
+        }
+      })
+    });
+    assert.equal(patchRes.status, 200);
+
+    // Buat order pre-order dengan 3 entri di payload -> server wajib cap di 2!
+    const duoRes = await fetch(`${baseUrl}/api/running/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventId: ev.id,
+        runnerName: 'Budi',
+        bibNumber: '101',
+        stravaEnabled: true,
+        stravaEntries: [
+          { runnerName: 'Budi', bibNumber: '101', routeCategory: '10K Race', distanceKm: '10,0', duration: '50:00' },
+          { runnerName: 'Sari', bibNumber: '202', routeCategory: '5K Fun Run', distanceKm: '5.0', duration: '30:00' },
+          { runnerName: 'Ekstra3', bibNumber: '303', distanceKm: '21.1', duration: '1:50:00' }
+        ],
+        qty4R: 2,
+        paymentMethod: 'QRIS'
+      })
+    });
+    assert.equal(duoRes.status, 201);
+    const { order: duoOrd } = await duoRes.json();
+    assert.equal(duoOrd.stravaEntries.length, 2, 'Server must cap Strava entries at maximum 2');
+    assert.equal(duoOrd.strava.distanceKm, '10.0');
+    assert.equal(duoOrd.strava.pace, '5:00 /km');
+    assert.equal(duoOrd.strava.routeMapUrl, '/uploads/map_10k_dummy.png');
+    assert.equal(duoOrd.stravaEntries[0].runnerName, 'Budi');
+    assert.equal(duoOrd.stravaEntries[0].pace, '5:00 /km');
+    assert.equal(duoOrd.stravaEntries[1].runnerName, 'Sari');
+    assert.equal(duoOrd.stravaEntries[1].bibNumber, '202');
+    assert.equal(duoOrd.stravaEntries[1].distanceKm, '5.0');
+    assert.equal(duoOrd.stravaEntries[1].pace, '6:00 /km');
+    assert.equal(duoOrd.stravaEntries[1].routeMapUrl, '/assets/logo-mafaza.jpg');
+
+    // Mingle resolve membawa kedua entri Strava
+    const resMingle = await fetch(`${baseUrl}/api/running/mingle/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventId: ev.id, query: duoOrd.orderCode })
+    });
+    assert.equal(resMingle.status, 200);
+    const { order: resolvedDuo } = await resMingle.json();
+    assert.equal(resolvedDuo.stravaEntries.length, 2);
+    assert.equal(resolvedDuo.stravaEntries[1].runnerName, 'Sari');
+
+    // Galeri membawa kedua entri Strava
+    const galRes = await fetch(`${baseUrl}/api/gallery/g/${encodeURIComponent(duoOrd.guestToken)}`);
+    assert.equal(galRes.status, 200);
+    const galData = await galRes.json();
+    assert.equal(galData.runningOrder.stravaEntries.length, 2);
+    assert.equal(galData.runningOrder.stravaEntries[0].distanceKm, '10.0');
+    assert.equal(galData.runningOrder.stravaEntries[1].distanceKm, '5.0');
+    assert.equal(galData.runningOrder.stravaEntries[1].runnerName, 'Sari');
+
+    // Kompatibilitas mundur: row lama dengan strava_entries_json kosong tetap menghasilkan 1 entri dari kolom lama
+    db.prepare("UPDATE running_orders SET strava_entries_json = '[]' WHERE id = ?").run(duoOrd.id);
+    const galLegacyRes = await fetch(`${baseUrl}/api/gallery/g/${encodeURIComponent(duoOrd.guestToken)}`);
+    const galLegacy = await galLegacyRes.json();
+    assert.equal(galLegacy.runningOrder.stravaEntries.length, 1);
+    assert.equal(galLegacy.runningOrder.stravaEntries[0].distanceKm, '10.0');
+
+    // Walk-in Mingle dengan 2 entri Strava (softcopy only)
+    const walkinRes = await fetch(`${baseUrl}/api/running/walkin-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventId: ev.id,
+        runnerName: 'Dina',
+        paymentLocation: 'field',
+        paymentMethod: 'Tunai',
+        crewCode: '5566',
+        includeSoftcopy: true,
+        stravaEnabled: true,
+        stravaEntries: [
+          { runnerName: 'Dina', distanceKm: '5.2', duration: '28:30' },
+          { runnerName: 'Raka', distanceKm: '5.2', duration: '27:00' },
+          { runnerName: 'Ketiga', distanceKm: '10', duration: '50:00' }
+        ]
+      })
+    });
+    assert.equal(walkinRes.status, 201);
+    const walkinData = await walkinRes.json();
+    assert.equal(walkinData.order.stravaEntries.length, 2);
+    assert.equal(walkinData.order.stravaEntries[1].runnerName, 'Raka');
+
+    // 3. Uji sandbox MafazaStravaStickers + MafazaMingleRunning: 2 stiker interaktif di canvas Mingle
+    const elements = new Map();
+    const makeEl = (id) => {
+      if (!elements.has(id)) {
+        elements.set(id, { id, value: '', innerText: '', textContent: '', innerHTML: '', style: {}, width: 1200, height: 1800, toBlob(cb) { cb(new Blob(['ok'], { type: 'image/jpeg' })); } });
+      }
+      return elements.get(id);
+    };
+    const sandbox = {
+      console,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      Map,
+      Set,
+      Promise,
+      Date,
+      JSON,
+      parseInt,
+      parseFloat,
+      isNaN,
+      setTimeout,
+      clearTimeout,
+      localStorage: { getItem: () => '', setItem: () => {} },
+      sessionStorage: { getItem: () => '', setItem: () => {} },
+      Image: class MockImage {
+        set src(v) {
+          this._src = v;
+          this.complete = true;
+          this.naturalWidth = 200;
+          this.naturalHeight = 200;
+          if (typeof this.onload === 'function') this.onload();
+        }
+      },
+      document: {
+        getElementById: (id) => makeEl(id)
+      },
+      window: null
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(root, 'public/js/strava-stickers.js'), 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(root, 'public/js/mingle-running.js'), 'utf8'), sandbox);
+
+    const MR = sandbox.MafazaMingleRunning;
+    let renderCalls = 0;
+    const mockCtx = {
+      save() {},
+      restore() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      rect() {},
+      roundRect() {},
+      fill() {},
+      stroke() {},
+      strokeRect() {},
+      setLineDash() {},
+      fillText() {},
+      drawImage() {},
+      measureText: (txt) => ({ width: String(txt || '').length * 16 })
+    };
+    MR.onEventConfigUpdated({
+      eventConfig: { runningMode: { enabled: true, stations: [{ id: 'operator_1', label: 'Operator 1' }] } },
+      renderResultCanvas: async () => {
+        renderCalls++;
+        MR.drawStickersOnResultCanvas(mockCtx, 1200, 1800);
+      },
+      showToast() {}
+    });
+
+    const SS = sandbox.MafazaStravaStickers;
+    assert.equal(SS.formatBib('1042'), 'BIB 1042');
+    assert.equal(SS.formatBib('#1042'), 'BIB 1042');
+    assert.equal(SS.formatBib('bib 1042'), 'BIB 1042');
+    assert.equal(SS.formatBib(''), '');
+    const noBibSt = SS.createState({ runnerName: 'Nama Super Panjang Sekali', bibNumber: '', distanceKm: '5.0', duration: '30:00' });
+    assert.equal(noBibSt.items.bib.visible, false, 'BIB must stay hidden when blank');
+    assert.equal(noBibSt.items.runner.visible, false, 'Long runner name must stay hidden by default');
+
+    MR.initStickerStateFromOrder(resolvedDuo);
+    assert.equal(MR.stickerStates.length, 2, '2-Strava order must initialize 2 stickers');
+    assert.equal(MR.stickerStates[0].group.x, 0.24, 'Sticker 1 defaults to left side');
+    assert.equal(MR.stickerStates[1].group.x, 0.76, 'Sticker 2 defaults to right side');
+    assert.equal(MR.stickerStates[0].items.bib.visible, true, 'BIB 1 shown automatically when filled');
+    assert.equal(MR.stickerStates[1].items.bib.visible, true, 'BIB 2 shown automatically when filled');
+    assert.equal(MR.stickerStates[0].items.runner.visible, false, 'Runner 1 name stays OFF by default');
+    assert.equal(MR.stickerStates[1].items.runner.visible, false, 'Runner 2 name stays OFF by default');
+
+    // Render ke canvas & pastikan kedua stiker menghasilkan hitbox masing-masing
+    MR.drawStickersOnResultCanvas(mockCtx, 1200, 1800);
+    const box0 = MR.stickerHitBoxes.find(b => b.stickerIdx === 0 && b.key === 'group');
+    const box1 = MR.stickerHitBoxes.find(b => b.stickerIdx === 1 && b.key === 'group');
+    assert.ok(box0 && box1, 'Both Sticker 1 and Sticker 2 must have hitboxes on canvas');
+
+    // Tap & geser Stiker 2 -> hanya Stiker 2 yang berpindah, Stiker 1 tetap di posisi kiri!
+    const origX0 = MR.stickerStates[0].group.x;
+    const origX1 = MR.stickerStates[1].group.x;
+    const grabbed = MR.handleCanvasPointerDown({ x: box1.cx, y: box1.cy });
+    assert.equal(grabbed, true);
+    assert.equal(MR.activeStickerIdx, 1, 'Tapping Sticker 2 must switch active sticker to index 1');
+    assert.equal(MR.stickerStates[0].selectedKey, null, 'Sticker 1 selection clears when Sticker 2 tapped');
+    MR.handleCanvasPointerMove({ x: box1.cx + 60, y: box1.cy - 90 }, { width: 1200, height: 1800 });
+    MR.handleCanvasPointerUp();
+    assert.equal(MR.stickerStates[0].group.x, origX0, 'Sticker 1 X must not change when dragging Sticker 2');
+    assert.ok(MR.stickerStates[1].group.x > origX1, 'Sticker 2 X must move right');
+
+    // Toggle bahasa menyelaraskan kedua stiker sekaligus
+    MR.toggleStickerLang();
+    assert.equal(MR.stickerStates[0].lang, 'id');
+    assert.equal(MR.stickerStates[1].lang, 'id');
+
+    // Export bersih menghapus seleksi sementara lalu mengembalikan lagi
+    const cleanBlob = await MR.exportCleanFinalCanvasBlob();
+    assert.ok(cleanBlob, 'Clean canvas export must succeed');
+    assert.equal(MR.stickerStates[1].selectedKey, 'group');
+
+    // Menambah lagi tidak melebihi batas 2 stiker; menghapus menyisakan 1
+    MR.addSecondStickerSlot(false);
+    assert.equal(MR.stickerStates.length, 2, 'Cannot exceed max 2 stickers');
+    MR.removeSecondStickerSlot();
+    assert.equal(MR.stickerStates.length, 1);
+    assert.equal(MR.activeStickerIdx, 0);
+    assert.ok(renderCalls > 0);
+  } finally {
+    srv.close();
+    if (ev) {
+      try { db.prepare('DELETE FROM sales_transactions WHERE event_id = ?').run(ev.id); } catch (e) {}
+      try { db.prepare('DELETE FROM running_order_items WHERE event_id = ?').run(ev.id); } catch (e) {}
+      try { db.prepare('DELETE FROM running_orders WHERE event_id = ?').run(ev.id); } catch (e) {}
+      try { db.prepare('DELETE FROM photo_sessions WHERE event_id = ?').run(ev.id); } catch (e) {}
+      try { db.prepare('DELETE FROM guest_passes WHERE event_id = ?').run(ev.id); } catch (e) {}
+      try { db.prepare('DELETE FROM events WHERE id = ?').run(ev.id); } catch (e) {}
+    }
+  }
+});
+

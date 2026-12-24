@@ -200,9 +200,15 @@
         if (o.qty5R > 0) pkgParts.push(`5R × ${o.qty5R}`);
         if (o.includeSoftcopy) pkgParts.push('Softcopy Saja');
 
-        const stravaInfo = (o.strava && o.strava.enabled && (o.strava.distanceKm || o.strava.duration))
-          ? `<div style="font-size:12px;color:var(--teal);font-weight:700;margin-top:3px;">🏃 ${this.esc(o.strava.distanceKm || '-')} km · ⏱️ ${this.esc(o.strava.duration || '-')} · ⚡ ${this.esc(o.strava.pace || '-')}</div>`
-          : '';
+        const stravaList = (Array.isArray(o.stravaEntries) && o.stravaEntries.length > 0)
+          ? o.stravaEntries.slice(0, 2).filter(e => e && (e.distanceKm || e.duration))
+          : ((o.strava && o.strava.enabled && (o.strava.distanceKm || o.strava.duration)) ? [o.strava] : []);
+        const stravaInfo = stravaList.map((e, idx) => {
+          const prefix = stravaList.length >= 2
+            ? `🏃 Strava ${idx + 1}${e.runnerName ? ` (${this.esc(e.runnerName)})` : ''}: `
+            : '🏃 ';
+          return `<div style="font-size:12px;color:var(--teal);font-weight:700;margin-top:3px;">${prefix}${this.esc(e.distanceKm || '-')} km · ⏱️ ${this.esc(e.duration || '-')} · ⚡ ${this.esc(e.pace || '-')}</div>`;
+        }).join('');
 
         const itemsHtml = (o.items || []).map((it, idx) => `
           <div class="item-strip">

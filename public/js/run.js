@@ -14,16 +14,21 @@
 
   const STORAGE_KEY_PREFIX = 'mafaza_run_pending_order_';
 
+  const MAX_STRAVA_ENTRIES = 2;
+
   const app = {
     eventInfo: null,
     runCfg: null,
     selectedRouteIdx: 0,
+    selectedRouteIdx2: 0,
+    secondStravaEnabled: false,
     qty4R: 1,
     qty5R: 0,
     qtyMagnet: 0,
     includeSoftcopy: false,
     paymentMethod: 'QRIS',
     paceManuallyEdited: false,
+    paceManuallyEdited2: false,
     currentOrder: null,
     pollTimerId: null,
     isSubmitting: false,
@@ -93,6 +98,7 @@
           localStorage.removeItem(this.getStorageKey());
           return;
         }
+        const entries = Array.isArray(order.stravaEntries) ? order.stravaEntries : [];
         localStorage.setItem(this.getStorageKey(), JSON.stringify({
           id: order.id,
           orderCode: order.orderCode,
@@ -103,6 +109,8 @@
           qty5R: order.qty5R,
           qtyMagnet: order.qtyMagnet,
           includeSoftcopy: order.includeSoftcopy,
+          stravaCount: entries.length || (order.strava && order.strava.enabled ? 1 : 0),
+          secondRunnerName: (entries[1] && entries[1].runnerName) || '',
           galleryUrl: order.galleryUrl,
           savedAt: Date.now()
         }));
@@ -155,7 +163,7 @@
         softRow.style.display = 'none';
       }
 
-      // Render pilihan kategori maps rute jika ada
+      // Render pilihan kategori maps rute jika ada (untuk Strava 1 dan Strava 2)
       const maps = Array.isArray(cfg.routeMaps) ? cfg.routeMaps : [];
       const wrap = document.getElementById('routeMapPickerWrap');
       const chips = document.getElementById('routeChips');
@@ -164,6 +172,18 @@
         this.selectedRouteIdx = 0;
         chips.innerHTML = maps.map((m, idx) => `
           <button type="button" class="route-chip ${idx === 0 ? 'active' : ''}" data-idx="${idx}" onclick="window.runApp.selectRoute(${idx})">
+            🗺️ ${this.escapeHtml(m.label)}
+          </button>
+        `).join('');
+      }
+
+      const wrap2 = document.getElementById('routeMapPickerWrap2');
+      const chips2 = document.getElementById('routeChips2');
+      if (maps.length > 0 && wrap2 && chips2) {
+        wrap2.style.display = 'block';
+        this.selectedRouteIdx2 = 0;
+        chips2.innerHTML = maps.map((m, idx) => `
+          <button type="button" class="route-chip ${idx === 0 ? 'active' : ''}" data-idx="${idx}" onclick="window.runApp.selectRoute2(${idx})">
             🗺️ ${this.escapeHtml(m.label)}
           </button>
         `).join('');
@@ -182,6 +202,11 @@
         });
       }
 
+      const inpBib1 = document.getElementById('inpBibNumber');
+      const inpBib2 = document.getElementById('inpBibNumber2');
+      if (inpBib1) inpBib1.addEventListener('input', () => this.updateStickerPreview());
+      if (inpBib2) inpBib2.addEventListener('input', () => this.updateStickerPreview());
+
       const inpDist = document.getElementById('inpDistance');
       const inpDur = document.getElementById('inpDuration');
       const inpPace = document.getElementById('inpPace');
@@ -199,6 +224,25 @@
         this.paceManuallyEdited = inpPace.value.trim().length > 0;
         this.updateStickerPreview();
       });
+
+      const inpDist2 = document.getElementById('inpDistance2');
+      const inpDur2 = document.getElementById('inpDuration2');
+      const inpPace2 = document.getElementById('inpPace2');
+      if (inpDist2 && inpDur2 && inpPace2) {
+        const autoPace2 = () => {
+          if (!this.paceManuallyEdited2 && window.MafazaStravaStickers) {
+            const p = window.MafazaStravaStickers.computePace(inpDist2.value, inpDur2.value);
+            if (p) inpPace2.value = p.replace(/\s*\/km$/i, '');
+          }
+          this.updateStickerPreview();
+        };
+        inpDist2.addEventListener('input', autoPace2);
+        inpDur2.addEventListener('input', autoPace2);
+        inpPace2.addEventListener('input', () => {
+          this.paceManuallyEdited2 = inpPace2.value.trim().length > 0;
+          this.updateStickerPreview();
+        });
+      }
 
       const chkSoft = document.getElementById('chkSoftcopyOnly');
       if (chkSoft) {
@@ -222,9 +266,56 @@
       });
     },
 
+    addSecondStrava() {
+      if (this.secondStravaEnabled) return;
+      this.secondStravaEnabled = true;
+      this.selectedRouteIdx2 = this.selectedRouteIdx;
+      this.syncDualStravaUi();
+      const name2 = document.getElementById('inpRunnerName2');
+      if (name2) name2.focus();
+    },
+
+    removeSecondStrava() {
+      this.secondStravaEnabled = false;
+      this.paceManuallyEdited2 = false;
+      ['inpRunnerName2', 'inpBibNumber2', 'inpDistance2', 'inpDuration2', 'inpPace2'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      this.syncDualStravaUi();
+    },
+
+    syncDualStravaUi() {
+      const isDuo = Boolean(this.secondStravaEnabled);
+      const card1 = document.getElementById('stravaEntry1Card');
+      const head1 = document.getElementById('stravaEntry1Head');
+      const card2 = document.getElementById('stravaEntry2Card');
+      const btnAdd = document.getElementById('btnAddSecondStrava');
+      const pill = document.getElementById('stravaCountPill');
+
+      if (card1) card1.classList.toggle('is-duo', isDuo);
+      if (head1) head1.style.display = isDuo ? 'flex' : 'none';
+      if (card2) card2.style.display = isDuo ? 'block' : 'none';
+      if (btnAdd) btnAdd.style.display = isDuo ? 'none' : 'flex';
+      if (pill) pill.innerText = isDuo ? `2 Stiker Strava (Maks. ${MAX_STRAVA_ENTRIES})` : 'Stiker PNG di Foto';
+
+      document.querySelectorAll('#routeChips2 .route-chip').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.idx) === this.selectedRouteIdx2);
+      });
+      this.updateStickerPreview();
+    },
+
     selectRoute(idx) {
       this.selectedRouteIdx = idx;
       document.querySelectorAll('#routeChips .route-chip').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.idx) === idx);
+      });
+      this.updateStickerPreview();
+    },
+
+    selectRoute2(idx) {
+      this.selectedRouteIdx2 = idx;
+      document.querySelectorAll('#routeChips2 .route-chip').forEach((btn) => {
         btn.classList.toggle('active', Number(btn.dataset.idx) === idx);
       });
       this.updateStickerPreview();
@@ -251,6 +342,21 @@
       if (d) d.innerText = isId ? 'Jarak' : 'Distance';
       if (p) p.innerText = isId ? 'Kecepatan' : 'Pace';
       if (t) t.innerText = isId ? 'Waktu' : 'Time';
+
+      const d2 = document.getElementById('prevLblDist2');
+      const p2 = document.getElementById('prevLblPace2');
+      const t2 = document.getElementById('prevLblDur2');
+      if (d2) d2.innerText = isId ? 'Jarak' : 'Distance';
+      if (p2) p2.innerText = isId ? 'Kecepatan' : 'Pace';
+      if (t2) t2.innerText = isId ? 'Waktu' : 'Time';
+    },
+
+    formatPreviewBib(raw) {
+      if (window.MafazaStravaStickers && typeof window.MafazaStravaStickers.formatBib === 'function') {
+        return window.MafazaStravaStickers.formatBib(raw);
+      }
+      const clean = String(raw || '').trim().replace(/^bib\s*/i, '').replace(/^#+\s*/, '').trim();
+      return clean ? `BIB ${clean.toUpperCase()}` : '';
     },
 
     updateStickerPreview() {
@@ -264,6 +370,13 @@
       document.getElementById('prevPace').innerText = paceRaw ? (paceRaw.includes('/km') ? paceRaw : `${paceRaw} /km`) : '6:18 /km';
       document.getElementById('prevDur').innerText = fmtDur || '31m 44s';
 
+      const bib1 = this.formatPreviewBib(document.getElementById('inpBibNumber')?.value || '');
+      const prevBibEl = document.getElementById('prevBib');
+      if (prevBibEl) {
+        prevBibEl.style.display = bib1 ? 'block' : 'none';
+        if (bib1) prevBibEl.innerText = bib1;
+      }
+
       const maps = (this.runCfg && Array.isArray(this.runCfg.routeMaps)) ? this.runCfg.routeMaps : [];
       const curMap = maps[this.selectedRouteIdx] || null;
       const img = document.getElementById('prevMapImg');
@@ -273,6 +386,56 @@
           img.style.display = 'block';
         } else {
           img.style.display = 'none';
+        }
+      }
+
+      const isDuo = Boolean(this.secondStravaEnabled);
+      const grid = document.getElementById('liveStickerPreviewGrid');
+      const col2 = document.getElementById('prevStickerCol2');
+      const tag1 = document.getElementById('prevName1');
+      const tag2 = document.getElementById('prevName2');
+      if (grid) grid.classList.toggle('dual-mode', isDuo);
+      if (col2) col2.style.display = isDuo ? 'flex' : 'none';
+
+      if (tag1) {
+        tag1.style.display = isDuo ? 'inline-block' : 'none';
+        tag1.innerText = 'Strava 1';
+      }
+
+      if (isDuo) {
+        const dist2 = (document.getElementById('inpDistance2')?.value || '').trim();
+        const dur2 = (document.getElementById('inpDuration2')?.value || '').trim();
+        const paceRaw2 = (document.getElementById('inpPace2')?.value || '').trim();
+        const fmtDur2 = (window.MafazaStravaStickers && window.MafazaStravaStickers.formatDuration)
+          ? window.MafazaStravaStickers.formatDuration(dur2)
+          : dur2;
+        if (tag2) {
+          tag2.style.display = 'inline-block';
+          tag2.innerText = 'Strava 2';
+        }
+        const pd2 = document.getElementById('prevDist2');
+        const pp2 = document.getElementById('prevPace2');
+        const pt2 = document.getElementById('prevDur2');
+        if (pd2) pd2.innerText = dist2 ? `${dist2} km` : '5.00 km';
+        if (pp2) pp2.innerText = paceRaw2 ? (paceRaw2.includes('/km') ? paceRaw2 : `${paceRaw2} /km`) : '6:00 /km';
+        if (pt2) pt2.innerText = fmtDur2 || '30m 00s';
+
+        const bib2 = this.formatPreviewBib(document.getElementById('inpBibNumber2')?.value || '');
+        const prevBibEl2 = document.getElementById('prevBib2');
+        if (prevBibEl2) {
+          prevBibEl2.style.display = bib2 ? 'block' : 'none';
+          if (bib2) prevBibEl2.innerText = bib2;
+        }
+
+        const curMap2 = maps[this.selectedRouteIdx2] || null;
+        const img2 = document.getElementById('prevMapImg2');
+        if (img2) {
+          if (curMap2 && curMap2.imageUrl) {
+            img2.src = curMap2.imageUrl;
+            img2.style.display = 'block';
+          } else {
+            img2.style.display = 'none';
+          }
         }
       }
     },
@@ -348,6 +511,7 @@
       this.showError('');
 
       const runnerName = document.getElementById('inpRunnerName').value.trim();
+      const bibNumber = document.getElementById('inpBibNumber').value.trim();
       if (!runnerName) {
         this.showError('Mohon isi Nama Pelari terlebih dahulu agar mudah dipanggil saat ambil foto.');
         document.getElementById('inpRunnerName').focus();
@@ -361,6 +525,46 @@
       const stravaEnabled = document.getElementById('chkUseStrava').checked;
       const maps = (this.runCfg && Array.isArray(this.runCfg.routeMaps)) ? this.runCfg.routeMaps : [];
       const curMap = maps[this.selectedRouteIdx] || null;
+      const dist1 = document.getElementById('inpDistance').value.trim();
+      const dur1 = document.getElementById('inpDuration').value.trim();
+      const pace1 = document.getElementById('inpPace').value.trim();
+
+      const stravaEntries = [];
+      if (stravaEnabled) {
+        stravaEntries.push({
+          runnerName,
+          bibNumber,
+          routeCategory: curMap ? curMap.label : '',
+          routeMapUrl: curMap ? curMap.imageUrl : '',
+          distanceKm: dist1,
+          duration: dur1,
+          pace: pace1
+        });
+
+        if (this.secondStravaEnabled) {
+          const name2 = (document.getElementById('inpRunnerName2')?.value || '').trim();
+          const bib2 = (document.getElementById('inpBibNumber2')?.value || '').trim();
+          const dist2 = (document.getElementById('inpDistance2')?.value || '').trim();
+          const dur2 = (document.getElementById('inpDuration2')?.value || '').trim();
+          const pace2 = (document.getElementById('inpPace2')?.value || '').trim();
+          if (!dist2 && !dur2 && !pace2) {
+            this.showError('Isi Jarak atau Waktu untuk Strava 2 (Teman), atau klik "✕ Hapus" jika hanya ingin 1 data Strava.');
+            const el = document.getElementById('inpDistance2');
+            if (el) el.focus();
+            return;
+          }
+          const curMap2 = maps[this.selectedRouteIdx2] || null;
+          stravaEntries.push({
+            runnerName: name2,
+            bibNumber: bib2,
+            routeCategory: curMap2 ? curMap2.label : '',
+            routeMapUrl: curMap2 ? curMap2.imageUrl : '',
+            distanceKm: dist2,
+            duration: dur2,
+            pace: pace2
+          });
+        }
+      }
 
       const btn = document.getElementById('btnSubmitOrder');
       this.isSubmitting = true;
@@ -374,13 +578,14 @@
           body: JSON.stringify({
             eventId: this.eventInfo.eventId,
             runnerName,
-            bibNumber: document.getElementById('inpBibNumber').value.trim(),
+            bibNumber,
             stravaEnabled,
             routeCategory: curMap ? curMap.label : '',
             routeMapUrl: curMap ? curMap.imageUrl : '',
-            stravaDistanceKm: stravaEnabled ? document.getElementById('inpDistance').value.trim() : '',
-            stravaDuration: stravaEnabled ? document.getElementById('inpDuration').value.trim() : '',
-            stravaPace: stravaEnabled ? document.getElementById('inpPace').value.trim() : '',
+            stravaDistanceKm: stravaEnabled ? dist1 : '',
+            stravaDuration: stravaEnabled ? dur1 : '',
+            stravaPace: stravaEnabled ? pace1 : '',
+            stravaEntries: stravaEntries.slice(0, MAX_STRAVA_ENTRIES),
             qty4R: this.qty4R,
             qty5R: this.qty5R,
             qtyMagnet: this.qtyMagnet,
@@ -411,7 +616,15 @@
       document.getElementById('viewPayment').style.display = 'block';
 
       document.getElementById('payOrderCode').innerText = order.orderCode || 'RUN-001';
-      document.getElementById('payRunnerLabel').innerText = order.runnerName ? `Atas Nama: ${order.runnerName}` : '';
+      const entries = Array.isArray(order.stravaEntries) ? order.stravaEntries : [];
+      const stravaCount = entries.length || Number(order.stravaCount) || 0;
+      const secondName = (entries[1] && entries[1].runnerName) || order.secondRunnerName || '';
+      const runnerDesc = order.runnerName
+        ? (stravaCount >= 2
+          ? `Atas Nama: ${order.runnerName}${secondName ? ` & ${secondName}` : ''} • 2 Data Strava`
+          : `Atas Nama: ${order.runnerName}`)
+        : '';
+      document.getElementById('payRunnerLabel').innerText = runnerDesc;
       document.getElementById('payMethodBadge').innerText = order.paymentMethod || 'QRIS';
       document.getElementById('payTotalAmount').innerText = formatRp(order.totalAmount);
 

@@ -56,13 +56,14 @@
     }
   };
 
-  // Urutan bawaan persis seperti referensi Strava: Distance -> Pace -> Time -> Maps -> Nama/BIB
+  // Urutan bawaan persis seperti referensi Strava: Distance -> Pace -> Time -> Maps -> BIB -> Nama
   const ELEMENT_META = [
     { key: 'distance', label: 'Distance', title: 'Distance', icon: '📏' },
     { key: 'pace', label: 'Pace', title: 'Pace', icon: '⚡' },
     { key: 'duration', label: 'Time', title: 'Time', icon: '⏱️' },
     { key: 'map', label: 'Maps Rute', title: 'Route', icon: '🗺️' },
-    { key: 'runner', label: 'Nama / BIB', title: 'Runner', icon: '🏃' }
+    { key: 'bib', label: 'No. BIB', title: 'BIB', icon: '🔢' },
+    { key: 'runner', label: 'Nama', title: 'Runner', icon: '🏃' }
   ];
 
   const LANG_LABELS = {
@@ -84,6 +85,16 @@
     if (!raw) return '';
     if (/\/km/i.test(raw)) return raw;
     return `${raw} /km`;
+  }
+
+  function formatBib(val) {
+    const clean = String(val || '')
+      .trim()
+      .replace(/^bib\s*/i, '')
+      .replace(/^#+\s*/, '')
+      .trim();
+    if (!clean) return '';
+    return `BIB ${clean.toUpperCase()}`;
   }
 
   /**
@@ -154,6 +165,7 @@
         pace: { x: 0.50, y: 0.10, scale: 1.0 },
         duration: { x: 0.78, y: 0.10, scale: 1.0 },
         map: { x: 0.80, y: 0.82, scale: 1.0 },
+        bib: { x: 0.50, y: 0.18, scale: 0.95 },
         runner: { x: 0.50, y: 0.045, scale: 0.88 }
       };
     }
@@ -163,6 +175,7 @@
         pace: { x: 0.22, y: 0.68, scale: 0.95 },
         duration: { x: 0.22, y: 0.80, scale: 0.95 },
         map: { x: 0.78, y: 0.72, scale: 1.05 },
+        bib: { x: 0.22, y: 0.88, scale: 0.95 },
         runner: { x: 0.22, y: 0.46, scale: 0.85 }
       };
     }
@@ -172,6 +185,7 @@
         pace: { x: 0.78, y: 0.12, scale: 1.05 },
         duration: { x: 0.22, y: 0.86, scale: 1.05 },
         map: { x: 0.78, y: 0.82, scale: 1.05 },
+        bib: { x: 0.50, y: 0.12, scale: 0.95 },
         runner: { x: 0.50, y: 0.93, scale: 0.88 }
       };
     }
@@ -180,6 +194,7 @@
       pace: { x: 0.50, y: 0.86, scale: 1.0 },
       duration: { x: 0.80, y: 0.86, scale: 1.0 },
       map: { x: 0.80, y: 0.67, scale: 1.0 },
+      bib: { x: 0.50, y: 0.76, scale: 0.95 },
       runner: { x: 0.50, y: 0.935, scale: 0.86 }
     };
   }
@@ -194,10 +209,12 @@
     const hasDur = Boolean(String(stravaData.duration || '').trim());
     const hasPace = Boolean(String(stravaData.pace || '').trim() || (hasDist && hasDur));
     const hasMap = Boolean(String(stravaData.routeMapUrl || '').trim());
-    const hasRunner = Boolean(String(stravaData.runnerName || '').trim() || String(stravaData.bibNumber || '').trim());
+    const hasBib = Boolean(formatBib(stravaData.bibNumber));
+    const hasRunner = Boolean(String(stravaData.runnerName || '').trim());
+    const showBib = options.showBib !== undefined ? Boolean(options.showBib) : true;
 
     return {
-      enabled: stravaData.enabled !== false && (hasDist || hasDur || hasPace || hasMap),
+      enabled: stravaData.enabled !== false && (hasDist || hasDur || hasPace || hasMap || hasBib),
       groupMode,
       lang: options.lang === 'id' ? 'id' : 'en',
       showBrandWordmark: options.showBrandWordmark !== false,
@@ -225,6 +242,7 @@
         pace: { visible: hasPace, ...preset.pace },
         duration: { visible: hasDur, ...preset.duration },
         map: { visible: hasMap, ...preset.map },
+        bib: { visible: Boolean(showBib && hasBib), ...preset.bib },
         runner: { visible: Boolean(options.showRunner && hasRunner), ...preset.runner }
       }
     };
@@ -291,10 +309,13 @@
       const val = formatPace(d.pace || computePace(d.distanceKm, d.duration));
       return val ? { label: labels.pace, value: val } : null;
     }
+    if (key === 'bib') {
+      const val = formatBib(d.bibNumber);
+      return val ? { label: '', value: val } : null;
+    }
     if (key === 'runner') {
       const parts = [];
       if (d.runnerName) parts.push(d.runnerName.toUpperCase());
-      if (d.bibNumber) parts.push(`#${d.bibNumber}`);
       if (d.routeCategory) parts.push(d.routeCategory);
       if (parts.length === 0) return null;
       return { label: '', value: parts.join('  •  ') };
@@ -461,6 +482,7 @@
 
     const labelFontPx = Math.max(12, Math.round(baseUnit * 0.032 * scale));
     const valueFontPx = Math.max(22, Math.round(baseUnit * 0.078 * scale));
+    const bibFontPx = Math.max(14, Math.round(baseUnit * 0.036 * scale));
     const runnerFontPx = Math.max(12, Math.round(baseUnit * 0.028 * scale));
     const brandFontPx = Math.max(14, Math.round(baseUnit * 0.038 * scale));
     const labelToValGap = Math.round(labelFontPx * 0.44);
@@ -506,7 +528,21 @@
       });
     }
 
-    // 5. Opsional Nama / BIB (jika diaktifkan)
+    // 5. No. BIB ringkas (otomatis tampil jika pelari mengisi BIB)
+    if (state.items && state.items.bib && state.items.bib.visible) {
+      const bContent = getItemTextContent(state, 'bib');
+      if (bContent) {
+        ctx.font = `800 ${bibFontPx}px "Poppins", -apple-system, BlinkMacSystemFont, sans-serif`;
+        blocks.push({
+          kind: 'bib',
+          value: bContent.value,
+          width: ctx.measureText(bContent.value).width,
+          height: bibFontPx
+        });
+      }
+    }
+
+    // 6. Opsional Nama Pelari (bawaan OFF agar nama panjang tidak mengganggu estetika, bisa dinyalakan manual)
     if (state.items && state.items.runner && state.items.runner.visible) {
       const rContent = getItemTextContent(state, 'runner');
       if (rContent) {
@@ -520,7 +556,7 @@
       }
     }
 
-    // 6. Wordmark STRAVA di paling bawah (bawaan aktif, bisa dimatikan dari toolbar)
+    // 7. Wordmark STRAVA di paling bawah (bawaan aktif, bisa dimatikan dari toolbar)
     if (state.showBrandWordmark !== false && blocks.length > 0) {
       blocks.push({
         kind: 'brand',
@@ -584,6 +620,10 @@
         drawStatValue(ctx, b.value, cx, valY, valueFontPx, theme.valueColor);
       } else if (b.kind === 'map') {
         ctx.drawImage(b.img, cx - b.width / 2, cursorY, b.width, b.height);
+      } else if (b.kind === 'bib') {
+        ctx.font = `800 ${bibFontPx}px "Poppins", -apple-system, BlinkMacSystemFont, sans-serif`;
+        ctx.fillStyle = theme.valueColor;
+        ctx.fillText(b.value, cx, cursorY + b.height / 2);
       } else if (b.kind === 'runner') {
         ctx.font = `700 ${runnerFontPx}px "Poppins", -apple-system, BlinkMacSystemFont, sans-serif`;
         ctx.fillStyle = theme.labelColor;
@@ -692,8 +732,9 @@
       if (!content) continue;
 
       const isRunner = key === 'runner';
+      const isBib = key === 'bib';
       const labelFontPx = Math.max(14, Math.round(baseUnit * 0.024 * scale));
-      const valueFontPx = Math.max(20, Math.round(baseUnit * (isRunner ? 0.030 : 0.060) * scale));
+      const valueFontPx = Math.max(20, Math.round(baseUnit * (isRunner ? 0.030 : (isBib ? 0.038 : 0.060)) * scale));
 
       ctx.save();
       ctx.textAlign = 'center';
@@ -784,6 +825,7 @@
       layout: 'strava_vertical',
       groupMode: true,
       showBrandWordmark: options.showBrandWordmark !== false,
+      showBib: options.showBib !== undefined ? Boolean(options.showBib) : true,
       showRunner: Boolean(options.showRunner),
       showPillBackdrop: Boolean(options.showPillBackdrop),
       groupX: 0.50,
@@ -810,6 +852,7 @@
     computePace,
     formatDistance,
     formatPace,
+    formatBib,
     formatDuration,
     createState,
     applyPreset,

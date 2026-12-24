@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.66';
+const CACHE_NAME = 'mafaza-offline-v4.67';
 
 // Circuit breaker in-memory: begitu server terdeteksi down/5xx/timeout, SW langsung melayani dari cache (0ms)
 // tanpa membuat setiap file JS/CSS/API menunggu timeout berulang kali.

@@ -18,14 +18,18 @@
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
+  const MAX_STRAVA_ENTRIES = 2;
+
   const MingleRunning = {
     enabled: false,
     runCfg: null,
     mingleRef: null,
     printerStation: '',
     activeOrder: null,
-    stickerState: null,
+    stickerStates: [],
+    activeStickerIdx: 0,
     stickerHitBoxes: [],
+    draggingStickerIdx: -1,
     draggingStickerKey: null,
     dragLastCanvasX: 0,
     dragLastCanvasY: 0,
@@ -35,6 +39,27 @@
     scannerRafId: null,
     scannerDetector: null,
     scannerActive: false,
+
+    get stickerState() {
+      if (!Array.isArray(this.stickerStates) || this.stickerStates.length === 0) return null;
+      const idx = Math.max(0, Math.min(this.stickerStates.length - 1, this.activeStickerIdx || 0));
+      return this.stickerStates[idx] || this.stickerStates[0] || null;
+    },
+
+    set stickerState(val) {
+      if (!val) {
+        this.stickerStates = [];
+        this.activeStickerIdx = 0;
+        return;
+      }
+      if (!Array.isArray(this.stickerStates) || this.stickerStates.length === 0) {
+        this.stickerStates = [val];
+        this.activeStickerIdx = 0;
+        return;
+      }
+      const idx = Math.max(0, Math.min(this.stickerStates.length - 1, this.activeStickerIdx || 0));
+      this.stickerStates[idx] = val;
+    },
 
     getSavedStation() {
       try { return String(localStorage.getItem(STATION_KEY) || '').trim(); } catch (e) { return ''; }
@@ -73,7 +98,10 @@
         this.printerStation = stations.some(s => s.id === saved) ? saved : stations[0].id;
       } else {
         this.activeOrder = null;
-        this.stickerState = null;
+        this.stickerStates = [];
+        this.activeStickerIdx = 0;
+        this.draggingStickerIdx = -1;
+        this.draggingStickerKey = null;
         this.walkinCart = [];
       }
 
@@ -411,7 +439,10 @@
 
     clearActiveOrder(silent = false) {
       this.activeOrder = null;
-      this.stickerState = null;
+      this.stickerStates = [];
+      this.activeStickerIdx = 0;
+      this.draggingStickerIdx = -1;
+      this.draggingStickerKey = null;
       this.stickerHitBoxes = [];
       this.walkinCart = [];
       this.walkinSoftcopyOnly = false;
@@ -437,20 +468,51 @@
 
     initStickerStateFromOrder(order) {
       if (!window.MafazaStravaStickers) return;
-      const strava = (order && order.strava) || {};
-      this.stickerState = window.MafazaStravaStickers.createState(strava, {
-        theme: (this.runCfg && this.runCfg.defaultStickerTheme) || 'white',
-        layout: (this.runCfg && this.runCfg.defaultStickerLayout) || 'strava_vertical',
-        groupMode: true,
-        showBrandWordmark: true,
-        showRunner: false
+      const defaultTheme = (this.runCfg && this.runCfg.defaultStickerTheme) || 'white';
+      const defaultLayout = (this.runCfg && this.runCfg.defaultStickerLayout) || 'strava_vertical';
+      const rawEntries = (order && Array.isArray(order.stravaEntries) && order.stravaEntries.length > 0)
+        ? order.stravaEntries.slice(0, MAX_STRAVA_ENTRIES)
+        : [(order && order.strava) || {}];
+
+      const isDuo = rawEntries.length >= 2;
+
+      this.stickerStates = rawEntries.map((entry, idx) => {
+        const opts = isDuo
+          ? {
+              theme: defaultTheme,
+              layout: idx === 0 ? 'left_stack' : 'right_stack',
+              groupMode: true,
+              groupX: idx === 0 ? 0.24 : 0.76,
+              groupY: 0.54,
+              groupScale: 0.72,
+              showBrandWordmark: true,
+              showBib: true,
+              showRunner: false
+            }
+          : {
+              theme: defaultTheme,
+              layout: defaultLayout,
+              groupMode: true,
+              showBrandWordmark: true,
+              showBib: true,
+              showRunner: false
+            };
+        const st = window.MafazaStravaStickers.createState(entry, opts);
+        if (idx > 0) st.selectedKey = null;
+        return st;
       });
-      if (this.stickerState.data.routeMapUrl) {
-        window.MafazaStravaStickers.loadMapImage(this.stickerState.data.routeMapUrl).then(() => {
-          if (this.mingleRef && this.mingleRef.currentScreen === 'screenMingleResult') {
-            this.mingleRef.renderResultCanvas();
-          }
-        });
+      this.activeStickerIdx = 0;
+      this.draggingStickerIdx = -1;
+      this.draggingStickerKey = null;
+
+      for (const st of this.stickerStates) {
+        if (st && st.data && st.data.routeMapUrl) {
+          window.MafazaStravaStickers.loadMapImage(st.data.routeMapUrl).then(() => {
+            if (this.mingleRef && this.mingleRef.currentScreen === 'screenMingleResult') {
+              this.mingleRef.renderResultCanvas();
+            }
+          });
+        }
       }
     },
 
@@ -463,9 +525,15 @@
       }
       const o = this.activeOrder;
       const q = o.quota || {};
-      const stravaTxt = (o.strava && o.strava.enabled && (o.strava.distanceKm || o.strava.duration))
-        ? ` · 📏 ${o.strava.distanceKm || '-'} km · ⏱️ ${o.strava.duration || '-'} · ⚡ ${o.strava.pace || '-'}`
-        : ' · Tanpa Strava';
+      const entries = Array.isArray(o.stravaEntries) ? o.stravaEntries.filter(e => e && (e.distanceKm || e.duration || e.routeMapUrl)) : [];
+      let stravaTxt = ' · Tanpa Strava';
+      if (entries.length >= 2) {
+        const s1 = `${entries[0].runnerName ? `${entries[0].runnerName} ` : ''}${entries[0].distanceKm || '-'} km`;
+        const s2 = `${entries[1].runnerName ? `${entries[1].runnerName} ` : ''}${entries[1].distanceKm || '-'} km`;
+        stravaTxt = ` · 🏃 2 Strava (${s1} & ${s2})`;
+      } else if (o.strava && o.strava.enabled && (o.strava.distanceKm || o.strava.duration)) {
+        stravaTxt = ` · 📏 ${o.strava.distanceKm || '-'} km · ⏱️ ${o.strava.duration || '-'} · ⚡ ${o.strava.pace || '-'}`;
+      }
       bar.style.display = 'flex';
       bar.innerHTML = `
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;">
@@ -478,41 +546,94 @@
     },
 
     // =========================================================================
-    // CANVAS STIKER STRAVA (DRAW + DRAG & RESIZE INTERAKTIF)
+    // CANVAS STIKER STRAVA (MAKS. 2 STIKER — DRAW + DRAG & RESIZE INTERAKTIF)
     // =========================================================================
+    hasActiveSelection() {
+      if (this.draggingStickerKey) return true;
+      return Array.isArray(this.stickerStates) && this.stickerStates.some(s => Boolean(s && s.enabled && s.selectedKey));
+    },
+
     drawStickersOnResultCanvas(ctx, w, h) {
-      if (!this.enabled || !this.stickerState || !this.stickerState.enabled || !window.MafazaStravaStickers) {
+      if (!this.enabled || !Array.isArray(this.stickerStates) || this.stickerStates.length === 0 || !window.MafazaStravaStickers) {
         this.stickerHitBoxes = [];
         return;
       }
-      this.stickerHitBoxes = window.MafazaStravaStickers.drawOnCanvas(ctx, w, h, this.stickerState, {
-        showSelectionBox: Boolean(this.draggingStickerKey || this.stickerState.selectedKey)
-      });
+      const allBoxes = [];
+      // Render stiker tidak aktif dulu, lalu stiker aktif di paling atas agar handle resize mudah disentuh
+      const order = [];
+      for (let i = 0; i < this.stickerStates.length; i++) {
+        if (i !== this.activeStickerIdx) order.push(i);
+      }
+      if (this.activeStickerIdx >= 0 && this.activeStickerIdx < this.stickerStates.length) {
+        order.push(this.activeStickerIdx);
+      }
+      for (const idx of order) {
+        const st = this.stickerStates[idx];
+        if (!st || !st.enabled) continue;
+        const showSel = Boolean((this.draggingStickerIdx === idx && this.draggingStickerKey) || (this.activeStickerIdx === idx && st.selectedKey));
+        const boxes = window.MafazaStravaStickers.drawOnCanvas(ctx, w, h, st, {
+          showSelectionBox: showSel
+        });
+        for (const b of boxes) {
+          allBoxes.push({ ...b, stickerIdx: idx });
+        }
+      }
+      this.stickerHitBoxes = allBoxes;
+    },
+
+    hitTestDualStickers(canvasX, canvasY) {
+      if (!Array.isArray(this.stickerHitBoxes)) return null;
+      for (let i = this.stickerHitBoxes.length - 1; i >= 0; i--) {
+        const b = this.stickerHitBoxes[i];
+        if (canvasX >= b.x && canvasX <= b.x + b.width && canvasY >= b.y && canvasY <= b.y + b.height) {
+          return b;
+        }
+      }
+      return null;
     },
 
     handleCanvasPointerDown(coords) {
-      if (!this.enabled || !this.stickerState || !this.stickerState.enabled || !window.MafazaStravaStickers) return false;
-      const hitKey = window.MafazaStravaStickers.hitTest(this.stickerHitBoxes, coords.x, coords.y);
-      if (!hitKey) {
-        if (this.stickerState.selectedKey) {
-          this.stickerState.selectedKey = null;
+      if (!this.enabled || !Array.isArray(this.stickerStates) || this.stickerStates.length === 0 || !window.MafazaStravaStickers) return false;
+      const hit = this.hitTestDualStickers(coords.x, coords.y);
+      if (!hit) {
+        let clearedAny = false;
+        for (const st of this.stickerStates) {
+          if (st && st.selectedKey) {
+            st.selectedKey = null;
+            clearedAny = true;
+          }
+        }
+        if (clearedAny) {
           this.renderStickerToolbar();
           if (this.mingleRef) this.mingleRef.renderResultCanvas();
         }
         return false;
       }
-      this.draggingStickerKey = hitKey;
-      if (hitKey === 'group_resize') {
-        this.stickerState.selectedKey = 'group';
-        const grpBox = this.stickerHitBoxes.find(b => b.key === 'group');
+
+      const idx = Number.isInteger(hit.stickerIdx) ? hit.stickerIdx : 0;
+      const st = this.stickerStates[idx];
+      if (!st || !st.enabled) return false;
+
+      for (let i = 0; i < this.stickerStates.length; i++) {
+        if (i !== idx && this.stickerStates[i]) {
+          this.stickerStates[i].selectedKey = null;
+        }
+      }
+
+      this.activeStickerIdx = idx;
+      this.draggingStickerIdx = idx;
+      this.draggingStickerKey = hit.key;
+      if (hit.key === 'group_resize') {
+        st.selectedKey = 'group';
+        const grpBox = this.stickerHitBoxes.find(b => b.stickerIdx === idx && b.key === 'group');
         const cx = grpBox ? grpBox.cx : coords.x;
         const cy = grpBox ? grpBox.cy : coords.y;
         this._resizeStartDist = Math.max(20, Math.hypot(coords.x - cx, coords.y - cy));
-        this._resizeStartScale = Number(this.stickerState.group?.scale) || 0.88;
+        this._resizeStartScale = Number(st.group?.scale) || 0.88;
         this._resizeCenterX = cx;
         this._resizeCenterY = cy;
       } else {
-        this.stickerState.selectedKey = hitKey;
+        st.selectedKey = hit.key;
       }
       this.dragLastCanvasX = coords.x;
       this.dragLastCanvasY = coords.y;
@@ -522,13 +643,15 @@
     },
 
     handleCanvasPointerMove(coords, canvas) {
-      if (!this.draggingStickerKey || !this.stickerState || !canvas) return false;
+      if (!this.draggingStickerKey || !canvas) return false;
+      const st = this.stickerStates[this.draggingStickerIdx >= 0 ? this.draggingStickerIdx : this.activeStickerIdx];
+      if (!st) return false;
       if (this.draggingStickerKey === 'group_resize') {
-        if (!this.stickerState.group) this.stickerState.group = { x: 0.5, y: 0.52, scale: 0.88 };
+        if (!st.group) st.group = { x: 0.5, y: 0.52, scale: 0.88 };
         const dist = Math.max(20, Math.hypot(coords.x - (this._resizeCenterX || 0), coords.y - (this._resizeCenterY || 0)));
         const factor = dist / Math.max(20, this._resizeStartDist || 100);
         const nextScale = Math.max(0.35, Math.min(2.2, Number(((this._resizeStartScale || 0.88) * factor).toFixed(2))));
-        this.stickerState.group.scale = nextScale;
+        st.group.scale = nextScale;
         const slider = document.getElementById('mingleStickerScaleSlider');
         const pctEl = document.getElementById('mingleStickerScalePct');
         if (slider) slider.value = String(Math.round(nextScale * 100));
@@ -537,17 +660,17 @@
         return true;
       }
       if (this.draggingStickerKey === 'group') {
-        if (!this.stickerState.group) this.stickerState.group = { x: 0.5, y: 0.52, scale: 0.88 };
+        if (!st.group) st.group = { x: 0.5, y: 0.52, scale: 0.88 };
         const dx = (coords.x - this.dragLastCanvasX) / Math.max(1, canvas.width);
         const dy = (coords.y - this.dragLastCanvasY) / Math.max(1, canvas.height);
-        this.stickerState.group.x = Math.max(0.06, Math.min(0.94, (Number(this.stickerState.group.x) || 0.5) + dx));
-        this.stickerState.group.y = Math.max(0.06, Math.min(0.94, (Number(this.stickerState.group.y) || 0.52) + dy));
+        st.group.x = Math.max(0.06, Math.min(0.94, (Number(st.group.x) || 0.5) + dx));
+        st.group.y = Math.max(0.06, Math.min(0.94, (Number(st.group.y) || 0.52) + dy));
         this.dragLastCanvasX = coords.x;
         this.dragLastCanvasY = coords.y;
         if (this.mingleRef) this.mingleRef.renderResultCanvas();
         return true;
       }
-      const item = this.stickerState.items[this.draggingStickerKey];
+      const item = st.items && st.items[this.draggingStickerKey];
       if (!item) return false;
       const dx = (coords.x - this.dragLastCanvasX) / Math.max(1, canvas.width);
       const dy = (coords.y - this.dragLastCanvasY) / Math.max(1, canvas.height);
@@ -562,14 +685,20 @@
     handleCanvasPointerUp() {
       if (!this.draggingStickerKey) return false;
       this.draggingStickerKey = null;
+      this.draggingStickerIdx = -1;
       if (this.mingleRef) this.mingleRef.renderResultCanvas();
       return true;
     },
 
-    ensureStickerStateForManualEdit() {
-      if (this.stickerState) return this.stickerState;
+    ensureStickerStateForManualEdit(slotIdx = null) {
+      const targetIdx = slotIdx !== null ? Math.max(0, Math.min(MAX_STRAVA_ENTRIES - 1, Number(slotIdx) || 0)) : this.activeStickerIdx;
+      if (Array.isArray(this.stickerStates) && this.stickerStates[targetIdx]) {
+        return this.stickerStates[targetIdx];
+      }
       const maps = (this.runCfg && Array.isArray(this.runCfg.routeMaps)) ? this.runCfg.routeMaps : [];
-      this.stickerState = window.MafazaStravaStickers.createState({
+      const base = (this.stickerStates && this.stickerStates[0]) || null;
+      const isSecond = targetIdx === 1;
+      const st = window.MafazaStravaStickers.createState({
         enabled: true,
         distanceKm: '',
         duration: '',
@@ -577,12 +706,85 @@
         routeCategory: maps[0] ? maps[0].label : '',
         routeMapUrl: maps[0] ? maps[0].imageUrl : ''
       }, {
-        theme: (this.runCfg && this.runCfg.defaultStickerTheme) || 'white',
-        layout: (this.runCfg && this.runCfg.defaultStickerLayout) || 'strava_vertical',
+        theme: (base && base.theme) || (this.runCfg && this.runCfg.defaultStickerTheme) || 'white',
+        lang: (base && base.lang) || 'en',
+        layout: isSecond ? 'right_stack' : ((this.runCfg && this.runCfg.defaultStickerLayout) || 'strava_vertical'),
         groupMode: true,
-        showBrandWordmark: true
+        groupX: isSecond ? 0.76 : undefined,
+        groupY: isSecond ? 0.54 : undefined,
+        groupScale: isSecond ? 0.72 : undefined,
+        showPillBackdrop: Boolean(base && base.showPillBackdrop),
+        showBrandWordmark: base ? base.showBrandWordmark !== false : true,
+        showBib: true,
+        showRunner: false
       });
-      return this.stickerState;
+      if (!Array.isArray(this.stickerStates)) this.stickerStates = [];
+      if (isSecond && !this.stickerStates[0]) {
+        this.ensureStickerStateForManualEdit(0);
+      }
+      this.stickerStates[targetIdx] = st;
+      this.activeStickerIdx = targetIdx;
+      return st;
+    },
+
+    selectStickerSlot(idx) {
+      if (!Array.isArray(this.stickerStates) || !this.stickerStates[idx]) return;
+      this.activeStickerIdx = idx;
+      for (let i = 0; i < this.stickerStates.length; i++) {
+        const s = this.stickerStates[i];
+        if (!s) continue;
+        s.selectedKey = (i === idx && s.enabled && s.groupMode !== false) ? 'group' : null;
+      }
+      this.renderStickerToolbar();
+      if (this.mingleRef) this.mingleRef.renderResultCanvas();
+    },
+
+    addSecondStickerSlot(openModal = true) {
+      if (Array.isArray(this.stickerStates) && this.stickerStates.length >= MAX_STRAVA_ENTRIES) {
+        this.selectStickerSlot(1);
+        if (openModal) this.openManualStravaModal(1);
+        return;
+      }
+      const first = this.ensureStickerStateForManualEdit(0);
+      // Geser stiker 1 ke kiri jika masih di tengah agar tidak bertumpuk dengan stiker 2
+      if (first && first.group && Math.abs((Number(first.group.x) || 0.5) - 0.5) < 0.08) {
+        first.group.x = 0.24;
+        first.group.y = 0.54;
+        first.group.scale = Math.min(Number(first.group.scale) || 0.88, 0.72);
+      }
+      if (first) first.selectedKey = null;
+      const second = this.ensureStickerStateForManualEdit(1);
+      second.selectedKey = 'group';
+      this.activeStickerIdx = 1;
+      this.renderStickerToolbar();
+      if (this.mingleRef) this.mingleRef.renderResultCanvas();
+      if (openModal) this.openManualStravaModal(1);
+    },
+
+    removeSecondStickerSlot() {
+      if (!Array.isArray(this.stickerStates) || this.stickerStates.length <= 1) return;
+      this.stickerStates.splice(1, 1);
+      this.activeStickerIdx = 0;
+      this.draggingStickerIdx = -1;
+      this.draggingStickerKey = null;
+      this.renderStickerToolbar();
+      if (this.mingleRef) this.mingleRef.renderResultCanvas();
+    },
+
+    arrangeDuoSideBySide() {
+      if (!Array.isArray(this.stickerStates) || this.stickerStates.length < 2) return;
+      const s0 = this.stickerStates[0];
+      const s1 = this.stickerStates[1];
+      if (s0) {
+        s0.groupMode = true;
+        s0.group = { x: 0.24, y: 0.54, scale: 0.72 };
+      }
+      if (s1) {
+        s1.groupMode = true;
+        s1.group = { x: 0.76, y: 0.54, scale: 0.72 };
+      }
+      this.renderStickerToolbar();
+      if (this.mingleRef) this.mingleRef.renderResultCanvas();
     },
 
     toggleStickerMaster() {
@@ -609,7 +811,10 @@
 
     toggleStickerLang() {
       const st = this.ensureStickerStateForManualEdit();
-      st.lang = st.lang === 'id' ? 'en' : 'id';
+      const nextLang = st.lang === 'id' ? 'en' : 'id';
+      for (const s of this.stickerStates) {
+        if (s) s.lang = nextLang;
+      }
       this.renderStickerToolbar();
       if (this.mingleRef) this.mingleRef.renderResultCanvas();
     },
@@ -679,13 +884,21 @@
       if (this.mingleRef) this.mingleRef.renderResultCanvas();
     },
 
-    openManualStravaModal() {
-      const st = this.ensureStickerStateForManualEdit();
+    openManualStravaModal(explicitIdx = null) {
+      const targetIdx = explicitIdx !== null ? Math.max(0, Math.min(MAX_STRAVA_ENTRIES - 1, Number(explicitIdx) || 0)) : this.activeStickerIdx;
+      this._editingStickerIdx = targetIdx;
+      const st = this.ensureStickerStateForManualEdit(targetIdx);
       const d = st.data || {};
       const modal = document.getElementById('mingleRunManualStravaModal');
       if (!modal) return;
-      document.getElementById('mingleManualRunnerName').value = d.runnerName || (this.activeOrder?.runnerName || '');
-      document.getElementById('mingleManualBib').value = d.bibNumber || (this.activeOrder?.bibNumber || '');
+      const titleEl = document.getElementById('mingleManualStravaTitle');
+      if (titleEl) {
+        titleEl.innerText = targetIdx === 1
+          ? '✏️ Isi / Edit Data Strava 2 (Teman)'
+          : '✏️ Isi / Edit Data Strava 1';
+      }
+      document.getElementById('mingleManualRunnerName').value = d.runnerName || (targetIdx === 0 ? (this.activeOrder?.runnerName || '') : '');
+      document.getElementById('mingleManualBib').value = d.bibNumber || (targetIdx === 0 ? (this.activeOrder?.bibNumber || '') : '');
       document.getElementById('mingleManualDist').value = d.distanceKm || '';
       document.getElementById('mingleManualDur').value = d.duration || '';
       document.getElementById('mingleManualPace').value = d.pace || '';
@@ -701,7 +914,8 @@
     },
 
     saveManualStravaModal() {
-      const st = this.ensureStickerStateForManualEdit();
+      const targetIdx = Number.isInteger(this._editingStickerIdx) ? this._editingStickerIdx : this.activeStickerIdx;
+      const st = this.ensureStickerStateForManualEdit(targetIdx);
       const dist = document.getElementById('mingleManualDist').value.trim().replace(',', '.');
       const dur = document.getElementById('mingleManualDur').value.trim();
       let pace = document.getElementById('mingleManualPace').value.trim();
@@ -723,7 +937,9 @@
       st.items.duration.visible = Boolean(dur);
       st.items.pace.visible = Boolean(pace);
       st.items.map.visible = Boolean(mapUrl);
-      st.enabled = Boolean(dist || dur || pace || mapUrl || st.data.runnerName);
+      if (st.items.bib) st.items.bib.visible = Boolean(st.data.bibNumber);
+      st.enabled = Boolean(dist || dur || pace || mapUrl || st.data.bibNumber || st.data.runnerName);
+      this.activeStickerIdx = targetIdx;
 
       document.getElementById('mingleRunManualStravaModal').style.display = 'none';
       if (mapUrl && window.MafazaStravaStickers) {
@@ -752,6 +968,24 @@
         ? (Number(st?.group?.scale) || 0.88)
         : ((st?.selectedKey && st?.items?.[st.selectedKey]?.scale) ? Number(st.items[st.selectedKey].scale) : (Number(st?.globalScale) || 1.0));
       const scalePct = Math.round(curScale * 100);
+      const hasSecond = Array.isArray(this.stickerStates) && this.stickerStates.length >= 2;
+      const name1 = (this.stickerStates[0]?.data?.runnerName || '').trim();
+      const name2 = (this.stickerStates[1]?.data?.runnerName || '').trim();
+      const slot1Label = name1 ? `Strava 1 (${name1.slice(0, 10)})` : 'Strava 1';
+      const slot2Label = name2 ? `Strava 2 (${name2.slice(0, 10)})` : 'Strava 2';
+
+      const slotSwitcherHtml = `
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;width:100%;">
+          <button type="button" class="mingle-filter-btn ${this.activeStickerIdx === 0 ? 'active' : ''}" onclick="window.MafazaMingleRunning.selectStickerSlot(0)">🏃 ${esc(slot1Label)}</button>
+          ${hasSecond ? `
+            <button type="button" class="mingle-filter-btn ${this.activeStickerIdx === 1 ? 'active' : ''}" onclick="window.MafazaMingleRunning.selectStickerSlot(1)">🏃‍♀️ ${esc(slot2Label)}</button>
+            <button type="button" class="mingle-filter-btn" style="border-color:#FCA5A5;color:#B91C1C;" onclick="window.MafazaMingleRunning.removeSecondStickerSlot()" title="Hapus stiker Strava ke-2">✕</button>
+            <button type="button" class="mingle-filter-btn" onclick="window.MafazaMingleRunning.arrangeDuoSideBySide()" title="Susun Strava 1 di kiri & Strava 2 di kanan">👥 Berdua</button>
+          ` : `
+            <button type="button" class="mingle-filter-btn" style="border-style:dashed;border-color:#FC4C02;color:#FC4C02;" onclick="window.MafazaMingleRunning.addSecondStickerSlot(true)" title="Tambah data Strava ke-2 untuk foto berdua (maks. 2)">➕ Strava 2</button>
+          `}
+        </div>
+      `;
 
       const elemBtns = (window.MafazaStravaStickers ? window.MafazaStravaStickers.ELEMENT_META : []).map(em => {
         const vis = Boolean(st && st.items && st.items[em.key] && st.items[em.key].visible);
@@ -776,7 +1010,7 @@
 
       bar.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;width:100%;">
-          <strong style="font-size:11.5px;color:#FC4C02;">🏃 Stiker Strava (${isGrouped ? 'Gabung · Geser &amp; Tarik Sudut ⤢' : 'Pisah Per Elemen'})</strong>
+          <strong style="font-size:11.5px;color:#FC4C02;">🏃 Stiker Strava ${hasSecond ? `#${this.activeStickerIdx + 1}` : ''} (${isGrouped ? 'Gabung · Geser &amp; Tarik Sudut ⤢' : 'Pisah Per Elemen'})</strong>
           <div style="display:flex;gap:4px;flex-wrap:wrap;">
             <button type="button" class="mingle-filter-btn ${isOn ? 'active' : ''}" onclick="window.MafazaMingleRunning.toggleStickerMaster()">${isOn ? '👁️ ON' : '🚫 OFF'}</button>
             <button type="button" class="mingle-filter-btn ${isGrouped ? 'active' : ''}" onclick="window.MafazaMingleRunning.toggleStickerGroupMode()" title="Gabung semua stiker jadi 1 blok atau pisahkan tiap elemen">${isGrouped ? '🔗 Gabung' : '🔀 Pisah'}</button>
@@ -784,6 +1018,7 @@
             <button type="button" class="mingle-filter-btn" onclick="window.MafazaMingleRunning.openManualStravaModal()">✏️ Edit</button>
           </div>
         </div>
+        ${slotSwitcherHtml}
         <div style="display:flex;align-items:center;gap:6px;width:100%;background:#FFF;border:1px solid var(--border-soft);border-radius:9px;padding:4px 8px;">
           <span style="font-size:11px;font-weight:800;color:var(--caramel-brown);white-space:nowrap;">🔎 Ukuran</span>
           <button type="button" class="mingle-filter-btn" style="padding:2px 7px;" onclick="window.MafazaMingleRunning.adjustStickerScale(-0.1)">−</button>
@@ -813,15 +1048,26 @@
       const m = this.mingleRef || window.mingle;
       const canvas = document.getElementById('mingleFinalCanvas');
       if (!canvas || !canvas.width) return null;
-      const prevSel = this.stickerState ? this.stickerState.selectedKey : null;
-      const prevDrag = this.draggingStickerKey;
-      if (this.stickerState) this.stickerState.selectedKey = null;
+      const prevSelections = (this.stickerStates || []).map(s => (s ? s.selectedKey : null));
+      const prevDragKey = this.draggingStickerKey;
+      const prevDragIdx = this.draggingStickerIdx;
+      for (const s of (this.stickerStates || [])) {
+        if (s) s.selectedKey = null;
+      }
       this.draggingStickerKey = null;
+      this.draggingStickerIdx = -1;
       if (m) await m.renderResultCanvas();
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
-      if (this.stickerState) this.stickerState.selectedKey = prevSel;
-      this.draggingStickerKey = prevDrag;
-      if (m && prevSel) await m.renderResultCanvas();
+      let hadAnySel = false;
+      for (let i = 0; i < (this.stickerStates || []).length; i++) {
+        if (this.stickerStates[i]) {
+          this.stickerStates[i].selectedKey = prevSelections[i] || null;
+          if (prevSelections[i]) hadAnySel = true;
+        }
+      }
+      this.draggingStickerKey = prevDragKey;
+      this.draggingStickerIdx = prevDragIdx;
+      if (m && hadAnySel) await m.renderResultCanvas();
       return blob;
     },
 
@@ -1163,8 +1409,9 @@
         : 'Konfirmasi uang Cash/QRIS sudah diterima di kru Mingle. Foto langsung otomatis dicetak di Laptop Operator!';
       document.getElementById('mingleWalkinCoCrewWrap').style.display = isBooth ? 'none' : 'block';
       document.getElementById('mingleWalkinCoCode').value = sessionStorage.getItem(CREW_CODE_SESSION_KEY) || '';
-      document.getElementById('mingleWalkinCoName').value = (this.stickerState && this.stickerState.data && this.stickerState.data.runnerName) || '';
-      document.getElementById('mingleWalkinCoBib').value = (this.stickerState && this.stickerState.data && this.stickerState.data.bibNumber) || '';
+      const primarySt = (Array.isArray(this.stickerStates) && this.stickerStates[0]) || this.stickerState;
+      document.getElementById('mingleWalkinCoName').value = (primarySt && primarySt.data && primarySt.data.runnerName) || '';
+      document.getElementById('mingleWalkinCoBib').value = (primarySt && primarySt.data && primarySt.data.bibNumber) || '';
       document.getElementById('mingleWalkinCoErr').style.display = 'none';
       document.getElementById('mingleRunWalkinCheckoutModal').style.display = 'flex';
     },
@@ -1194,7 +1441,19 @@
       btn.disabled = true;
       btn.innerText = '⏳ Memproses...';
       try {
-        const stData = (this.stickerState && this.stickerState.data) || {};
+        const enabledEntries = (Array.isArray(this.stickerStates) ? this.stickerStates : [])
+          .slice(0, MAX_STRAVA_ENTRIES)
+          .filter(s => s && s.enabled && s.data && (s.data.distanceKm || s.data.duration || s.data.pace || s.data.routeMapUrl || s.data.bibNumber))
+          .map((s, idx) => ({
+            runnerName: s.data.runnerName || (idx === 0 ? runnerName : ''),
+            bibNumber: s.data.bibNumber || (idx === 0 ? bibNumber : ''),
+            routeCategory: s.data.routeCategory || '',
+            routeMapUrl: s.data.routeMapUrl || '',
+            distanceKm: s.data.distanceKm || '',
+            duration: s.data.duration || '',
+            pace: s.data.pace || ''
+          }));
+        const stData = enabledEntries[0] || {};
         const res = await fetch('/api/running/walkin-order', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1207,7 +1466,8 @@
             stravaDistanceKm: stData.distanceKm || '',
             stravaDuration: stData.duration || '',
             stravaPace: stData.pace || '',
-            stravaEnabled: Boolean(this.stickerState && this.stickerState.enabled),
+            stravaEntries: enabledEntries,
+            stravaEnabled: enabledEntries.length > 0,
             paymentLocation: this._pendingWalkinLocation,
             paymentMethod,
             crewCode,

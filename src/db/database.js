@@ -256,6 +256,8 @@ function runMigrations() {
   ensureColumn('print_jobs', 'running_order_item_id', 'TEXT');
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_print_jobs_station_state ON print_jobs(tenant_id, event_id, printer_station, state)'); } catch (e) {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_print_jobs_running_order ON print_jobs(running_order_id)'); } catch (e) {}
+  // Daftar data Strava (maksimal 2 pelari per pesanan untuk foto berdua)
+  ensureColumn('running_orders', 'strava_entries_json', "TEXT DEFAULT '[]'");
 
   ensureStarterLandscapeTemplates();
   ensureStarterSalesProducts();

@@ -339,6 +339,7 @@ CREATE TABLE IF NOT EXISTS running_orders (
   strava_duration TEXT DEFAULT '',
   strava_pace TEXT DEFAULT '',
   strava_enabled INTEGER NOT NULL DEFAULT 1,
+  strava_entries_json TEXT DEFAULT '[]',
   qty_4r INTEGER NOT NULL DEFAULT 0,
   qty_5r INTEGER NOT NULL DEFAULT 0,
   qty_magnet INTEGER NOT NULL DEFAULT 0,

@@ -3391,7 +3391,14 @@ class MingleBoothEngine {
 
     let finalBlob = null;
     if (!snapFilesOnly && canvas && canvas.width > 0) {
-      finalBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (!overrideSnap && window.MafazaMingleRunning && window.MafazaMingleRunning.enabled
+        && typeof window.MafazaMingleRunning.hasActiveSelection === 'function'
+        && window.MafazaMingleRunning.hasActiveSelection()
+        && typeof window.MafazaMingleRunning.exportCleanFinalCanvasBlob === 'function') {
+        finalBlob = await window.MafazaMingleRunning.exportCleanFinalCanvasBlob();
+      } else {
+        finalBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      }
     }
 
     const totalPhotos = snapPhotos.length;

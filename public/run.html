@@ -212,6 +212,120 @@
       background: #FFF; font-size: 12.5px; font-weight: 800; color: var(--brown); cursor: pointer;
     }
     .route-chip.active { background: var(--strava); color: #FFF; border-color: var(--strava); }
+
+    /* Dual Strava (Maks. 2 Pelari) */
+    .strava-slot-card {
+      border-radius: 14px;
+      transition: all 0.18s ease;
+    }
+    .strava-slot-card.is-duo {
+      background: #FFFBF7;
+      border: 1.5px solid var(--border);
+      padding: 12px 12px 4px;
+      margin-bottom: 10px;
+    }
+    .strava-slot-card.is-second {
+      background: #FFF7F2;
+      border: 1.5px solid rgba(252, 76, 2, 0.35);
+      padding: 12px 12px 4px;
+      margin-bottom: 10px;
+    }
+    .strava-slot-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 9px;
+    }
+    .strava-slot-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      background: #381E11;
+      color: #FFE19C;
+    }
+    .strava-slot-badge.is-second {
+      background: var(--strava);
+      color: #FFF;
+    }
+    .btn-remove-strava {
+      border: 1.5px solid #FCA5A5;
+      background: #FEF2F2;
+      color: #B91C1C;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .btn-add-strava {
+      width: 100%;
+      border: 1.5px dashed var(--strava);
+      background: #FFF6F0;
+      color: var(--strava);
+      border-radius: 13px;
+      padding: 11px 12px;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      margin-bottom: 10px;
+    }
+    .btn-add-strava small {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .sticker-preview-grid {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      align-items: start;
+    }
+    .sticker-preview-grid.dual-mode {
+      grid-template-columns: 1fr 1fr;
+      gap: 0;
+    }
+    .sticker-preview-col {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      align-items: center;
+      padding: 4px 6px;
+    }
+    .sticker-preview-grid.dual-mode .sticker-preview-col:nth-child(2) {
+      border-left: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    .sticker-preview-grid.dual-mode .prev-stat-val {
+      font-size: 19px !important;
+    }
+    .sticker-preview-grid.dual-mode .sticker-map-thumb {
+      width: 72px !important;
+      height: 72px !important;
+    }
+    .prev-runner-tag {
+      display: none;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(252, 76, 2, 0.24);
+      color: #FFD7C2;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -239,7 +353,7 @@
       <section class="card">
         <div class="section-title">
           <h2>🏃 1. Data Pelari &amp; Strava</h2>
-          <span class="pill">Stiker PNG di Foto</span>
+          <span class="pill" id="stravaCountPill">Stiker PNG di Foto</span>
         </div>
 
         <div class="grid-2">
@@ -248,7 +362,7 @@
             <input type="text" id="inpRunnerName" placeholder="Contoh: Budi" maxlength="60" autocomplete="name" required>
           </div>
           <div class="field">
-            <label for="inpBibNumber">No. BIB (Opsional)</label>
+            <label for="inpBibNumber">No. BIB (Opsional · Tampil di Stiker)</label>
             <input type="text" id="inpBibNumber" placeholder="Contoh: 1042" maxlength="20">
           </div>
         </div>
@@ -256,53 +370,127 @@
         <label class="toggle-row" for="chkUseStrava">
           <div>
             <strong style="font-size: 13.5px; color: var(--ink); display: block;">✨ Tampilkan Stiker Data Strava di Foto</strong>
-            <small style="font-size: 11.5px; color: var(--muted);">Matikan jika ingin foto tanpa tulisan jarak/pace.</small>
+            <small style="font-size: 11.5px; color: var(--muted);">Matikan jika ingin foto tanpa tulisan jarak/pace. Bisa tambah maks. 2 Strava (foto berdua).</small>
           </div>
           <input type="checkbox" id="chkUseStrava" checked>
         </label>
 
         <div id="stravaFieldsWrap">
-          <div id="routeMapPickerWrap" class="field" style="display: none;">
-            <label>🗺️ Pilih Kategori / Maps Rute Lari</label>
-            <div id="routeChips" class="route-chip-list"></div>
+          <!-- Strava 1 (Pelari Utama) -->
+          <div id="stravaEntry1Card" class="strava-slot-card">
+            <div id="stravaEntry1Head" class="strava-slot-head" style="display: none;">
+              <span class="strava-slot-badge">🏃 Strava 1 · Kamu</span>
+            </div>
+            <div id="routeMapPickerWrap" class="field" style="display: none;">
+              <label>🗺️ Pilih Kategori / Maps Rute Lari</label>
+              <div id="routeChips" class="route-chip-list"></div>
+            </div>
+
+            <div class="grid-3">
+              <div class="field">
+                <label for="inpDistance">Jarak (km)</label>
+                <input type="text" id="inpDistance" inputmode="decimal" placeholder="10.02" maxlength="12">
+              </div>
+              <div class="field">
+                <label for="inpDuration">Waktu</label>
+                <input type="text" id="inpDuration" placeholder="54:20" maxlength="12">
+              </div>
+              <div class="field">
+                <label for="inpPace">Pace (/km)</label>
+                <input type="text" id="inpPace" placeholder="Otomatis" maxlength="16">
+              </div>
+            </div>
           </div>
 
-          <div class="grid-3">
-            <div class="field">
-              <label for="inpDistance">Jarak (km)</label>
-              <input type="text" id="inpDistance" inputmode="decimal" placeholder="10.02" maxlength="12">
+          <!-- Tombol Tambah Strava ke-2 (Maksimal 2) -->
+          <button type="button" id="btnAddSecondStrava" class="btn-add-strava" onclick="window.runApp.addSecondStrava()">
+            <span>➕ Tambah Data Strava Teman (Maks. 2)</span>
+            <small>Foto berdua? Tampilkan stiker Strava masing-masing di 1 foto</small>
+          </button>
+
+          <!-- Strava 2 (Teman — Opsional, Maks. 2) -->
+          <div id="stravaEntry2Card" class="strava-slot-card is-second" style="display: none;">
+            <div class="strava-slot-head">
+              <span class="strava-slot-badge is-second">🏃‍♀️ Strava 2 · Teman</span>
+              <button type="button" id="btnRemoveSecondStrava" class="btn-remove-strava" onclick="window.runApp.removeSecondStrava()">✕ Hapus</button>
             </div>
-            <div class="field">
-              <label for="inpDuration">Waktu</label>
-              <input type="text" id="inpDuration" placeholder="54:20" maxlength="12">
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="inpRunnerName2">Nama Teman (Opsional)</label>
+                <input type="text" id="inpRunnerName2" placeholder="Contoh: Sari" maxlength="60">
+              </div>
+              <div class="field">
+                <label for="inpBibNumber2">No. BIB Teman (Opsional)</label>
+                <input type="text" id="inpBibNumber2" placeholder="Contoh: 1088" maxlength="20">
+              </div>
             </div>
-            <div class="field">
-              <label for="inpPace">Pace (/km)</label>
-              <input type="text" id="inpPace" placeholder="Otomatis" maxlength="16">
+
+            <div id="routeMapPickerWrap2" class="field" style="display: none;">
+              <label>🗺️ Kategori / Maps Rute Strava 2</label>
+              <div id="routeChips2" class="route-chip-list"></div>
+            </div>
+
+            <div class="grid-3">
+              <div class="field">
+                <label for="inpDistance2">Jarak (km)</label>
+                <input type="text" id="inpDistance2" inputmode="decimal" placeholder="5.00" maxlength="12">
+              </div>
+              <div class="field">
+                <label for="inpDuration2">Waktu</label>
+                <input type="text" id="inpDuration2" placeholder="30:00" maxlength="12">
+              </div>
+              <div class="field">
+                <label for="inpPace2">Pace (/km)</label>
+                <input type="text" id="inpPace2" placeholder="Otomatis" maxlength="16">
+              </div>
             </div>
           </div>
 
-          <div class="sticker-preview-box" id="liveStickerPreview" style="flex-direction: column; align-items: center; justify-content: center; text-align: center; background: #0A0A0A; padding: 18px 16px; gap: 10px; position: relative;">
+          <div class="sticker-preview-box" id="liveStickerPreview" style="flex-direction: column; align-items: center; justify-content: center; text-align: center; background: #0A0A0A; padding: 18px 14px; gap: 10px; position: relative;">
             <div style="display: flex; gap: 6px; margin-bottom: 2px;">
               <button type="button" id="btnRunPrevLangEn" onclick="window.runApp.setPreviewLang('en')" style="border:1.5px solid #FC4C02; background:#FC4C02; color:#FFF; border-radius:999px; padding:3px 10px; font-size:11px; font-weight:800; cursor:pointer;">🇬🇧 Inggris</button>
               <button type="button" id="btnRunPrevLangId" onclick="window.runApp.setPreviewLang('id')" style="border:1.5px solid rgba(255,255,255,0.3); background:transparent; color:rgba(255,255,255,0.85); border-radius:999px; padding:3px 10px; font-size:11px; font-weight:800; cursor:pointer;">🇮🇩 Indonesia</button>
             </div>
-            <div style="display: flex; flex-direction: column; gap: 10px; align-items: center;">
-              <div>
-                <small id="prevLblDist" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Distance</small>
-                <strong id="prevDist" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">5.04 km</strong>
+            <div id="liveStickerPreviewGrid" class="sticker-preview-grid">
+              <div class="sticker-preview-col" id="prevStickerCol1">
+                <span id="prevName1" class="prev-runner-tag">Strava 1</span>
+                <div>
+                  <small id="prevLblDist" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Distance</small>
+                  <strong id="prevDist" class="prev-stat-val" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">5.04 km</strong>
+                </div>
+                <div>
+                  <small id="prevLblPace" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Pace</small>
+                  <strong id="prevPace" class="prev-stat-val" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">6:18 /km</strong>
+                </div>
+                <div>
+                  <small id="prevLblDur" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Time</small>
+                  <strong id="prevDur" class="prev-stat-val" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">31m 44s</strong>
+                </div>
+                <img id="prevMapImg" class="sticker-map-thumb" style="display: none; width: 96px; height: 96px; margin-top: 2px;" alt="Rute">
+                <div id="prevBib" style="display: none; font-size: 13px; font-weight: 800; letter-spacing: 1px; color: #FFFFFF; margin-top: 2px;">BIB 1042</div>
+                <div style="font-size: 13px; font-weight: 900; letter-spacing: 2.5px; color: #FFFFFF; margin-top: 2px;">STRAVA</div>
               </div>
-              <div>
-                <small id="prevLblPace" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Pace</small>
-                <strong id="prevPace" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">6:18 /km</strong>
-              </div>
-              <div>
-                <small id="prevLblDur" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Time</small>
-                <strong id="prevDur" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">31m 44s</strong>
+
+              <div class="sticker-preview-col" id="prevStickerCol2" style="display: none;">
+                <span id="prevName2" class="prev-runner-tag">Strava 2</span>
+                <div>
+                  <small id="prevLblDist2" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Distance</small>
+                  <strong id="prevDist2" class="prev-stat-val" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">5.00 km</strong>
+                </div>
+                <div>
+                  <small id="prevLblPace2" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Pace</small>
+                  <strong id="prevPace2" class="prev-stat-val" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">6:00 /km</strong>
+                </div>
+                <div>
+                  <small id="prevLblDur2" style="display: block; font-size: 11.5px; color: rgba(255,255,255,0.88); font-weight: 700;">Time</small>
+                  <strong id="prevDur2" class="prev-stat-val" style="font-size: 24px; color: #FFFFFF; font-weight: 800; line-height: 1.15;">30m 00s</strong>
+                </div>
+                <img id="prevMapImg2" class="sticker-map-thumb" style="display: none; width: 96px; height: 96px; margin-top: 2px;" alt="Rute 2">
+                <div id="prevBib2" style="display: none; font-size: 13px; font-weight: 800; letter-spacing: 1px; color: #FFFFFF; margin-top: 2px;">BIB 1088</div>
+                <div style="font-size: 13px; font-weight: 900; letter-spacing: 2.5px; color: #FFFFFF; margin-top: 2px;">STRAVA</div>
               </div>
             </div>
-            <img id="prevMapImg" class="sticker-map-thumb" style="display: none; width: 96px; height: 96px; margin-top: 4px;" alt="Rute">
-            <div style="font-size: 13px; font-weight: 900; letter-spacing: 2.5px; color: #FFFFFF; margin-top: 2px;">STRAVA</div>
           </div>
         </div>
       </section>
@@ -464,7 +652,7 @@
   </div>
 
   <script src="/js/notify.js?v=run-v1.0"></script>
-  <script src="/js/strava-stickers.js?v=run-v1.3"></script>
-  <script src="/js/run.js?v=run-v1.3"></script>
+  <script src="/js/strava-stickers.js?v=run-v1.4"></script>
+  <script src="/js/run.js?v=run-v1.4"></script>
 </body>
 </html>

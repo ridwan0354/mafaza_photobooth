@@ -729,7 +729,13 @@
                 </div>
                 <div style="font-size:12.5px;color:var(--caramel-brown);font-weight:700;margin-top:4px;">
                   Paket: ${esc(pkgParts.join(' · ') || '-')} • Total: <strong>${formatRp(o.totalAmount)}</strong>
-                  ${o.strava && o.strava.enabled && o.strava.distanceKm ? ` • 🏃 ${esc(o.strava.distanceKm)} km / ${esc(o.strava.duration || '-')} / ${esc(o.strava.pace || '-')}` : ''}
+                  ${(() => {
+                    const list = (Array.isArray(o.stravaEntries) && o.stravaEntries.length > 0)
+                      ? o.stravaEntries.slice(0, 2).filter(e => e && (e.distanceKm || e.duration))
+                      : ((o.strava && o.strava.enabled && o.strava.distanceKm) ? [o.strava] : []);
+                    if (list.length === 0) return '';
+                    return list.map((e, idx) => ` • 🏃${list.length >= 2 ? ` #${idx + 1}${e.runnerName ? ` (${esc(e.runnerName)})` : ''}` : ''} ${esc(e.distanceKm || '-')} km / ${esc(e.duration || '-')} / ${esc(e.pace || '-')}`).join('');
+                  })()}
                 </div>
               </div>
               <div>

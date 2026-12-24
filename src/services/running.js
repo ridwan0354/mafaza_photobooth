@@ -261,6 +261,138 @@ export function computePaceString(distanceKmRaw, durationRaw) {
   return `${mins}:${String(secs).padStart(2, '0')} /km`;
 }
 
+export const MAX_STRAVA_ENTRIES = 2;
+
+function normalizeSingleStravaEntry(raw = {}, runCfg = null, defaults = {}) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const runnerName = sanitizeShortText(src.runnerName ?? src.runner_name ?? defaults.runnerName ?? '', 60);
+  const bibNumber = sanitizeShortText(src.bibNumber ?? src.bib_number ?? defaults.bibNumber ?? '', 24);
+  const distanceKm = sanitizeShortText(src.distanceKm ?? src.stravaDistanceKm ?? src.strava_distance_km ?? '', 20).replace(',', '.');
+  const duration = sanitizeShortText(src.duration ?? src.stravaDuration ?? src.strava_duration ?? '', 20);
+  let pace = sanitizeShortText(src.pace ?? src.stravaPace ?? src.strava_pace ?? '', 24);
+  if (!pace && distanceKm && duration) {
+    pace = computePaceString(distanceKm, duration);
+  }
+
+  let routeCategory = sanitizeShortText(src.routeCategory ?? src.route_category ?? '', 40);
+  let routeMapUrl = sanitizeUploadUrl(src.routeMapUrl ?? src.route_map_url ?? '');
+  const maps = (runCfg && Array.isArray(runCfg.routeMaps)) ? runCfg.routeMaps : [];
+  if (!routeMapUrl && maps.length > 0) {
+    const matched = routeCategory
+      ? maps.find(m => m.id === routeCategory || m.label.toLowerCase() === routeCategory.toLowerCase())
+      : (defaults.allowDefaultRouteMap ? maps[0] : null);
+    if (matched) {
+      routeCategory = matched.label;
+      routeMapUrl = matched.imageUrl;
+    }
+  }
+
+  return {
+    runnerName,
+    bibNumber,
+    routeCategory,
+    routeMapUrl,
+    distanceKm,
+    duration,
+    pace
+  };
+}
+
+function hasStravaEntryContent(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  return Boolean(entry.distanceKm || entry.duration || entry.pace || entry.routeMapUrl || entry.runnerName || entry.bibNumber);
+}
+
+export function normalizeStravaEntriesFromPayload(payload = {}, runCfg = null, primaryRunnerName = '', primaryBibNumber = '', options = {}) {
+  const stravaEnabled = payload.stravaEnabled !== false && payload.stravaEnabled !== 'false' && payload.stravaEnabled !== 0;
+  if (!stravaEnabled) {
+    return { stravaEnabled: false, entries: [] };
+  }
+
+  const allowDefaultRouteMap = options.allowDefaultRouteMap !== false;
+  const rawList = Array.isArray(payload.stravaEntries)
+    ? payload.stravaEntries
+    : (Array.isArray(payload.strava_entries) ? payload.strava_entries : null);
+
+  let entries = [];
+  if (rawList && rawList.length > 0) {
+    entries = rawList
+      .slice(0, MAX_STRAVA_ENTRIES)
+      .map((item, idx) => normalizeSingleStravaEntry(item, runCfg, {
+        runnerName: idx === 0 ? primaryRunnerName : '',
+        bibNumber: idx === 0 ? primaryBibNumber : '',
+        allowDefaultRouteMap: idx === 0 ? allowDefaultRouteMap : false
+      }))
+      .filter((entry, idx) => idx === 0 || hasStravaEntryContent(entry));
+  } else {
+    const first = normalizeSingleStravaEntry({
+      runnerName: primaryRunnerName,
+      bibNumber: primaryBibNumber,
+      routeCategory: payload.routeCategory ?? payload.route_category ?? '',
+      routeMapUrl: payload.routeMapUrl ?? payload.route_map_url ?? '',
+      distanceKm: payload.stravaDistanceKm ?? payload.distanceKm ?? '',
+      duration: payload.stravaDuration ?? payload.duration ?? '',
+      pace: payload.stravaPace ?? payload.pace ?? ''
+    }, runCfg, {
+      runnerName: primaryRunnerName,
+      bibNumber: primaryBibNumber,
+      allowDefaultRouteMap
+    });
+    if (!options.requireContent || hasStravaEntryContent({ ...first, runnerName: '', bibNumber: '' })) {
+      entries = [first];
+    }
+  }
+
+  const effectiveEnabled = options.requireContent
+    ? entries.some(e => Boolean(e.distanceKm || e.duration || e.pace || e.routeMapUrl))
+    : true;
+
+  return {
+    stravaEnabled: effectiveEnabled,
+    entries: effectiveEnabled ? entries : []
+  };
+}
+
+export function parseStoredStravaEntries(row) {
+  if (!row || !row.strava_enabled) return [];
+  let parsed = [];
+  if (row.strava_entries_json) {
+    try {
+      const raw = JSON.parse(row.strava_entries_json);
+      if (Array.isArray(raw)) parsed = raw;
+    } catch (e) {}
+  }
+
+  if (parsed.length > 0) {
+    return parsed.slice(0, MAX_STRAVA_ENTRIES).map((item, idx) => {
+      const dist = sanitizeShortText(item?.distanceKm ?? '', 20).replace(',', '.');
+      const dur = sanitizeShortText(item?.duration ?? '', 20);
+      const pace = sanitizeShortText(item?.pace ?? '', 24) || (dist && dur ? computePaceString(dist, dur) : '');
+      return {
+        enabled: true,
+        runnerName: sanitizeShortText(item?.runnerName || (idx === 0 ? (row.runner_name || '') : ''), 60),
+        bibNumber: sanitizeShortText(item?.bibNumber || (idx === 0 ? (row.bib_number || '') : ''), 24),
+        routeCategory: sanitizeShortText(item?.routeCategory || (idx === 0 ? (row.route_category || '') : ''), 40),
+        routeMapUrl: sanitizeUploadUrl(item?.routeMapUrl || (idx === 0 ? (row.route_map_url || '') : '')),
+        distanceKm: dist,
+        duration: dur,
+        pace
+      };
+    });
+  }
+
+  return [{
+    enabled: true,
+    runnerName: row.runner_name || '',
+    bibNumber: row.bib_number || '',
+    routeCategory: row.route_category || '',
+    routeMapUrl: row.route_map_url || '',
+    distanceKm: row.strava_distance_km || '',
+    duration: row.strava_duration || '',
+    pace: row.strava_pace || ''
+  }];
+}
+
 export function calculateOrderPricing(runCfg, input = {}) {
   const qty4R = clampInt(input.qty4R ?? input.qty_4r ?? 0, 0, 50, 0);
   const qty5R = clampInt(input.qty5R ?? input.qty_5r ?? 0, 0, 50, 0);
@@ -398,6 +530,16 @@ function attachOrderDetails(row, runCfg = null) {
   const token = pass ? pass.token_plain : null;
   const galleryUrl = token ? `/gallery/g/${token}` : null;
   const stationId = row.printer_station || (formattedItems[0]?.printerStation || '');
+  const stravaEntries = parseStoredStravaEntries(row);
+  const primaryStrava = stravaEntries[0] || {
+    distanceKm: row.strava_distance_km || '',
+    duration: row.strava_duration || '',
+    pace: row.strava_pace || '',
+    routeCategory: row.route_category || '',
+    routeMapUrl: row.route_map_url || '',
+    runnerName: row.runner_name || '',
+    bibNumber: row.bib_number || ''
+  };
 
   return {
     id: row.id,
@@ -411,18 +553,19 @@ function attachOrderDetails(row, runCfg = null) {
     source: row.source || 'qr_self',
     runnerName: row.runner_name || '',
     bibNumber: row.bib_number || '',
-    routeCategory: row.route_category || '',
-    routeMapUrl: row.route_map_url || '',
+    routeCategory: row.route_category || primaryStrava.routeCategory || '',
+    routeMapUrl: row.route_map_url || primaryStrava.routeMapUrl || '',
     strava: {
       enabled: Boolean(row.strava_enabled),
-      distanceKm: row.strava_distance_km || '',
-      duration: row.strava_duration || '',
-      pace: row.strava_pace || '',
-      routeCategory: row.route_category || '',
-      routeMapUrl: row.route_map_url || '',
-      runnerName: row.runner_name || '',
-      bibNumber: row.bib_number || ''
+      distanceKm: primaryStrava.distanceKm || '',
+      duration: primaryStrava.duration || '',
+      pace: primaryStrava.pace || '',
+      routeCategory: primaryStrava.routeCategory || '',
+      routeMapUrl: primaryStrava.routeMapUrl || '',
+      runnerName: primaryStrava.runnerName || row.runner_name || '',
+      bibNumber: primaryStrava.bibNumber || row.bib_number || ''
     },
+    stravaEntries,
     qty4R,
     qty5R,
     totalPrints,
@@ -560,26 +703,25 @@ export function createRunnerOrder(eventIdOrNull, payload = {}, baseUrl = '') {
   const pricing = calculateOrderPricing(runCfg, payload);
   const runnerName = sanitizeShortText(payload.runnerName || payload.runner_name || '', 60);
   const bibNumber = sanitizeShortText(payload.bibNumber || payload.bib_number || '', 24);
-  const stravaEnabled = payload.stravaEnabled !== false && payload.stravaEnabled !== 'false' && payload.stravaEnabled !== 0;
-
-  let routeCategory = sanitizeShortText(payload.routeCategory || payload.route_category || '', 40);
-  let routeMapUrl = sanitizeUploadUrl(payload.routeMapUrl || payload.route_map_url || '');
-  if (!routeMapUrl && runCfg.routeMaps.length > 0) {
-    const matched = routeCategory
-      ? runCfg.routeMaps.find(m => m.id === routeCategory || m.label.toLowerCase() === routeCategory.toLowerCase())
-      : runCfg.routeMaps[0];
-    if (matched) {
-      routeCategory = matched.label;
-      routeMapUrl = matched.imageUrl;
-    }
-  }
-
-  const distanceKm = sanitizeShortText(payload.stravaDistanceKm ?? payload.distanceKm ?? '', 20).replace(',', '.');
-  const duration = sanitizeShortText(payload.stravaDuration ?? payload.duration ?? '', 20);
-  let pace = sanitizeShortText(payload.stravaPace ?? payload.pace ?? '', 24);
-  if (!pace && distanceKm && duration) {
-    pace = computePaceString(distanceKm, duration);
-  }
+  const normalizedStrava = normalizeStravaEntriesFromPayload(payload, runCfg, runnerName, bibNumber, {
+    allowDefaultRouteMap: true,
+    requireContent: false
+  });
+  const stravaEnabled = normalizedStrava.stravaEnabled;
+  const stravaEntries = normalizedStrava.entries;
+  const primaryStrava = stravaEntries[0] || {
+    routeCategory: '',
+    routeMapUrl: '',
+    distanceKm: '',
+    duration: '',
+    pace: ''
+  };
+  const routeCategory = primaryStrava.routeCategory;
+  const routeMapUrl = primaryStrava.routeMapUrl;
+  const distanceKm = primaryStrava.distanceKm;
+  const duration = primaryStrava.duration;
+  const pace = primaryStrava.pace;
+  const stravaEntriesJson = JSON.stringify(stravaEntries);
   const paymentMethod = normalizePaymentMethod(payload.paymentMethod || 'QRIS');
   const notes = sanitizeShortText(payload.notes || '', 200);
   const orderId = 'rord_' + crypto.randomBytes(8).toString('hex');
@@ -593,15 +735,15 @@ export function createRunnerOrder(eventIdOrNull, payload = {}, baseUrl = '') {
       INSERT INTO running_orders (
         id, tenant_id, event_id, order_number, order_code, guest_pass_id, source,
         runner_name, bib_number, route_category, route_map_url,
-        strava_distance_km, strava_duration, strava_pace, strava_enabled,
+        strava_distance_km, strava_duration, strava_pace, strava_enabled, strava_entries_json,
         qty_4r, qty_5r, qty_magnet, include_softcopy,
         unit_price_4r, unit_price_5r, unit_price_magnet, unit_price_softcopy, total_amount,
         payment_method, payment_status, payment_location, pickup_status, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, 'qr_self', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', 'field', 'waiting_payment', ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, 'qr_self', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', 'field', 'waiting_payment', ?)
     `).run(
       orderId, ev.tenant_id, ev.id, orderNumber, orderCode, pass.id,
       runnerName, bibNumber, routeCategory, routeMapUrl,
-      distanceKm, duration, pace, stravaEnabled ? 1 : 0,
+      distanceKm, duration, pace, stravaEnabled ? 1 : 0, stravaEntriesJson,
       pricing.qty4R, pricing.qty5R, pricing.qtyMagnet, pricing.includeSoftcopy ? 1 : 0,
       pricing.unitPrice4R, pricing.unitPrice5R, pricing.unitPriceMagnet, pricing.unitPriceSoftcopy, pricing.totalAmount,
       paymentMethod, notes
@@ -933,13 +1075,28 @@ export function createWalkinOrderFromMingle(eventId, payload = {}, baseUrl = '')
   const pricing = calculateOrderPricing(runCfg, { qty4R, qty5R, qtyMagnet, includeSoftcopy });
   const runnerName = sanitizeShortText(payload.runnerName || '', 60);
   const bibNumber = sanitizeShortText(payload.bibNumber || '', 24);
-  const routeCategory = sanitizeShortText(payload.routeCategory || '', 40);
-  const routeMapUrl = sanitizeUploadUrl(payload.routeMapUrl || '');
-  const distanceKm = sanitizeShortText(payload.stravaDistanceKm || '', 20).replace(',', '.');
-  const duration = sanitizeShortText(payload.stravaDuration || '', 20);
-  let pace = sanitizeShortText(payload.stravaPace || '', 24);
-  if (!pace && distanceKm && duration) pace = computePaceString(distanceKm, duration);
-  const stravaEnabled = Boolean(payload.stravaEnabled && (distanceKm || duration || pace || routeMapUrl));
+  const normalizedStrava = normalizeStravaEntriesFromPayload(
+    { ...payload, stravaEnabled: Boolean(payload.stravaEnabled) },
+    runCfg,
+    runnerName,
+    bibNumber,
+    { allowDefaultRouteMap: false, requireContent: true }
+  );
+  const stravaEnabled = normalizedStrava.stravaEnabled;
+  const stravaEntries = normalizedStrava.entries;
+  const primaryStrava = stravaEntries[0] || {
+    routeCategory: '',
+    routeMapUrl: '',
+    distanceKm: '',
+    duration: '',
+    pace: ''
+  };
+  const routeCategory = primaryStrava.routeCategory;
+  const routeMapUrl = primaryStrava.routeMapUrl;
+  const distanceKm = primaryStrava.distanceKm;
+  const duration = primaryStrava.duration;
+  const pace = primaryStrava.pace;
+  const stravaEntriesJson = JSON.stringify(stravaEntries);
   const printerStation = printService.normalizePrinterStation(payload.printerStation || payload.station || '');
   const actorName = sanitizeShortText(payload.actorName || 'Kru Mingle', 60) || 'Kru Mingle';
 
@@ -978,17 +1135,17 @@ export function createWalkinOrderFromMingle(eventId, payload = {}, baseUrl = '')
       INSERT INTO running_orders (
         id, tenant_id, event_id, order_number, order_code, guest_pass_id, source,
         runner_name, bib_number, route_category, route_map_url,
-        strava_distance_km, strava_duration, strava_pace, strava_enabled,
+        strava_distance_km, strava_duration, strava_pace, strava_enabled, strava_entries_json,
         qty_4r, qty_5r, qty_magnet, include_softcopy,
         unit_price_4r, unit_price_5r, unit_price_magnet, unit_price_softcopy, total_amount,
         payment_method, payment_status, payment_location, paid_at, paid_by,
         printer_station, pickup_status, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       orderId, ev.tenant_id, ev.id, orderNumber, orderCode, guestPassId,
       isPaidNow ? 'mingle_walkin' : 'booth_walkin',
       runnerName, bibNumber, routeCategory, routeMapUrl,
-      distanceKm, duration, pace, stravaEnabled ? 1 : 0,
+      distanceKm, duration, pace, stravaEnabled ? 1 : 0, stravaEntriesJson,
       pricing.qty4R, pricing.qty5R, pricing.qtyMagnet, pricing.includeSoftcopy ? 1 : 0,
       pricing.unitPrice4R, pricing.unitPrice5R, pricing.unitPriceMagnet, pricing.unitPriceSoftcopy, pricing.totalAmount,
       paymentMethod,
