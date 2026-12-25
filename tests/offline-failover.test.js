@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import http from 'node:http';
 import express from 'express';
 
-import { initDatabase } from '../src/db/database.js';
+import { initDatabase, db } from '../src/db/database.js';
 import { apiRouter } from '../src/routes/api.js';
 
 function createMockIdb(storedRecords = new Map(), cacheRecords = new Map()) {
@@ -589,4 +589,79 @@ test('Print Agent, Android Kiosk, and iOS Kiosk include offline & server-down re
   assert.match(iosSrc, /didFailProvisionalNavigation/);
   assert.match(iosSrc, /returnCacheDataElseLoad/);
   assert.doesNotMatch(iosSrc, /reloadIgnoringLocalCacheData/);
+});
+
+test('Mingle weak-WiFi anti-loss: Write-Ahead IndexedDB save before upload, Refresh triggers sync, wake-up listeners & idempotent localSessionId', async () => {
+  const mingleSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/mingle.js'), 'utf8');
+  const offlineSrc = fs.readFileSync(path.join(process.cwd(), 'public/js/offline-store.js'), 'utf8');
+  const notifySrc = fs.readFileSync(path.join(process.cwd(), 'public/js/notify.js'), 'utf8');
+
+  // 1. Write-ahead save MUST run in _runIssuePassCreateAndSync BEFORE /api/guest-passes/issue & /api/kiosk/sessions
+  const syncFnStart = mingleSrc.indexOf('async _runIssuePassCreateAndSync()');
+  assert.ok(syncFnStart > 0, '_runIssuePassCreateAndSync must exist');
+  const syncFnBody = mingleSrc.slice(syncFnStart);
+  const idxWriteAhead = syncFnBody.indexOf('WRITE-AHEAD SAFETY SAVE');
+  const idxGuestPass = syncFnBody.indexOf('/api/guest-passes/issue');
+  const idxSessionCreate = syncFnBody.indexOf("'/api/kiosk/sessions'");
+  assert.ok(idxWriteAhead > 0, 'mingle.js must perform write-ahead save');
+  assert.ok(idxWriteAhead < idxGuestPass, 'Write-ahead save must happen BEFORE guest-passes network call');
+  assert.ok(idxWriteAhead < idxSessionCreate, 'Write-ahead save must happen BEFORE session create network call');
+
+  // 2. fetchWithTimeout recovery must allow triggerSync: true (never suppress recovery sync!)
+  assert.match(mingleSrc, /reportServerHealthy\(\{\s*silent:\s*true,\s*triggerSync:\s*true\s*\}\)/);
+
+  // 3. refreshAll() must check server health, release stale holds & run syncAllPending({ manual: true })
+  const refreshMatch = mingleSrc.match(/async refreshAll\(\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(refreshMatch, 'refreshAll method must exist');
+  assert.match(refreshMatch[0], /releaseStaleWriteAheadHolds/);
+  assert.match(refreshMatch[0], /checkServerHealth/);
+  assert.match(refreshMatch[0], /syncAllPending\(null,\s*\{\s*manual:\s*true\s*\}\)/);
+
+  // 4. offline-store.js must support holdSyncUntil, releaseStaleWriteAheadHolds, printerStation & visibility/focus wake-up sync
+  assert.match(offlineSrc, /releaseStaleWriteAheadHolds/);
+  assert.match(offlineSrc, /holdSyncUntil/);
+  assert.match(offlineSrc, /printerStation/);
+  assert.match(offlineSrc, /visibilitychange/);
+
+  // 5. notify.js Hard Refresh must await _writeAheadSavePromise before reload
+  assert.match(notifySrc, /_writeAheadSavePromise/);
+
+  // 6. Backend POST /api/kiosk/sessions deduplicates cleanly by localSessionId
+  const app = express();
+  app.use((req, res, next) => { req.cookies = {}; next(); });
+  app.use(express.json());
+  app.use('/api', apiRouter);
+  const srv = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const uniqueLocalId = `sess_mgl_test_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  let createdSessionId = null;
+
+  try {
+    const tenantId = 'tenant_studiokeren_01';
+    const evRow = db.prepare('SELECT id FROM events WHERE tenant_id = ? LIMIT 1').get(tenantId);
+    assert.ok(evRow && evRow.id, 'Need at least 1 event in DB');
+
+    const body = JSON.stringify({
+      tenantId,
+      eventId: evRow.id,
+      mode: 'multi',
+      localSessionId: uniqueLocalId
+    });
+    const r1 = await fetch(`${baseUrl}/api/kiosk/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    assert.equal(r1.status, 200);
+    const d1 = await r1.json();
+    createdSessionId = d1.sessionId;
+    assert.ok(createdSessionId);
+
+    const r2 = await fetch(`${baseUrl}/api/kiosk/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    assert.equal(r2.status, 200);
+    const d2 = await r2.json();
+    assert.equal(d2.sessionId, createdSessionId, 'Repeated POST /api/kiosk/sessions with same localSessionId must return same sessionId without creating duplicates');
+    assert.equal(d2.deduplicated, true);
+  } finally {
+    srv.close();
+    if (createdSessionId) {
+      db.prepare('DELETE FROM photo_sessions WHERE id = ?').run(createdSessionId);
+    }
+  }
 });

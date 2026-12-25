@@ -1500,17 +1500,24 @@ function resolveValidDeviceId(deviceId) {
 // Start a photo session on kiosk
 apiRouter.post('/kiosk/sessions', (req, res) => {
   try {
-    const { tenantId, eventId, deviceId, guestPassId, mode, templateId } = req.body;
+    const { tenantId, eventId, deviceId, guestPassId, mode, templateId, localSessionId } = req.body;
+    const cleanLocalId = localSessionId ? String(localSessionId).trim() : null;
+    if (cleanLocalId) {
+      const existing = db.prepare('SELECT id, status FROM photo_sessions WHERE local_session_id = ? LIMIT 1').get(cleanLocalId);
+      if (existing) {
+        return res.json({ sessionId: existing.id, localSessionId: cleanLocalId, status: existing.status || 'capturing', deduplicated: true });
+      }
+    }
     const sessionId = 'sess_' + crypto.randomBytes(8).toString('hex');
     const nowIso = new Date().toISOString();
     const safeDeviceId = resolveValidDeviceId(deviceId);
 
     db.prepare(`
-      INSERT INTO photo_sessions (id, tenant_id, event_id, device_id, guest_pass_id, mode, status, started_at, template_id)
-      VALUES (?, ?, ?, ?, ?, ?, 'capturing', ?, ?)
-    `).run(sessionId, tenantId, eventId, safeDeviceId, guestPassId || null, mode || 'single', nowIso, templateId || null);
+      INSERT INTO photo_sessions (id, tenant_id, event_id, device_id, guest_pass_id, mode, status, started_at, template_id, local_session_id)
+      VALUES (?, ?, ?, ?, ?, ?, 'capturing', ?, ?, ?)
+    `).run(sessionId, tenantId, eventId, safeDeviceId, guestPassId || null, mode || 'single', nowIso, templateId || null, cleanLocalId);
 
-    res.json({ sessionId, status: 'capturing' });
+    res.json({ sessionId, localSessionId: cleanLocalId, status: 'capturing' });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -2524,7 +2531,8 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
     const normalizedPaperSize = upPaper === '5R' ? '5x7' : (upPaper === '4R' ? '4x6' : rawPaper);
     const copies = Math.max(1, Math.min(20, parseInt((req.body && req.body.copies) || '1', 10) || 1));
     const paperConfirmed = req.body && (req.body.paperConfirmed === true || req.body.paperConfirmed === 'true' || req.body.paperConfirmed === '1');
-    const printMode = (req.body && String(req.body.printMode || '').toLowerCase() === 'local') ? 'local' : 'server';
+    const rawPrintMode = String((req.body && req.body.printMode) || 'server').toLowerCase();
+    const printMode = rawPrintMode === 'local' ? 'local' : (rawPrintMode === 'save' ? 'save' : 'server');
     const baseUrl = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
 
     // Pastikan sesi memiliki guest_pass_id jika template memakai QR
@@ -2543,6 +2551,21 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
           guestToken = autoPass.token_plain;
         }
       } catch (e) {}
+    }
+
+    if (printMode === 'save') {
+      return res.json({
+        success: true,
+        mode: 'save',
+        message: 'Frame baru berhasil disimpan ke Menu Foto!',
+        assetId: customAssetId,
+        sessionId,
+        finalImageUrl: finalUrl,
+        thumbUrl: buildThumbUrl(finalUrl),
+        guestToken,
+        templateId: resolvedTpl ? resolvedTpl.id : null,
+        templateName: resolvedTpl ? resolvedTpl.name : null
+      });
     }
 
     const extraPrintOpts = {
@@ -2608,6 +2631,251 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
     });
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+// Upload Manual 1 Sesi Foto (jaga-jaga jika foto gagal masuk dari kamera/Kiosk/Mingle)
+// Client mengompres gambar terlebih dahulu sebelum upload; server juga menjaga keamanan & thumbnail.
+apiRouter.post('/photos/manual-session', authMiddleware(), upload.fields([
+  { name: 'finalImage', maxCount: 1 },
+  { name: 'captures', maxCount: 30 }
+]), (req, res) => {
+  const uploadedPathsToCleanup = [];
+  const collectUploadedFiles = () => {
+    const all = [];
+    if (req.files && Array.isArray(req.files.finalImage)) all.push(...req.files.finalImage);
+    if (req.files && Array.isArray(req.files.captures)) all.push(...req.files.captures);
+    return all;
+  };
+  const cleanupOnError = () => {
+    for (const f of collectUploadedFiles()) {
+      try { if (f && f.path && fs.existsSync(f.path)) fs.unlinkSync(f.path); } catch (_) {}
+    }
+    for (const p of uploadedPathsToCleanup) {
+      try { if (p && fs.existsSync(p)) fs.unlinkSync(p); } catch (_) {}
+    }
+  };
+
+  try {
+    const tenantId = req.user.tenantId;
+    const scopedEventId = getScopedEventId(req);
+    const requestedEventId = req.body && req.body.eventId ? String(req.body.eventId).trim() : '';
+    const eventId = scopedEventId || requestedEventId;
+
+    if (!eventId) {
+      cleanupOnError();
+      return res.status(400).json({ error: 'Pilih Event tujuan terlebih dahulu.' });
+    }
+    if (scopedEventId && requestedEventId && requestedEventId !== scopedEventId) {
+      cleanupOnError();
+      return res.status(403).json({ error: 'Akses ditolak: Anda hanya dapat mengunggah ke event yang ditugaskan.' });
+    }
+
+    const eventRow = db.prepare('SELECT id, name, timezone FROM events WHERE id = ? AND tenant_id = ?').get(eventId, tenantId);
+    if (!eventRow) {
+      cleanupOnError();
+      return res.status(404).json({ error: 'Event tujuan tidak ditemukan.' });
+    }
+
+    const captureFiles = (req.files && Array.isArray(req.files.captures)) ? req.files.captures : [];
+    const finalFile = (req.files && Array.isArray(req.files.finalImage) && req.files.finalImage[0]) ? req.files.finalImage[0] : null;
+    if (captureFiles.length === 0 && !finalFile) {
+      cleanupOnError();
+      return res.status(400).json({ error: 'Pilih minimal 1 gambar untuk diunggah sebagai 1 sesi.' });
+    }
+
+    const requestedTemplateId = req.body && req.body.templateId ? String(req.body.templateId).trim() : '';
+    const resolvedTpl = requestedTemplateId ? templateService.getTemplateById(requestedTemplateId, tenantId) : null;
+
+    const rawMode = String((req.body && req.body.mode) || '').trim().toLowerCase();
+    let sessionMode = 'single';
+    if (resolvedTpl && resolvedTpl.orientation) {
+      sessionMode = resolvedTpl.orientation === 'strip'
+        ? 'strip'
+        : (resolvedTpl.orientation === 'landscape' ? 'landscape' : 'portrait');
+    } else if (['strip', 'landscape', 'portrait', 'single'].includes(rawMode)) {
+      sessionMode = rawMode;
+    }
+
+    const createGuestQr = !req.body || req.body.createGuestQr !== 'false';
+    let guestPass = null;
+    if (createGuestQr) {
+      try {
+        guestPass = qrService.createGuestPassRecordSync(tenantId, eventId, 'manual_upload');
+      } catch (e) {
+        console.warn('Manual upload guest pass warning:', e.message);
+      }
+    }
+
+    const sessionId = 'sess_manual_' + crypto.randomBytes(6).toString('hex');
+    const nowIso = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO photo_sessions (id, tenant_id, event_id, device_id, guest_pass_id, mode, status, started_at, ended_at, template_id, local_session_id)
+      VALUES (?, ?, ?, NULL, ?, ?, 'completed', ?, ?, ?, ?)
+    `).run(
+      sessionId,
+      tenantId,
+      eventId,
+      guestPass ? guestPass.id : null,
+      sessionMode,
+      nowIso,
+      nowIso,
+      resolvedTpl ? resolvedTpl.id : null,
+      sessionId
+    );
+
+    let totalBytes = 0;
+    const savedPoses = [];
+    let firstCaptureDiskPath = null;
+
+    // 1. Simpan seluruh foto pose mentah (raw_capture) agar bisa ganti-ganti frame kapan saja di Galeri Khusus
+    captureFiles.forEach((file, idx) => {
+      const opt = optimizePhotoFile(file.path, { quality: 86, maxDimension: 1920 });
+      const actualPath = (opt && opt.path) ? opt.path : file.path;
+      const actualName = path.basename(actualPath);
+      const actualSize = (opt && Number.isFinite(opt.size)) ? opt.size : file.size;
+      const rawUrl = `/uploads/${actualName}`;
+      if (idx === 0) firstCaptureDiskPath = actualPath;
+      totalBytes += actualSize;
+
+      const rawAssetId = 'asset_raw_' + crypto.randomBytes(8).toString('hex');
+      const variant = `pose_${idx + 1}`;
+      db.prepare(`
+        INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+        VALUES (?, ?, ?, ?, 'raw_capture', ?, ?, ?, 'ready')
+      `).run(rawAssetId, tenantId, eventId, sessionId, variant, rawUrl, actualSize);
+      scheduleUploadThumbnailPrewarm(actualName);
+
+      savedPoses.push({
+        assetId: rawAssetId,
+        variant,
+        poseNumber: idx + 1,
+        filePath: rawUrl,
+        thumbUrl: buildThumbUrl(rawUrl),
+        sizeBytes: actualSize
+      });
+    });
+
+    // 2. Simpan foto akhir (final_photo) agar langsung muncul di Menu Foto & siap cetak
+    let finalDiskPath = null;
+    let finalFileName = null;
+    let finalFileSize = 0;
+
+    if (finalFile) {
+      const opt = optimizePhotoFile(finalFile.path, { quality: 88, maxDimension: 1920 });
+      finalDiskPath = (opt && opt.path) ? opt.path : finalFile.path;
+      finalFileName = path.basename(finalDiskPath);
+      finalFileSize = (opt && Number.isFinite(opt.size)) ? opt.size : finalFile.size;
+      totalBytes += finalFileSize;
+    } else if (firstCaptureDiskPath && fs.existsSync(firstCaptureDiskPath)) {
+      // Salin ke file tersendiri agar mengganti frame di masa depan tidak menghapus raw_capture pose_1
+      const ext = path.extname(firstCaptureDiskPath) || '.jpg';
+      finalFileName = `${Date.now()}_manual_final_${crypto.randomBytes(4).toString('hex')}${ext}`;
+      finalDiskPath = path.join(uploadDir, finalFileName);
+      fs.copyFileSync(firstCaptureDiskPath, finalDiskPath);
+      uploadedPathsToCleanup.push(finalDiskPath);
+      finalFileSize = fs.statSync(finalDiskPath).size;
+    }
+
+    // Jika hanya finalFile yang dikirim tanpa captures, gandakan juga sebagai raw_capture pose_1 agar bisa diganti frame
+    if (savedPoses.length === 0 && finalDiskPath && fs.existsSync(finalDiskPath)) {
+      const ext = path.extname(finalDiskPath) || '.jpg';
+      const rawCloneName = `${Date.now()}_manual_pose1_${crypto.randomBytes(4).toString('hex')}${ext}`;
+      const rawClonePath = path.join(uploadDir, rawCloneName);
+      fs.copyFileSync(finalDiskPath, rawClonePath);
+      uploadedPathsToCleanup.push(rawClonePath);
+      const rawCloneSize = fs.statSync(rawClonePath).size;
+      const rawCloneUrl = `/uploads/${rawCloneName}`;
+      const rawAssetId = 'asset_raw_' + crypto.randomBytes(8).toString('hex');
+      db.prepare(`
+        INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+        VALUES (?, ?, ?, ?, 'raw_capture', 'pose_1', ?, ?, 'ready')
+      `).run(rawAssetId, tenantId, eventId, sessionId, rawCloneUrl, rawCloneSize);
+      savedPoses.push({
+        assetId: rawAssetId,
+        variant: 'pose_1',
+        poseNumber: 1,
+        filePath: rawCloneUrl,
+        thumbUrl: buildThumbUrl(rawCloneUrl),
+        sizeBytes: rawCloneSize
+      });
+    }
+
+    const finalUrl = `/uploads/${finalFileName}`;
+    const finalAssetId = 'asset_manual_' + crypto.randomBytes(8).toString('hex');
+    db.prepare(`
+      INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, size_bytes, status)
+      VALUES (?, ?, ?, ?, 'final_photo', 'print_hires', ?, ?, 'ready')
+    `).run(finalAssetId, tenantId, eventId, sessionId, finalUrl, finalFileSize);
+    scheduleUploadThumbnailPrewarm(finalFileName);
+
+    res.json({
+      success: true,
+      message: `1 sesi (${savedPoses.length} foto) berhasil masuk ke Menu Foto!`,
+      sessionId,
+      eventId: eventRow.id,
+      eventName: eventRow.name,
+      templateId: resolvedTpl ? resolvedTpl.id : null,
+      templateName: resolvedTpl ? resolvedTpl.name : null,
+      mediaAssetId: finalAssetId,
+      finalImageUrl: finalUrl,
+      thumbUrl: buildThumbUrl(finalUrl),
+      poseCount: savedPoses.length,
+      poses: savedPoses,
+      guestPassId: guestPass ? guestPass.id : null,
+      guestToken: guestPass ? guestPass.token_plain : null,
+      galleryUrl: guestPass ? `/gallery/g/${guestPass.token_plain}` : null,
+      totalBytes,
+      createdAt: nowIso
+    });
+  } catch (err) {
+    cleanupOnError();
+    res.status(400).json({ error: err.message || 'Gagal mengunggah sesi foto manual' });
+  }
+});
+
+// Daftar riwayat sesi hasil Upload Manual (terbaru)
+apiRouter.get('/photos/manual-sessions', authMiddleware(), (req, res) => {
+  try {
+    const tenantId = req.user.tenantId;
+    const scopedEventId = getScopedEventId(req);
+    const eventId = scopedEventId || (req.query.eventId ? String(req.query.eventId).trim() : null);
+
+    let sql = `
+      SELECT ma.id as asset_id, ma.file_path, ma.variant, ma.created_at, ma.size_bytes,
+             ps.id as session_id, ps.mode as session_mode, ps.template_id, ps.guest_pass_id,
+             (SELECT t.name FROM templates t WHERE t.id = ps.template_id LIMIT 1) as template_name,
+             (SELECT COUNT(*) FROM media_assets ma_raw WHERE ma_raw.photo_session_id = ps.id AND ma_raw.type = 'raw_capture') as pose_count,
+             gp.token_plain as guest_token,
+             gp.issued_via as qr_flow_type,
+             e.id as event_id, e.name as event_name, e.timezone as event_timezone
+      FROM photo_sessions ps
+      JOIN media_assets ma ON ma.photo_session_id = ps.id
+        AND ma.rowid = (
+          SELECT ma2.rowid FROM media_assets ma2
+          WHERE ma2.photo_session_id = ps.id
+            AND ma2.tenant_id = ps.tenant_id
+            AND ma2.type = 'final_photo'
+          ORDER BY ma2.created_at DESC, ma2.rowid DESC
+          LIMIT 1
+        )
+      LEFT JOIN guest_passes gp ON ps.guest_pass_id = gp.id
+      LEFT JOIN events e ON ps.event_id = e.id
+      WHERE ps.tenant_id = ?
+        AND ps.id LIKE 'sess_manual_%'
+    `;
+    const params = [tenantId];
+    if (eventId) {
+      sql += ' AND ps.event_id = ?';
+      params.push(eventId);
+    }
+    sql += ' ORDER BY COALESCE(ps.ended_at, ps.started_at) DESC LIMIT 24';
+
+    const rows = db.prepare(sql).all(...params);
+    res.json(attachLatestPrintJobsAndThumbs(rows, true));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

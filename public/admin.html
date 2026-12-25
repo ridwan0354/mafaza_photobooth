@@ -1076,6 +1076,133 @@
         font-size: 12px !important;
       }
     }
+
+    /* =========================================================
+       UPLOAD MANUAL FOTO (1 SESI) STUDIO STYLES
+       ========================================================= */
+    .mu-studio-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+      gap: 22px;
+      align-items: start;
+    }
+    .mu-dropzone {
+      border: 2.5px dashed var(--coral);
+      border-radius: 18px;
+      padding: 26px 18px;
+      text-align: center;
+      background: linear-gradient(180deg, rgba(230, 120, 107, 0.06) 0%, rgba(255, 253, 249, 0.9) 100%);
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .mu-dropzone:hover,
+    .mu-dropzone.dragover {
+      border-color: var(--dusty-teal);
+      background: rgba(95, 143, 138, 0.10);
+      transform: translateY(-2px);
+    }
+    .mu-pose-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .mu-pose-card {
+      background: #fff;
+      border: 1.5px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      position: relative;
+      box-shadow: 0 3px 10px rgba(56, 30, 17, 0.05);
+    }
+    .mu-pose-thumb {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: var(--cream-bg);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .mu-pose-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .mu-pose-badge {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(56, 30, 17, 0.85);
+      color: #FFF8EF;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 99px;
+    }
+    .mu-frame-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+      gap: 10px;
+      max-height: 215px;
+      overflow-y: auto;
+      padding: 4px 2px;
+    }
+    .mu-frame-card {
+      background: #fff;
+      border: 2px solid var(--border-soft);
+      border-radius: 12px;
+      padding: 7px 6px;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.16s ease;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .mu-frame-card:hover {
+      border-color: var(--coral);
+      transform: translateY(-2px);
+    }
+    .mu-frame-card.active {
+      border-color: var(--coral);
+      background: #FFF3EE;
+      box-shadow: 0 4px 12px rgba(230, 120, 107, 0.25);
+    }
+    .mu-preview-stage {
+      background: #F4EAE0;
+      border: 1.5px solid var(--border-soft);
+      border-radius: 16px;
+      padding: 14px;
+      min-height: 270px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-align: center;
+    }
+    #muPreviewCanvas {
+      max-width: 100%;
+      max-height: 360px;
+      width: auto;
+      height: auto;
+      border-radius: 10px;
+      box-shadow: 0 10px 26px rgba(56, 30, 17, 0.18);
+      background: #fff;
+      display: none;
+    }
+    @media (max-width: 980px) {
+      .mu-studio-grid {
+        grid-template-columns: 1fr;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1108,6 +1235,9 @@
       </div>
       <div class="nav-btn" onclick="switchTab('photos', this)">
         <span>📷</span> Foto
+      </div>
+      <div class="nav-btn" id="navBtnManualUpload" onclick="switchTab('manualupload', this)">
+        <span>📤</span> Upload Manual
       </div>
       <div class="nav-btn" onclick="switchTab('events', this)">
         <span>🎪</span> Event
@@ -1329,6 +1459,9 @@
               <button type="button" id="btnOpenSpecialGallery" class="btn btn-coral" style="font-size: 13px; font-weight: 800; padding: 10px 16px; display: flex; align-items: center; gap: 6px;" onclick="openSpecialGalleryModal()" title="Pilih foto dari satu sesi, ganti-ganti frame, dan cetak ulang 4R/5R">
                 🎨 Galeri Khusus (Ganti Frame &amp; Pose)
               </button>
+              <button type="button" class="btn btn-secondary" style="font-size: 13px; font-weight: 800; padding: 10px 14px; display: flex; align-items: center; gap: 6px; background: #FFF8E6; border: 1.5px solid #D4A754; color: #7A4B0E;" onclick="switchTab('manualupload', document.getElementById('navBtnManualUpload'))" title="Upload foto cadangan manual (dikompres otomatis sebelum dikirim)">
+                📤 Upload Manual
+              </button>
               <button class="btn btn-secondary" style="font-size: 13px; font-weight: 700; padding: 10px 16px; display: flex; align-items: center; gap: 6px; background: #fff;" onclick="filterGalleryByEvent(false)">
                 🔄 Segarkan Galeri
               </button>
@@ -1365,6 +1498,182 @@
 
           <div id="galleryPaginationBar" style="display: none; margin-top: 22px; padding-top: 18px; border-top: 2px dashed var(--border-soft); justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
             <!-- Populated via JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2B: UPLOAD MANUAL FOTO (1 SESI) DENGAN AUTO-KOMPRESI BROWSER -->
+      <div id="tab-manualupload" class="tab-content">
+        <div class="card-pop" style="margin-bottom: 24px; padding: 24px; background: var(--cream-card); border: 2px solid var(--border-soft);">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+            <div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                <span class="sticker-badge sticker-purple">📤 Cadangan Anti Gagal Masuk</span>
+                <span class="sticker-badge sticker-teal">⚡ Auto-Kompres di Browser Sebelum Upload</span>
+              </div>
+              <h2 style="font-size: 26px; font-weight: 800; color: var(--caramel-brown); margin: 0 0 4px 0;">Upload Foto Manual (1 Sesi)</h2>
+              <p style="font-size: 13.5px; color: var(--text-muted); margin: 0; max-width: 760px; line-height: 1.5;">
+                Masukkan foto dari kamera / memori SD / HP secara manual jika ada foto yang gagal masuk ke server. Semua gambar otomatis <strong>dikompres dulu di browser</strong> agar upload super cepat &amp; ringan, lalu langsung tersimpan sebagai <strong>1 sesi di Menu Foto</strong> (siap cetak &amp; pilih/ganti frame kapan saja!).
+              </p>
+            </div>
+            <button type="button" class="btn btn-secondary" style="font-size: 13px; font-weight: 800; padding: 10px 16px; background: #fff;" onclick="switchTab('photos', document.querySelectorAll('.nav-btn')[1])">
+              📷 Buka Menu Foto ➔
+            </button>
+          </div>
+
+          <!-- Banner Hasil Sukses Upload -->
+          <div id="muSuccessBanner" style="display: none; margin-bottom: 22px; background: #ECFDF3; border: 2px solid #27ae60; border-radius: 18px; padding: 18px 20px;">
+            <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+              <img id="muSuccessThumb" src="" alt="Hasil Sesi" style="width: 78px; height: 96px; object-fit: contain; border-radius: 10px; background: #fff; border: 1.5px solid #A7F3D0;">
+              <div style="flex: 1; min-width: 220px;">
+                <div style="font-size: 16px; font-weight: 900; color: #166534; margin-bottom: 4px;" id="muSuccessTitle">✅ 1 Sesi Foto Berhasil Masuk ke Menu Foto!</div>
+                <div style="font-size: 13px; color: #15803D; line-height: 1.45;" id="muSuccessDetail">-</div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
+                  <button type="button" class="btn btn-coral" style="padding: 9px 15px; font-size: 12.5px; font-weight: 800;" onclick="window.AdminManualUpload.openLastInSpecialGallery()">
+                    🎨 Pilih / Ganti Frame &amp; Print
+                  </button>
+                  <button type="button" class="btn btn-secondary" style="padding: 9px 14px; font-size: 12.5px; font-weight: 800; background: #fff; border-color: #27ae60; color: #166534;" onclick="window.AdminManualUpload.openLastInPhotoPreview()">
+                    🖨️ Lihat &amp; Cetak Sekarang
+                  </button>
+                  <button type="button" class="btn btn-secondary" style="padding: 9px 14px; font-size: 12.5px; font-weight: 700; background: #fff;" onclick="window.AdminManualUpload.goToPhotosMenu()">
+                    📷 Lihat di Menu Foto
+                  </button>
+                  <button type="button" class="btn btn-secondary" style="padding: 9px 14px; font-size: 12.5px; font-weight: 700; background: #FFF8EF;" onclick="window.AdminManualUpload.resetForm()">
+                    ➕ Upload Sesi Berikutnya
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mu-studio-grid">
+            <!-- KOLOM KIRI: PENGATURAN & PILIH GAMBAR -->
+            <div style="background: #fff; border: 1.5px solid var(--border-soft); border-radius: 18px; padding: 20px;">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px;">
+                <div>
+                  <label style="display: block; font-size: 12px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 5px;">🎪 Event Tujuan Sesi</label>
+                  <select id="muEventSelect" onchange="window.AdminManualUpload.onEventChange(this.value)" style="width: 100%; padding: 10px 12px; border-radius: 11px; border: 2px solid var(--border-soft); background: var(--cream-bg); font-size: 13px; font-weight: 700; color: var(--dark-roast);">
+                    <option value="">Memuat Event...</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="display: block; font-size: 12px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 5px;">🗜️ Kompresi Sebelum Upload</label>
+                  <select id="muCompressPreset" onchange="window.AdminManualUpload.onPresetChange()" style="width: 100%; padding: 10px 12px; border-radius: 11px; border: 2px solid var(--border-soft); background: var(--cream-bg); font-size: 12.5px; font-weight: 700; color: var(--dark-roast);">
+                    <option value="standard" selected>⚡ Standar Print HD (Max 1920px · Q85)</option>
+                    <option value="light">🪶 Hemat Data / Sinyal Lemah (Max 1440px · Q78)</option>
+                    <option value="high">💎 Kualitas Tinggi 5R (Max 2200px · Q90)</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Dropzone -->
+              <input type="file" id="muFileInput" accept="image/jpeg,image/png,image/webp,image/*" multiple style="display: none;" onchange="window.AdminManualUpload.handleFiles(this.files)">
+              <div id="muDropzone" class="mu-dropzone" onclick="document.getElementById('muFileInput').click()">
+                <div style="font-size: 38px; line-height: 1; margin-bottom: 8px;">📸</div>
+                <div style="font-size: 15.5px; font-weight: 800; color: var(--caramel-brown);">
+                  Klik untuk Pilih Foto atau Tarik &amp; Lepas (Drag &amp; Drop) ke Sini
+                </div>
+                <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 5px;">
+                  Bisa pilih <strong>1 hingga 20 foto sekaligus</strong> untuk digabung menjadi <strong>1 sesi</strong> (JPG / PNG / WEBP).<br>
+                  Foto kamera besar (5–15 MB) otomatis dikompres di browser menjadi ~250–450 KB sebelum dikirim!
+                </div>
+                <div style="margin-top: 12px;">
+                  <span class="btn btn-coral" style="display: inline-flex; padding: 8px 18px; font-size: 13px; font-weight: 800; pointer-events: none;">
+                    📂 Pilih Gambar dari Perangkat
+                  </span>
+                </div>
+              </div>
+
+              <!-- Ringkasan Kompresi Real-Time -->
+              <div id="muCompressSummary" style="display: none; margin-top: 14px; background: #ECFDF3; border: 1.5px solid #86EFAC; border-radius: 12px; padding: 10px 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                <div style="font-size: 12.5px; font-weight: 700; color: #166534;" id="muCompressSummaryText">-</div>
+                <div style="display: flex; gap: 6px;">
+                  <button type="button" class="btn btn-secondary" style="padding: 5px 11px; font-size: 11.5px; font-weight: 800; background: #fff;" onclick="document.getElementById('muFileInput').click()">
+                    ➕ Tambah Foto
+                  </button>
+                  <button type="button" class="btn btn-secondary" style="padding: 5px 11px; font-size: 11.5px; font-weight: 700; background: #fff; color: #B3402F; border-color: rgba(179,64,47,0.3);" onclick="window.AdminManualUpload.clearFiles()">
+                    🗑️ Kosongkan
+                  </button>
+                </div>
+              </div>
+
+              <!-- Daftar Pose Dalam 1 Sesi Ini -->
+              <div id="muPoseGrid" class="mu-pose-grid"></div>
+            </div>
+
+            <!-- KOLOM KANAN: PILIH FRAME, LIVE PREVIEW & UPLOAD -->
+            <div style="background: #fff; border: 1.5px solid var(--border-soft); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <div>
+                  <div style="font-size: 14px; font-weight: 800; color: var(--caramel-brown);">🎨 Pilih Frame (Opsional)</div>
+                  <div style="font-size: 11.5px; color: var(--text-muted);">Bisa langsung pasang frame sekarang, atau upload polos &amp; pilih frame nanti di Menu Foto.</div>
+                </div>
+                <select id="muTplScopeSelect" onchange="window.AdminManualUpload.renderTemplatePicker()" style="padding: 6px 10px; border-radius: 9px; border: 1.5px solid var(--border-soft); font-size: 11.5px; font-weight: 700; color: var(--caramel-brown); background: var(--cream-bg);">
+                  <option value="event">Frame Event Ini</option>
+                  <option value="all">Semua Frame</option>
+                </select>
+              </div>
+
+              <!-- Grid Pilihan Frame -->
+              <div id="muFrameStrip" class="mu-frame-strip">
+                <!-- Populated via JS -->
+              </div>
+
+              <!-- Live Preview Canvas / Foto -->
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <span style="font-size: 12px; font-weight: 800; color: var(--caramel-brown);" id="muPreviewTitle">👁️ Pratinjau Hasil Sesi</span>
+                  <span style="font-size: 11px; font-weight: 700; color: var(--dusty-teal);" id="muPreviewMeta">Belum ada foto</span>
+                </div>
+                <div class="mu-preview-stage">
+                  <canvas id="muPreviewCanvas"></canvas>
+                  <div id="muPreviewPlaceholder" style="color: var(--text-muted); font-size: 12.5px; line-height: 1.5;">
+                    <div style="font-size: 30px; margin-bottom: 6px;">🖼️</div>
+                    Pilih minimal 1 gambar di sebelah kiri.<br>
+                    Pratinjau hasil foto &amp; bingkai akan tampil otomatis di sini.
+                  </div>
+                </div>
+              </div>
+
+              <!-- Opsi Tambahan & Tombol Upload -->
+              <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--caramel-brown); background: var(--cream-bg); border: 1.5px solid var(--border-soft); border-radius: 11px; padding: 9px 12px; cursor: pointer;">
+                <input type="checkbox" id="muCreateQrChk" checked style="width: 16px; height: 16px; accent-color: var(--coral);">
+                <span>🎟️ Otomatis buat QR Galeri Tamu agar tamu bisa unduh foto HD</span>
+              </label>
+
+              <!-- Progress Bar Upload -->
+              <div id="muUploadProgressWrap" style="display: none; background: var(--cream-bg); border: 1.5px solid var(--border-soft); border-radius: 12px; padding: 10px 12px;">
+                <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 6px;">
+                  <span id="muUploadProgressLabel">Mengompres &amp; mengunggah...</span>
+                  <span id="muUploadProgressPct">0%</span>
+                </div>
+                <div style="height: 8px; background: #EAD8C7; border-radius: 99px; overflow: hidden;">
+                  <div id="muUploadProgressBar" style="height: 100%; width: 0%; background: var(--coral); transition: width 0.2s ease;"></div>
+                </div>
+              </div>
+
+              <button type="button" id="btnMuSubmit" class="btn btn-coral" style="width: 100%; padding: 14px; font-size: 14.5px; font-weight: 800;" onclick="window.AdminManualUpload.submitSession()">
+                🚀 Kompres &amp; Upload 1 Sesi ke Menu Foto
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Riwayat Upload Manual Terbaru -->
+        <div class="card-pop" style="padding: 22px; background: var(--cream-card); border: 2px solid var(--border-soft);">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+            <div>
+              <h3 style="font-size: 18px; font-weight: 800; color: var(--caramel-brown); margin: 0 0 2px 0;">🗂️ Riwayat Upload Manual Terbaru</h3>
+              <p style="font-size: 12.5px; color: var(--text-muted); margin: 0;">Semua sesi di bawah ini otomatis sudah masuk di Menu Foto. Klik tombol cepat untuk ganti frame atau langsung cetak.</p>
+            </div>
+            <button type="button" class="btn btn-secondary" style="padding: 8px 14px; font-size: 12.5px; font-weight: 700; background: #fff;" onclick="window.AdminManualUpload.loadHistory()">
+              🔄 Segarkan Riwayat
+            </button>
+          </div>
+          <div id="muHistoryGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 14px;">
+            <div style="grid-column: 1 / -1; text-align: center; padding: 24px; color: var(--text-muted); font-size: 13px;">
+              Memuat riwayat upload manual...
+            </div>
           </div>
         </div>
       </div>
@@ -4422,6 +4731,9 @@
                 🚀 Kirim Cetak ke Server
               </button>
             </div>
+            <button type="button" id="btnSpecialSaveOnly" class="btn btn-secondary" style="width: 100%; margin-top: 8px; padding: 9px 10px; font-size: 12px; font-weight: 800; background: #FFF8E6; border: 1.5px solid #D4A754; color: #7A4B0E; border-radius: 11px;" onclick="executeSpecialGalleryPrint('save')" title="Simpan hasil frame baru ini ke Menu Foto tanpa langsung mencetak">
+              💾 Simpan Frame ke Menu Foto (Tanpa Cetak)
+            </button>
           </div>
         </div>
       </div>
@@ -4559,6 +4871,7 @@
   <script src="/js/print-client.js?v=2.0"></script>
   <script src="/js/photo-filters.js?v=1.3"></script>
   <script src="/js/admin-running.js?v=run-v1.5"></script>
-  <script src="/js/admin.js?v=responsive-v9.6"></script>
+  <script src="/js/admin-manual-upload.js?v=mu-v1.1"></script>
+  <script src="/js/admin.js?v=responsive-v9.7"></script>
 </body>
 </html>

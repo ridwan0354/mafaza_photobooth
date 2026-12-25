@@ -180,6 +180,9 @@ async function switchAdminWorkspaceEvent(eventId) {
   populateSelectedEventConfig();
   if (typeof populatePrintQueueEventFilter === 'function') populatePrintQueueEventFilter(ev.id);
   populateGalleryEventFilter(ev.id);
+  if (window.AdminManualUpload && typeof window.AdminManualUpload.syncActiveEvent === 'function') {
+    window.AdminManualUpload.syncActiveEvent(ev.id);
+  }
   if (typeof populateSalesEventSelectors === 'function') {
     salesDefaultEventApplied = false;
     await populateSalesEventSelectors();
@@ -748,6 +751,10 @@ function switchTab(tabId, element) {
       ? ''
       : ((filterSelect && filterSelect.value !== '') ? filterSelect.value : activeKioskEventId);
     loadRecentPhotos(curVal);
+  } else if (tabId === 'manualupload') {
+    if (window.AdminManualUpload && typeof window.AdminManualUpload.initTab === 'function') {
+      window.AdminManualUpload.initTab();
+    }
   } else if (tabId === 'printqueue') {
     if (typeof loadPrintQueueTab === 'function') loadPrintQueueTab();
   } else if (tabId === 'prints') {
@@ -5046,6 +5053,11 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
                   ${printBtnLabel}
                 </button>
               </div>
+              ${photo.session_id ? `
+                <button type="button" class="btn btn-secondary" style="width: 100%; padding: 6px 10px; font-size: 11.5px; font-weight: 800; background: #FFF8E6; border: 1.5px solid #D4A754; color: #7A4B0E; border-radius: 10px;" onclick="openSpecialGalleryModal('${escapeHtml(photo.session_id)}', '${escapeHtml(photo.event_id || '')}')">
+                  🎨 Pilih / Ganti Frame
+                </button>
+              ` : ''}
             </div>
           `;
         }).join('');
@@ -9727,8 +9739,10 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
   sgState.isPrinting = true;
   const btnLocal = document.getElementById('btnSpecialPrintLocal');
   const btnServer = document.getElementById('btnSpecialPrintServer');
+  const btnSaveOnly = document.getElementById('btnSpecialSaveOnly');
   if (btnLocal) btnLocal.disabled = true;
   if (btnServer) btnServer.disabled = true;
+  if (btnSaveOnly) btnSaveOnly.disabled = true;
 
   try {
     const canvas = await renderSpecialGalleryCanvas(true);
@@ -9747,7 +9761,7 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
     form.append('paperSize', paperSize);
     form.append('copies', String(copies));
     form.append('paperConfirmed', paperConfirmed ? 'true' : 'false');
-    form.append('printMode', printMode === 'local' ? 'local' : 'server');
+    form.append('printMode', printMode === 'local' ? 'local' : (printMode === 'save' ? 'save' : 'server'));
 
     const res = await fetch(`/api/photos/sessions/${encodeURIComponent(session.sessionId)}/custom-print`, {
       method: 'POST',
@@ -9756,7 +9770,12 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Gagal memproses cetak Galeri Khusus');
 
-    if (printMode === 'local') {
+    if (printMode === 'save') {
+      window.pbToast && window.pbToast(`💾 Frame "${tpl.name}" berhasil disimpan ke Menu Foto!`, 'ok', 4000);
+      if (window.AdminManualUpload && typeof window.AdminManualUpload.loadHistory === 'function') {
+        window.AdminManualUpload.loadHistory();
+      }
+    } else if (printMode === 'local') {
       let printableUrl = data.finalImageUrl;
       let objectUrlToRevoke = null;
       if (data.sheetUrl) {
@@ -9811,9 +9830,20 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
     sgState.isPrinting = false;
     if (btnLocal) btnLocal.disabled = false;
     if (btnServer) btnServer.disabled = false;
+    if (btnSaveOnly) btnSaveOnly.disabled = false;
   }
 }
 window.executeSpecialGalleryPrint = executeSpecialGalleryPrint;
+window.prepareSpecialGalleryFrame = prepareSpecialGalleryFrame;
+window.getAdminManualUploadContext = function () {
+  return {
+    events: Array.isArray(eventsList) ? eventsList : [],
+    activeEventId: activeKioskEventId || '',
+    isMaster: Boolean(adminIsMaster),
+    scopedEventId: adminScopedEventId || null,
+    templates: Array.isArray(templatesList) ? templatesList : []
+  };
+};
 
 // -------------------------------------------------------------
 // GALERI KHUSUS FULL-SCREEN LIGHTBOX PREVIEW (ZOOM & CEK FOKUS)

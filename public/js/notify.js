@@ -598,6 +598,21 @@
     }
 
     if (btnEl) btnEl.innerHTML = '⏳ Memuat...';
+    // Pastikan write-ahead save Mingle selesai menulis ke IndexedDB sebelum reload agar 0 foto hilang!
+    try {
+      if (window.mingle && window.mingle._writeAheadSavePromise) {
+        await Promise.race([
+          window.mingle._writeAheadSavePromise.catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ]);
+      }
+      if (window.pbOfflineStore && typeof window.pbOfflineStore.releaseStaleWriteAheadHolds === 'function') {
+        await Promise.race([
+          window.pbOfflineStore.releaseStaleWriteAheadHolds().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 800))
+        ]);
+      }
+    } catch (e) {}
     try {
       const tasks = [];
       if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {

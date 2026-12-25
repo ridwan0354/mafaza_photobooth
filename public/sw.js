@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.67';
+const CACHE_NAME = 'mafaza-offline-v4.70';
 
 // Circuit breaker in-memory: begitu server terdeteksi down/5xx/timeout, SW langsung melayani dari cache (0ms)
 // tanpa membuat setiap file JS/CSS/API menunggu timeout berulang kali.
@@ -70,6 +70,7 @@ const PRECACHE_ASSETS = [
   '/js/strava-stickers.js',
   '/js/admin.js',
   '/js/admin-running.js',
+  '/js/admin-manual-upload.js',
   '/js/notify.js',
   '/js/print-client.js',
   '/js/offline-store.js',

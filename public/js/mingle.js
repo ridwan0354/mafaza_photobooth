@@ -50,6 +50,7 @@ class MingleBoothEngine {
 
     this.guestPass = null;
     this.sessionId = null;
+    this.localSessionId = null;
     this._isFinishingSession = false;
     this._isConfirmingFinishOrder = false;
     this._sessionPrintDispatched = false;
@@ -311,7 +312,7 @@ class MingleBoothEngine {
             );
           }
         } else if (res.ok && typeof window.pbOfflineStore.reportServerHealthy === 'function') {
-          window.pbOfflineStore.reportServerHealthy({ silent: true, triggerSync: false });
+          window.pbOfflineStore.reportServerHealthy({ silent: true, triggerSync: true });
         }
       }
       return res;
@@ -509,9 +510,27 @@ class MingleBoothEngine {
   }
 
   async refreshAll() {
-    this.showToast('Memuat ulang event & bingkai Mingle...', '🔄', 1800);
+    this.showToast('Memeriksa server & menyinkronkan foto...', '🔄', 2200);
+    if (window.pbOfflineStore) {
+      if (typeof window.pbOfflineStore.releaseStaleWriteAheadHolds === 'function') {
+        await window.pbOfflineStore.releaseStaleWriteAheadHolds().catch(() => {});
+      }
+      if (typeof window.pbOfflineStore.checkServerHealth === 'function') {
+        await window.pbOfflineStore.checkServerHealth({ timeoutMs: 3000, silent: true }).catch(() => false);
+      }
+    }
     await Promise.allSettled([this.fetchEventConfig(), this.fetchTemplates()]);
     this.renderFramesGrid();
+    if (window.pbOfflineStore && typeof window.pbOfflineStore.syncAllPending === 'function' && navigator.onLine !== false) {
+      const pendingBefore = typeof window.pbOfflineStore.getPendingCount === 'function'
+        ? await window.pbOfflineStore.getPendingCount(null, { includeHeld: true }).catch(() => 0)
+        : 0;
+      if (pendingBefore > 0) {
+        this.showToast(`🚀 Mengirim ${pendingBefore} sesi foto tertunda ke server...`, '📤', 3000);
+        await window.pbOfflineStore.syncAllPending(null, { manual: true }).catch(() => {});
+      }
+    }
+    await this.updateOfflineGalleryBadge();
   }
 
   syncDeviceEventLockUI() {
@@ -1290,6 +1309,7 @@ class MingleBoothEngine {
     if (window.MafazaPhotoFilters) window.MafazaPhotoFilters.clearCache();
     this.guestPass = null;
     this.sessionId = null;
+    this.localSessionId = null;
     this._isFinishingSession = false;
     this._isConfirmingFinishOrder = false;
     this._sessionPrintDispatched = false;
@@ -3166,6 +3186,9 @@ class MingleBoothEngine {
     paperConfirmed = false,
     completedLocally = false,
     printerName = null,
+    printerStation = null,
+    localSessionId = null,
+    holdSyncUntil = 0,
     requestedPrintPaper = undefined,
     requestedPrintCopies = undefined,
     updatePrintOrder = false,
@@ -3186,8 +3209,11 @@ class MingleBoothEngine {
       } catch (e) {}
     }
     const resolvedPass = guestPass || this.guestPass || null;
+    const resolvedId = localSessionId || sessionId || this.localSessionId || this.sessionId;
+    const activeStation = printerStation || ((window.MafazaMingleRunning && window.MafazaMingleRunning.enabled && window.MafazaMingleRunning.printerStation) ? window.MafazaMingleRunning.printerStation : null);
     await window.pbOfflineStore.saveSession({
-      id: sessionId || this.sessionId,
+      id: resolvedId,
+      localSessionId: resolvedId,
       tenantId: tenantId || this.tenantId,
       eventId: eventId || this.eventId,
       deviceId: this.deviceId,
@@ -3206,6 +3232,8 @@ class MingleBoothEngine {
       paperConfirmed: Boolean(paperConfirmed),
       completedLocally: Boolean(completedLocally),
       printerName: printerName || null,
+      printerStation: activeStation,
+      holdSyncUntil: Math.max(0, parseInt(holdSyncUntil, 10) || 0),
       ...(requestedPrintPaper !== undefined ? { requestedPrintPaper } : {}),
       ...(requestedPrintCopies !== undefined ? { requestedPrintCopies } : {}),
       updatePrintOrder: Boolean(updatePrintOrder),
@@ -3243,8 +3271,30 @@ class MingleBoothEngine {
 
     const snapToken = this._activeSessionToken || 0;
     const isStillCurrent = () => (this._activeSessionToken || 0) === snapToken;
+    const localSessionId = this.localSessionId || this.sessionId || ('sess_mgl_off_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+    this.localSessionId = localSessionId;
+
+    // Tangkap finalBlob SEGERA sebelum memanggil jaringan agar klik "Tamu Berikutnya" atau sinyal lemah
+    // tidak pernah menimpa kanvas atau menghilangkan foto!
+    let immediateFinalBlob = null;
+    const liveCanvas = document.getElementById('mingleFinalCanvas');
+    if (!this.filesOnlyMode && liveCanvas && liveCanvas.width > 0) {
+      try {
+        if (window.MafazaMingleRunning && window.MafazaMingleRunning.enabled
+          && typeof window.MafazaMingleRunning.hasActiveSelection === 'function'
+          && window.MafazaMingleRunning.hasActiveSelection()
+          && typeof window.MafazaMingleRunning.exportCleanFinalCanvasBlob === 'function') {
+          immediateFinalBlob = await window.MafazaMingleRunning.exportCleanFinalCanvasBlob();
+        } else {
+          immediateFinalBlob = await new Promise(resolve => liveCanvas.toBlob(resolve, 'image/jpeg', 0.88));
+        }
+      } catch (e) {}
+    }
+
     const snap = {
       sessionId: this.sessionId || null,
+      localSessionId,
+      finalBlob: immediateFinalBlob,
       tenantId: this.tenantId,
       eventId: this.eventId,
       guestPass: this.guestPass || null,
@@ -3257,6 +3307,31 @@ class MingleBoothEngine {
       filterIntensity: this.activeFilterIntensity || 1.0
     };
     this._currentSyncSnap = snap;
+
+    // WRITE-AHEAD SAFETY SAVE: Simpan seluruh foto ke IndexedDB DULU sebelum upload ke server!
+    // Jika fotografer jauh dari WiFi, layar mati, klik Next, atau klik Refresh di tengah upload,
+    // foto 100% aman di tablet dan otomatis terkirim saat dekat WiFi kembali.
+    if (window.pbOfflineStore && (snap.photos.length > 0 || snap.finalBlob)) {
+      const modeValInitial = snap.filesOnlyMode ? 'files_only' : (snap.photos.length > 1 ? 'multi' : 'single');
+      const waPromise = this.saveMingleOfflineSession(snap.finalBlob, {
+        sessionId: snap.localSessionId,
+        localSessionId: snap.localSessionId,
+        tenantId: snap.tenantId,
+        eventId: snap.eventId,
+        guestPassId: snap.guestPass ? snap.guestPass.id : null,
+        guestPass: snap.guestPass,
+        templateId: snap.templateId,
+        templateName: snap.templateName,
+        photos: snap.photos,
+        modeVal: modeValInitial,
+        filterKey: snap.filter,
+        filterIntensity: snap.filterIntensity,
+        holdSyncUntil: canTryNetwork ? (Date.now() + 45000) : 0,
+        preservePrintFlags: true
+      }).catch(() => {});
+      this._writeAheadSavePromise = waPromise;
+      await waPromise;
+    }
 
     if (!snap.guestPass) {
       if (qrImg) qrImg.style.display = 'none';
@@ -3346,7 +3421,8 @@ class MingleBoothEngine {
             deviceId: this.deviceId,
             guestPassId: snap.guestPass ? snap.guestPass.id : null,
             mode: modeVal,
-            templateId: snap.templateId
+            templateId: snap.templateId,
+            localSessionId: snap.localSessionId
           })
         }, 4500);
         if (sessRes.ok) {
@@ -3357,7 +3433,7 @@ class MingleBoothEngine {
     }
 
     if (!snap.sessionId) {
-      snap.sessionId = 'sess_mgl_off_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      snap.sessionId = snap.localSessionId;
     }
     if (isStillCurrent()) {
       this.sessionId = snap.sessionId;
@@ -3370,6 +3446,7 @@ class MingleBoothEngine {
     const statusEl = document.getElementById('mingleSyncStatus');
     const qrPh = document.getElementById('mingleQrPlaceholder');
     const snapSessionId = (overrideSnap && overrideSnap.sessionId) || this.sessionId;
+    const snapLocalId = (overrideSnap && overrideSnap.localSessionId) || this.localSessionId || snapSessionId;
     if (!snapSessionId) return null;
 
     // Snapshot seluruh state sesi saat ini agar klik "Tamu Berikutnya" saat sinyal lambat tidak menghapus foto tamu sebelumnya
@@ -3389,16 +3466,19 @@ class MingleBoothEngine {
       ? overrideSnap.filterIntensity
       : (this.activeFilterIntensity || 1.0);
 
-    let finalBlob = null;
-    if (!snapFilesOnly && canvas && canvas.width > 0) {
+    let finalBlob = (overrideSnap && overrideSnap.finalBlob) ? overrideSnap.finalBlob : null;
+    if (!finalBlob && !snapFilesOnly && canvas && canvas.width > 0) {
       if (!overrideSnap && window.MafazaMingleRunning && window.MafazaMingleRunning.enabled
         && typeof window.MafazaMingleRunning.hasActiveSelection === 'function'
         && window.MafazaMingleRunning.hasActiveSelection()
         && typeof window.MafazaMingleRunning.exportCleanFinalCanvasBlob === 'function') {
         finalBlob = await window.MafazaMingleRunning.exportCleanFinalCanvasBlob();
       } else {
-        finalBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        finalBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
       }
+    }
+    if (finalBlob && window.pbOfflineStore && typeof window.pbOfflineStore._compressImageBlobForUpload === 'function') {
+      finalBlob = await window.pbOfflineStore._compressImageBlobForUpload(finalBlob, { maxBytes: 750 * 1024, maxDim: 1800, quality: 0.86 }).catch(() => finalBlob);
     }
 
     const totalPhotos = snapPhotos.length;
@@ -3422,7 +3502,9 @@ class MingleBoothEngine {
 
     if (this.isEffectiveLocalMode()) {
       await this.saveMingleOfflineSession(finalBlob, {
-        sessionId: snapSessionId,
+        sessionId: snapLocalId,
+        localSessionId: snapLocalId,
+        holdSyncUntil: 0,
         tenantId: snapTenantId,
         eventId: snapEventId,
         guestPassId: snapPassId,
@@ -3489,11 +3571,15 @@ class MingleBoothEngine {
         formData.append('mode', modeVal);
         formData.append('tenantId', snapTenantId);
         formData.append('eventId', snapEventId);
+        if (snapLocalId) formData.append('localSessionId', snapLocalId);
         if (snapPassId) formData.append('guestPassId', snapPassId);
         if (snapTemplateId) formData.append('templateId', snapTemplateId);
         const res = await this.fetchWithTimeout(`/api/kiosk/sessions/${snapSessionId}/complete`, { method: 'POST', body: formData }, 30000);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json().catch(() => null);
+        if (snapLocalId && window.pbOfflineStore && typeof window.pbOfflineStore.deleteSession === 'function') {
+          window.pbOfflineStore.deleteSession(snapLocalId).catch(() => {});
+        }
         if (data && data.guestPass && data.guestPass.token && !this.guestPass && this.sessionId === snapSessionId) {
           this.guestPass = data.guestPass;
         }
@@ -3545,14 +3631,18 @@ class MingleBoothEngine {
         formData.append('tenantId', snapTenantId);
         formData.append('eventId', snapEventId);
         formData.append('captureStartIndex', String(offset));
+        if (snapLocalId) formData.append('localSessionId', snapLocalId);
         if (snapPassId) formData.append('guestPassId', snapPassId);
         if (snapTemplateId) formData.append('templateId', snapTemplateId);
 
         for (let i = offset; i < end; i++) {
           try {
-            const rawBlob = (snapFilesOnly && snapFilter !== 'normal' && window.MafazaPhotoFilters)
+            let rawBlob = (snapFilesOnly && snapFilter !== 'normal' && window.MafazaPhotoFilters)
               ? await window.MafazaPhotoFilters.filterDataUrlToBlob(snapPhotos[i], snapFilter, { intensity: snapFilterIntensity })
               : await (await fetch(snapPhotos[i])).blob();
+            if (rawBlob && window.pbOfflineStore && typeof window.pbOfflineStore._compressImageBlobForUpload === 'function') {
+              rawBlob = await window.pbOfflineStore._compressImageBlobForUpload(rawBlob, { maxBytes: 750 * 1024, maxDim: 1920, quality: 0.86 }).catch(() => rawBlob);
+            }
             formData.append('captures', rawBlob, `mingle_pose_${i + 1}_${Date.now()}.jpg`);
           } catch (e) {}
         }
@@ -3568,6 +3658,11 @@ class MingleBoothEngine {
         }
       }
 
+      // Semua batch berhasil 200 OK -> hapus cadangan write-ahead lokal di IndexedDB
+      if (snapLocalId && window.pbOfflineStore && typeof window.pbOfflineStore.deleteSession === 'function') {
+        await window.pbOfflineStore.deleteSession(snapLocalId).catch(() => {});
+      }
+
       if (finalBlob) {
         this.precompileAndCacheArTarget(snapSessionId, finalBlob);
       }
@@ -3580,7 +3675,9 @@ class MingleBoothEngine {
       return lastData;
     } catch (e) {
       await this.saveMingleOfflineSession(finalBlob, {
-        sessionId: snapSessionId,
+        sessionId: snapLocalId,
+        localSessionId: snapLocalId,
+        holdSyncUntil: 0,
         tenantId: snapTenantId,
         eventId: snapEventId,
         guestPassId: snapPassId,
@@ -4147,8 +4244,10 @@ class MingleBoothEngine {
 
   _buildFinishSnapshot() {
     if (this._currentSyncSnap) return this._currentSyncSnap;
+    const fallbackLocalId = this.localSessionId || this.sessionId || null;
     return {
-      sessionId: this.sessionId || null,
+      sessionId: this.sessionId || fallbackLocalId,
+      localSessionId: fallbackLocalId,
       tenantId: this.tenantId,
       eventId: this.eventId,
       guestPass: this.guestPass || null,
@@ -4197,8 +4296,9 @@ class MingleBoothEngine {
     this.closeFinishPrintOrderModal();
     this.proceedNextGuest();
     Promise.resolve(waitSync).catch(() => {}).then(() => {
-      if (snap && snap.sessionId && window.pbOfflineStore) {
-        window.pbOfflineStore.updateOfflineSessionPrintOrder(snap.sessionId, {
+      const offlineKey = (snap && (snap.localSessionId || snap.sessionId)) || null;
+      if (offlineKey && window.pbOfflineStore) {
+        window.pbOfflineStore.updateOfflineSessionPrintOrder(offlineKey, {
           requestedPrintPaper: null,
           requestedPrintCopies: 0
         }).catch(() => {});
@@ -4210,12 +4310,13 @@ class MingleBoothEngine {
     if (waitSync) {
       try { await waitSync; } catch (e) {}
     }
-    const targetSessionId = snap && snap.sessionId;
+    const targetSessionId = snap && (snap.sessionId || snap.localSessionId);
+    const offlineKey = snap && (snap.localSessionId || snap.sessionId);
     if (!targetSessionId) return null;
 
     let updatedOffline = null;
-    if (window.pbOfflineStore && typeof window.pbOfflineStore.updateOfflineSessionPrintOrder === 'function') {
-      updatedOffline = await window.pbOfflineStore.updateOfflineSessionPrintOrder(targetSessionId, {
+    if (offlineKey && window.pbOfflineStore && typeof window.pbOfflineStore.updateOfflineSessionPrintOrder === 'function') {
+      updatedOffline = await window.pbOfflineStore.updateOfflineSessionPrintOrder(offlineKey, {
         requestedPrintPaper,
         requestedPrintCopies
       }).catch(() => null);
@@ -4231,6 +4332,7 @@ class MingleBoothEngine {
         fd.append('mode', snap.filesOnlyMode ? 'files_only' : (snap.photos && snap.photos.length > 1 ? 'multi' : 'single'));
         if (snap.tenantId) fd.append('tenantId', snap.tenantId);
         if (snap.eventId) fd.append('eventId', snap.eventId);
+        if (offlineKey) fd.append('localSessionId', offlineKey);
         if (snap.guestPass && snap.guestPass.id) fd.append('guestPassId', snap.guestPass.id);
         if (snap.templateId) fd.append('templateId', snap.templateId);
         const res = await this.fetchWithTimeout(`/api/kiosk/sessions/${targetSessionId}/complete`, { method: 'POST', body: fd }, 12000);
@@ -4239,8 +4341,10 @@ class MingleBoothEngine {
     }
 
     if (!updatedOffline && window.pbOfflineStore) {
-      await this.saveMingleOfflineSession(finalBlob, {
-        sessionId: targetSessionId,
+      await this.saveMingleOfflineSession(finalBlob || (snap && snap.finalBlob) || null, {
+        sessionId: offlineKey,
+        localSessionId: offlineKey,
+        holdSyncUntil: 0,
         tenantId: snap.tenantId,
         eventId: snap.eventId,
         guestPassId: snap.guestPass ? snap.guestPass.id : null,

@@ -121,6 +121,7 @@
 
       const record = {
         id: sessionId,
+        localSessionId: sessionData.localSessionId || sessionId,
         tenantId: sessionData.tenantId || 'tenant_studiokeren_01',
         eventId: sessionData.eventId || 'event_wedding_dimas_sarah',
         deviceId: sessionData.deviceId || 'dev_kiosk_win_01',
@@ -143,8 +144,10 @@
         paperConfirmed: Boolean(sessionData.paperConfirmed),
         completedLocally: Boolean(sessionData.completedLocally),
         printerName: sessionData.printerName || null,
+        printerStation: sessionData.printerStation || null,
         requestedPrintPaper: sessionData.requestedPrintPaper || null,
         requestedPrintCopies: Math.max(0, Math.min(20, parseInt(sessionData.requestedPrintCopies, 10) || 0)),
+        holdSyncUntil: Math.max(0, parseInt(sessionData.holdSyncUntil, 10) || 0),
         synced: false,
         syncAttempts: 0,
         createdAt: Date.now()
@@ -181,6 +184,10 @@
               record.paperConfirmed = Boolean(existing.paperConfirmed);
               if (existing.completedLocally) record.completedLocally = true;
               if (existing.printerName && !record.printerName) record.printerName = existing.printerName;
+              if (existing.printerStation && !record.printerStation) record.printerStation = existing.printerStation;
+            }
+            if (existing.localSessionId && !sessionData.localSessionId) {
+              record.localSessionId = existing.localSessionId;
             }
             const shouldPreserveOrder = !sessionData.updatePrintOrder
               && (sessionData.preservePrintFlags || ((existing.requestedPrintCopies || 0) > 0 && !(record.requestedPrintCopies > 0)));
@@ -224,10 +231,41 @@
     },
 
     // 3. Hitung jumlah sesi offline yang antre (opsional difilter per event)
+    // Mengabaikan sesi yang sedang aktif di-upload langsung (write-ahead holdSyncUntil) agar badge tidak berkedip saat online normal.
     async getPendingCount(eventId = null) {
+      const opts = arguments.length > 1 ? (arguments[1] || {}) : {};
       const pending = await this.getPendingSessions();
-      if (!eventId) return pending.length;
-      return pending.filter(s => !s.eventId || s.eventId === eventId).length;
+      const now = Date.now();
+      const includeHeld = Boolean(opts && opts.includeHeld) || this.isAutoLocalMode();
+      return pending.filter(s => {
+        if (eventId && s.eventId && s.eventId !== eventId) return false;
+        if (!includeHeld && s.holdSyncUntil && s.holdSyncUntil > now) return false;
+        return true;
+      }).length;
+    },
+
+    // 3b. Lepas seluruh holdSyncUntil lama saat halaman baru dibuka/di-refresh agar sesi yang terpotong refresh langsung tersinkron
+    async releaseStaleWriteAheadHolds() {
+      try {
+        const pending = await this.getPendingSessions();
+        const held = pending.filter(s => s.holdSyncUntil && s.holdSyncUntil > 0);
+        if (held.length === 0) return 0;
+        const db = await openDB();
+        await new Promise((resolve) => {
+          const tx = db.transaction(STORE_SESSIONS, 'readwrite');
+          const store = tx.objectStore(STORE_SESSIONS);
+          for (const rec of held) {
+            rec.holdSyncUntil = 0;
+            store.put(rec);
+          }
+          tx.oncomplete = resolve;
+          tx.onerror = resolve;
+        });
+        this.notifyChange();
+        return held.length;
+      } catch (e) {
+        return 0;
+      }
     },
 
     // 4. Hapus sesi setelah sukses sinkronisasi
@@ -627,7 +665,7 @@
         fd.append('tenantId', session.tenantId || 'tenant_studiokeren_01');
         fd.append('eventId', session.eventId || 'event_wedding_dimas_sarah');
         fd.append('deviceId', session.deviceId || 'dev_kiosk_win_01');
-        fd.append('localSessionId', session.id);
+        fd.append('localSessionId', session.localSessionId || session.id);
         fd.append('mode', session.mode || 'single');
         fd.append('startedAt', session.startedAt || new Date().toISOString());
         const doPrint = isLastBatch && Boolean(session.printRequested);
@@ -637,6 +675,7 @@
         if (session.paperConfirmed) fd.append('paperConfirmed', 'true');
         if (doPrint && session.completedLocally) fd.append('completedLocally', 'true');
         if (doPrint && session.printerName) fd.append('printerName', String(session.printerName));
+        if (doPrint && session.printerStation) fd.append('printerStation', String(session.printerStation));
         if ((parseInt(session.requestedPrintCopies, 10) || 0) > 0 || session.requestedPrintPaper) {
           fd.append('requestedPrintCopies', String(parseInt(session.requestedPrintCopies, 10) || 0));
           if (session.requestedPrintPaper) fd.append('requestedPrintPaper', session.requestedPrintPaper);
@@ -782,7 +821,11 @@
         }
       }
 
-      const pending = await this.getPendingSessions();
+      const allPending = await this.getPendingSessions();
+      const nowTs = Date.now();
+      const pending = opts?.manual
+        ? allPending
+        : allPending.filter(item => !item.holdSyncUntil || item.holdSyncUntil <= nowTs);
       if (pending.length === 0) return;
 
       this.isSyncing = true;
@@ -1507,8 +1550,34 @@
         }
       }, 15000);
 
-      // Cek antrean saat awal load
-      setTimeout(() => {
+      // Wake-up trigger saat layar tablet dinyalakan kembali / kembali ke tab / sinyal WiFi berubah (krusial saat tim Mingle jalan balik ke tenda!)
+      const triggerWakeupSync = () => {
+        if (this.isInternetOffline() || this.isSyncing) return;
+        this.checkServerHealth({ timeoutMs: 2800, silent: true }).then((healthy) => {
+          if (healthy && !this.isLocalDirectMode()) {
+            this.syncAllPending().catch(() => {});
+          }
+        }).catch(() => {});
+      };
+      try {
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') triggerWakeupSync();
+          });
+        }
+        window.addEventListener('focus', () => {
+          triggerWakeupSync();
+        });
+        if (typeof navigator !== 'undefined' && navigator.connection && typeof navigator.connection.addEventListener === 'function') {
+          navigator.connection.addEventListener('change', () => {
+            setTimeout(triggerWakeupSync, 600);
+          });
+        }
+      } catch (e) {}
+
+      // Cek antrean saat awal load (termasuk menyelamatkan sesi write-ahead yang sempat terpotong reload/refresh)
+      setTimeout(async () => {
+        await this.releaseStaleWriteAheadHolds();
         if (!this.isInternetOffline()) {
           if (this.isServerDown()) {
             this.checkServerHealth({ timeoutMs: 2500, silent: true });
@@ -1516,7 +1585,7 @@
             this.syncAllPending();
           }
         }
-      }, 2500);
+      }, 1600);
 
       this.notifyChange();
     }
