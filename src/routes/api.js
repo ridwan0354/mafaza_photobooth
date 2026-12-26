@@ -142,6 +142,47 @@ function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
     }
   }
 
+  // Lampirkan metadata Running Order (No Order RUN-XXX, Nama Pemesan, No. BIB) secara batch tanpa N+1 query
+  const passIds = Array.from(new Set(rows.map(r => r.guest_pass_id).filter(Boolean)));
+  const runByPass = new Map();
+  const runBySession = new Map();
+  const runByAsset = new Map();
+
+  try {
+    if (passIds.length > 0) {
+      const ph = passIds.map(() => '?').join(',');
+      const roRows = db.prepare(`
+        SELECT guest_pass_id, order_code, runner_name, bib_number, payment_status, qty_magnet
+        FROM running_orders
+        WHERE guest_pass_id IN (${ph})
+        ORDER BY created_at DESC, rowid DESC
+      `).all(...passIds);
+      for (const ro of roRows) {
+        if (ro.guest_pass_id && !runByPass.has(ro.guest_pass_id)) {
+          runByPass.set(ro.guest_pass_id, ro);
+        }
+      }
+    }
+    if (sessionIds.length > 0) {
+      const ph = sessionIds.map(() => '?').join(',');
+      const roiRows = db.prepare(`
+        SELECT roi.photo_session_id, roi.media_asset_id, ro.order_code, ro.runner_name, ro.bib_number, ro.payment_status, ro.qty_magnet
+        FROM running_order_items roi
+        JOIN running_orders ro ON roi.order_id = ro.id
+        WHERE roi.photo_session_id IN (${ph})
+        ORDER BY roi.created_at DESC, roi.rowid DESC
+      `).all(...sessionIds);
+      for (const ro of roiRows) {
+        if (ro.photo_session_id && !runBySession.has(ro.photo_session_id)) {
+          runBySession.set(ro.photo_session_id, ro);
+        }
+        if (ro.media_asset_id && !runByAsset.has(ro.media_asset_id)) {
+          runByAsset.set(ro.media_asset_id, ro);
+        }
+      }
+    }
+  } catch (e) {}
+
   return rows.map((row) => {
     const aJob = row.asset_id ? jobByAsset.get(row.asset_id) : null;
     const sJob = row.session_id ? jobBySession.get(row.session_id) : null;
@@ -149,11 +190,20 @@ function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
     if (aJob && sJob) {
       chosen = isNewerJob(sJob, aJob) ? sJob : aJob;
     }
+    const runMeta = (row.asset_id && runByAsset.get(row.asset_id))
+      || (row.guest_pass_id && runByPass.get(row.guest_pass_id))
+      || (row.session_id && runBySession.get(row.session_id))
+      || null;
     const base = {
       ...row,
       thumb_url: buildThumbUrl(row.file_path),
       print_job_id: chosen ? chosen.id : null,
-      print_copies: chosen ? chosen.copies : null
+      print_copies: chosen ? chosen.copies : null,
+      running_order_code: runMeta ? (runMeta.order_code || null) : null,
+      running_runner_name: runMeta ? (runMeta.runner_name || null) : null,
+      running_bib_number: runMeta ? (runMeta.bib_number || null) : null,
+      running_payment_status: runMeta ? (runMeta.payment_status || null) : null,
+      running_qty_magnet: runMeta ? (Number(runMeta.qty_magnet) || 0) : 0
     };
     if (includeFullPrintFields) {
       base.print_state = chosen ? chosen.state : null;

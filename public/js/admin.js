@@ -4990,7 +4990,7 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
 
     // 2. Render Full Gallery Grid (Foto Tab — gunakan thumbnail 360px + lazy loading + skip repaint bila data identik)
     if (galleryGrid) {
-      const nextGallerySig = `${normalizedEventId}|p${pagination.page}|` + cachedRecentPhotos.map(p => `${p.asset_id}|${p.file_path}|${p.print_job_id || ''}|${p.print_copies || ''}|${p.requested_print_copies || 0}|${p.requested_print_paper || ''}`).join(';');
+      const nextGallerySig = `${normalizedEventId}|p${pagination.page}|` + cachedRecentPhotos.map(p => `${p.asset_id}|${p.file_path}|${p.print_job_id || ''}|${p.print_copies || ''}|${p.requested_print_copies || 0}|${p.requested_print_paper || ''}|${p.running_order_code || ''}|${p.running_runner_name || ''}|${p.running_bib_number || ''}`).join(';');
       if (cachedRecentPhotos.length === 0) {
         if (galleryRenderedSignature !== `empty:${normalizedEventId}`) {
           galleryRenderedSignature = `empty:${normalizedEventId}`;
@@ -5010,6 +5010,18 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
           const timeStr = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '-';
           const isPrinted = !!photo.print_job_id;
           const reqOrder = getPhotoRequestedPrintOrder(photo);
+          const runCode = photo.running_order_code || '';
+          const runName = photo.running_runner_name || '';
+          const runBib = photo.running_bib_number || '';
+          const runBadgeHtml = (runCode || runName)
+            ? `<div style="background: #FFF5EE; border: 1.5px solid #FC4C02; border-radius: 10px; padding: 5px 8px; display: flex; flex-direction: column; gap: 2px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap;">
+                  <span style="font-size: 11px; font-weight: 900; color: #C2410C;">🏃 ${escapeHtml(runCode || 'Order Lari')}</span>
+                  ${runBib ? `<span style="font-size: 9.5px; font-weight: 800; color: #7A4B0E; background: #FFF4D6; border: 1px solid #E5B95C; padding: 1px 5px; border-radius: 6px;">BIB ${escapeHtml(runBib)}</span>` : ''}
+                </div>
+                ${runName ? `<div style="font-size: 11.5px; font-weight: 800; color: #381E11; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(runName)}">${escapeHtml(runName)}</div>` : ''}
+              </div>`
+            : '';
           const printBadgeHtml = isPrinted 
             ? `<span style="font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: rgba(39, 174, 96, 0.12); color: #27ae60; border: 1px solid rgba(39, 174, 96, 0.25);">🟢 Dicetak (${photo.print_copies || 1}x)</span>`
             : `<span style="font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: rgba(120, 120, 120, 0.12); color: var(--text-muted); border: 1px solid var(--border-soft);">⚪ Belum Cetak</span>`;
@@ -5032,7 +5044,9 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
                 <img src="${thumbSrc}" data-fullsrc="${escapeHtml(imgSrc)}" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackTried!=='1'&&this.dataset.fullsrc&&this.src!==this.dataset.fullsrc){this.dataset.fallbackTried='1';this.src=this.dataset.fullsrc;}else{this.onerror=null;this.style.opacity='0.2';}" style="max-height: 100%; max-width: 100%; object-fit: contain; border-radius: 8px;">
               </div>
               
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
+              ${runBadgeHtml}
+
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 2px;">
                 <span style="font-size: 12px; font-weight: 800; color: var(--caramel-brown); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px;" title="${escapeHtml(photo.event_name || '')}">
                   ${escapeHtml(photo.event_name || 'Event')}
                 </span>
@@ -5236,7 +5250,10 @@ function openPhotoPreviewModal(photo) {
 
   const imgSrc = photo.file_path || photo.media_url || '/assets/templates/strip-green-template.svg';
   if (img) img.src = imgSrc;
-  if (title) title.textContent = `Hasil Foto: ${photo.event_name || 'Photobooth'}`;
+  const runHeaderLabel = (photo.running_order_code || photo.running_runner_name)
+    ? `${photo.running_order_code || 'Order'}${photo.running_runner_name ? ` — ${photo.running_runner_name}` : ''}${photo.running_bib_number ? ` (BIB ${photo.running_bib_number})` : ''}`
+    : '';
+  if (title) title.textContent = runHeaderLabel ? `🏃 ${runHeaderLabel}` : `Hasil Foto: ${photo.event_name || 'Photobooth'}`;
   if (eventBadge) eventBadge.textContent = photo.event_name || 'Event Aktif';
 
   const previewReqOrder = getPhotoRequestedPrintOrder(photo);

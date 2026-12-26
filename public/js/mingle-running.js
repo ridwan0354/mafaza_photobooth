@@ -96,6 +96,9 @@
           : [{ id: 'operator_1', label: 'Operator 1' }, { id: 'operator_2', label: 'Operator 2' }];
         const saved = this.getSavedStation();
         this.printerStation = stations.some(s => s.id === saved) ? saved : stations[0].id;
+        if (cfg.qrisImageUrl && window.pbOfflineStore && typeof window.pbOfflineStore.precacheAssets === 'function') {
+          window.pbOfflineStore.precacheAssets([cfg.qrisImageUrl]);
+        }
       } else {
         this.activeOrder = null;
         this.stickerStates = [];
@@ -1398,6 +1401,53 @@
       }
     },
 
+    getWalkinCartTotal() {
+      const cfg = this.runCfg || {};
+      const p4 = Number(cfg.price4R) || 20000;
+      const p5 = Number(cfg.price5R) || 25000;
+      const pMag = Number(cfg.priceMagnet) || 5000;
+      let total = 0;
+      for (const item of (this.walkinCart || [])) {
+        const copies = Math.max(1, parseInt(item.copies, 10) || 1);
+        const mag = Math.max(0, parseInt(item.magnetQty, 10) || 0);
+        const unit = String(item.paperSize || '4R').toUpperCase() === '5R' ? p5 : p4;
+        total += unit * copies + pMag * mag;
+      }
+      if (this.walkinSoftcopyOnly && (!this.walkinCart || this.walkinCart.length === 0)) {
+        total = Number(cfg.priceSoftcopy) || 15000;
+      }
+      return total;
+    },
+
+    onWalkinMethodChange() {
+      const box = document.getElementById('mingleWalkinQrisBox');
+      if (!box) return;
+      const method = document.getElementById('mingleWalkinCoMethod')?.value || 'Tunai';
+      const isBooth = this._pendingWalkinLocation === 'booth';
+      const showQris = !isBooth && method === 'QRIS';
+      box.style.display = showQris ? 'block' : 'none';
+      if (!showQris) return;
+
+      const cfg = this.runCfg || {};
+      const qrisUrl = String(cfg.qrisImageUrl || '').trim();
+      const merchant = String(cfg.qrisMerchantName || '').trim();
+      const totalEl = document.getElementById('mingleWalkinQrisTotal');
+      const imgEl = document.getElementById('mingleWalkinQrisImg');
+      const missEl = document.getElementById('mingleWalkinQrisMissing');
+      const merchEl = document.getElementById('mingleWalkinQrisMerchant');
+
+      if (totalEl) totalEl.textContent = formatRp(this.getWalkinCartTotal());
+      if (merchEl) merchEl.textContent = merchant;
+      if (qrisUrl && imgEl) {
+        imgEl.src = qrisUrl;
+        imgEl.style.display = 'block';
+        if (missEl) missEl.style.display = 'none';
+      } else {
+        if (imgEl) imgEl.style.display = 'none';
+        if (missEl) missEl.style.display = 'block';
+      }
+    },
+
     openWalkinCheckoutModal(paymentLocation) {
       this._pendingWalkinLocation = paymentLocation === 'booth' ? 'booth' : 'field';
       const isBooth = this._pendingWalkinLocation === 'booth';
@@ -1413,6 +1463,7 @@
       document.getElementById('mingleWalkinCoName').value = (primarySt && primarySt.data && primarySt.data.runnerName) || '';
       document.getElementById('mingleWalkinCoBib').value = (primarySt && primarySt.data && primarySt.data.bibNumber) || '';
       document.getElementById('mingleWalkinCoErr').style.display = 'none';
+      this.onWalkinMethodChange();
       document.getElementById('mingleRunWalkinCheckoutModal').style.display = 'flex';
     },
 
