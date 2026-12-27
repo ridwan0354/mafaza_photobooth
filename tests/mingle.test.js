@@ -4447,4 +4447,23 @@ test('Special Gallery fast loading, 8GB RAM canvas hygiene, anti-hang Cetak Lang
   assert.match(adminJs, /pbComposePrintableSheetDataUrl\(canvas,\s*paperSize,\s*null,\s*'image\/jpeg'/);
 });
 
+test('Mingle tablet layout uses non-overlapping flex welcome header, high-contrast pills, and compact portrait Ready controls', () => {
+  const root = process.cwd();
+  const mingleHtml = fs.readFileSync(path.join(root, 'public/mingle.html'), 'utf8');
+  const mingleJs = fs.readFileSync(path.join(root, 'public/js/mingle.js'), 'utf8');
+
+  // Welcome header is in-flow flex (never overlapping position:fixed brand + right actions)
+  assert.match(mingleHtml, /class="mingle-welcome-header"/);
+  assert.match(mingleHtml, /\.mingle-welcome-top-left\s*\{[\s\S]*?position:\s*static;/);
+  assert.match(mingleHtml, /\.mingle-welcome-top-right\s*\{[\s\S]*?position:\s*static;/);
+  assert.match(mingleHtml, /\.mingle-welcome-top-right\s+\.mingle-status-pill\.offline\s*\{[\s\S]*?background:\s*#FFF9EE\s*!important;/);
+  // Tablet landscape & portrait responsive rules + compact Ready portrait fit
+  assert.match(mingleHtml, /@media\s*\(max-width:\s*1220px\)\s*and\s*\(min-width:\s*861px\)/);
+  assert.match(mingleHtml, /class="mingle-ready-meta-grid"/);
+  assert.match(mingleHtml, /class="mingle-ready-action-btns"/);
+  // High-contrast solid pill background in JS for Cetak Lokal · Antrean on dark event backgrounds
+  assert.match(mingleJs, /btn\.style\.background\s*=\s*'#EAF4F3'/);
+});
+
+
 

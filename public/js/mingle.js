@@ -498,12 +498,12 @@ class MingleBoothEngine {
         btn.style.color = '#7A5210';
       } else if (isLocalPrintOnly && count === 0) {
         btn.style.borderColor = '#5F8F8A';
-        btn.style.background = 'rgba(95, 143, 138, 0.12)';
-        btn.style.color = '#1F5B56';
+        btn.style.background = '#EAF4F3';
+        btn.style.color = '#164C47';
       } else {
         btn.style.borderColor = count > 0 ? '#5F8F8A' : '';
-        btn.style.background = count > 0 ? 'rgba(95, 143, 138, 0.16)' : '';
-        btn.style.color = count > 0 ? '#1F5B56' : '';
+        btn.style.background = count > 0 ? '#EAF4F3' : '';
+        btn.style.color = count > 0 ? '#164C47' : '';
       }
     }
   }

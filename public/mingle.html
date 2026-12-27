@@ -55,33 +55,169 @@
       display: none !important;
     }
 
+    body.mingle-on-welcome .mingle-shell {
+      padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      max-width: 100%;
+      width: 100%;
+      min-height: 100dvh;
+    }
+
     #screenMingleWelcome {
-      min-height: calc(100dvh - 80px);
+      min-height: calc(100dvh - 30px);
       align-items: center;
-      justify-content: center;
+      justify-content: space-between;
       text-align: center;
       position: relative;
+      gap: 12px;
+    }
+
+    .mingle-welcome-header {
+      width: 100%;
+      max-width: 1380px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      position: relative;
+      z-index: 40;
+      box-sizing: border-box;
     }
 
     .mingle-welcome-top-left {
-      position: fixed;
-      top: 24px;
-      left: 24px;
-      z-index: 40;
+      position: static;
       display: flex;
       align-items: center;
+      flex-shrink: 0;
+    }
+
+    .mingle-welcome-brand-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 36px;
+      background: #FFFDF9;
+      padding: 0 14px;
+      border-radius: var(--radius-pill, 999px);
+      border: 2px solid var(--border-soft, #EAD8C7);
+      box-shadow: 0 4px 12px rgba(123, 72, 46, 0.16);
+      white-space: nowrap;
+      box-sizing: border-box;
+      max-width: 240px;
+    }
+
+    .mingle-welcome-brand-pill #mingleWelcomeBrandTitle {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 185px;
+      display: inline-block;
     }
 
     .mingle-welcome-top-right {
-      position: fixed;
-      top: 24px;
-      right: 24px;
-      z-index: 40;
+      position: static;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
       justify-content: flex-end;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .mingle-welcome-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill, 999px);
+      border: 2px solid var(--border-soft, #EAD8C7);
+      background: #FFFDF9;
+      font-size: 12.5px;
+      font-weight: 800;
+      color: var(--caramel-brown, #7B482E);
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(123, 72, 46, 0.14);
+      line-height: 1;
+      box-sizing: border-box;
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .mingle-welcome-top-right .mingle-status-pill {
+      background: #EAF4F3 !important;
+      color: #164C47 !important;
+      border: 2px solid #5F8F8A !important;
+    }
+
+    .mingle-welcome-top-right .mingle-status-pill.offline {
+      background: #FFF9EE !important;
+      color: #6E4710 !important;
+      border: 2px solid #D4A754 !important;
+    }
+
+    .mingle-welcome-pill:active {
+      transform: scale(0.97);
+    }
+
+    .mingle-welcome-pill.is-station {
+      background: #FFF5EE;
+      border-color: #FC4C02;
+      color: #C93B00;
+      padding: 0 10px;
+      box-shadow: 0 4px 12px rgba(252, 76, 2, 0.14);
+    }
+
+    .mingle-welcome-pill.is-event {
+      border-color: #D4A754;
+      color: #7B482E;
+    }
+
+    .mingle-welcome-pill.is-photos {
+      border-color: #7B482E;
+      color: #7B482E;
+    }
+
+    .mingle-welcome-pill.is-fullscreen {
+      border-color: var(--coral, #E6786B);
+      color: var(--coral, #E6786B);
+      box-shadow: 0 4px 12px rgba(230, 120, 107, 0.18);
+    }
+
+    .mingle-welcome-hero {
+      flex: 1;
+      width: 100%;
+      max-width: 720px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      z-index: 25;
+      text-align: center;
+      padding: 12px 16px 28px;
+      box-sizing: border-box;
+    }
+
+    #mingleWelcomeHeadlineText {
+      font-size: clamp(32px, 5vw, 52px);
+      font-weight: 800;
+      color: var(--caramel-brown);
+      line-height: 1.15;
+      margin: 0 0 24px;
+      text-shadow: 0 2px 4px rgba(123, 72, 46, 0.05);
+    }
+
+    .mingle-welcome-cta-row {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      width: 100%;
     }
 
     .mingle-wrapper.has-custom-bg .mingle-topbar,
@@ -268,7 +404,7 @@
         max-height: 100dvh;
         max-width: 100%;
         width: 100%;
-        padding: 8px 12px 38px;
+        padding: 8px 12px 14px;
         gap: 8px;
         overflow: hidden;
       }
@@ -438,12 +574,210 @@
       }
     }
 
+    /* Tablet Lanskap (iPad Mini 1024x768, Android Tab 10"-11" lanskap): bar atas kompak & layar kerja maksimal */
+    @media (max-width: 1220px) and (min-width: 861px) {
+      .mingle-welcome-header {
+        gap: 6px;
+        flex-wrap: nowrap;
+      }
+      .mingle-welcome-brand-pill {
+        height: 32px;
+        padding: 0 10px;
+        gap: 5px;
+        max-width: 160px;
+      }
+      .mingle-welcome-brand-pill #mingleWelcomeBrandTitle {
+        font-size: 12.5px !important;
+        max-width: 120px;
+      }
+      .mingle-welcome-top-right {
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      .mingle-welcome-pill,
+      .mingle-welcome-top-right .mingle-status-pill {
+        height: 32px;
+        padding: 0 8px !important;
+        font-size: 11px !important;
+      }
+      .mingle-topbar {
+        padding: 6px 10px;
+        gap: 8px;
+        border-radius: 14px;
+      }
+      .mingle-brand {
+        gap: 8px;
+      }
+      .mingle-brand img {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+      }
+      .mingle-brand-title {
+        font-size: 14px;
+      }
+      .mingle-brand-sub {
+        font-size: 11px;
+        max-width: 200px;
+      }
+      .mingle-topbar-actions {
+        gap: 5px;
+        justify-content: flex-end;
+      }
+      .mingle-topbar-actions > .btn,
+      .mingle-topbar-actions > a.btn,
+      .mingle-topbar-actions .mingle-status-pill,
+      .mingle-topbar-actions select {
+        padding: 5px 9px !important;
+        font-size: 11px !important;
+        line-height: 1.2 !important;
+      }
+      body.mingle-on-ready .mingle-ready-grid,
+      body.mingle-on-ready .mingle-ready-grid.is-landscape {
+        grid-template-columns: minmax(0, 1fr) minmax(255px, 305px) !important;
+      }
+      body.mingle-on-result .mingle-result-grid,
+      body.mingle-on-result .mingle-result-grid.is-landscape {
+        grid-template-columns: minmax(0, 1.35fr) minmax(265px, 315px) !important;
+      }
+      body.mingle-on-result .mingle-qr-box img {
+        width: clamp(94px, 18dvh, 138px);
+        height: clamp(94px, 18dvh, 138px);
+      }
+      #mingleReadyControlsHeader .btn,
+      #mingleReadyControlsHeader button {
+        font-size: 10.5px !important;
+        padding: 4px 8px !important;
+      }
+    }
+
+    @media (min-width: 861px) and (max-height: 820px) and (orientation: landscape) {
+      body.mingle-on-result #mingleFilterRow {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        justify-content: flex-start;
+        padding-bottom: 2px;
+        scrollbar-width: none;
+      }
+      body.mingle-on-result #mingleFilterRow::-webkit-scrollbar {
+        display: none;
+      }
+      body.mingle-on-result #mingleFilterRow .mingle-filter-btn {
+        flex-shrink: 0;
+      }
+    }
+
     body.mingle-top-live .mingle-shell {
       max-width: 100%;
       width: 100%;
     }
 
     @media (max-width: 860px), (orientation: portrait) {
+      .mingle-shell {
+        padding: max(10px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
+        gap: 10px;
+      }
+      .mingle-welcome-header {
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        background: rgba(255, 253, 249, 0.82);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1.5px solid rgba(234, 216, 199, 0.85);
+        border-radius: 20px;
+        padding: 10px;
+        box-shadow: 0 8px 24px rgba(24, 14, 9, 0.16);
+      }
+      .mingle-welcome-top-left {
+        justify-content: center;
+      }
+      .mingle-welcome-brand-pill {
+        height: 34px;
+        padding: 0 14px;
+      }
+      .mingle-welcome-top-right {
+        width: 100%;
+        justify-content: center;
+        gap: 6px;
+      }
+      .mingle-welcome-pill,
+      .mingle-welcome-top-right .mingle-status-pill {
+        height: 32px;
+        padding: 0 10px !important;
+        font-size: 11.5px !important;
+      }
+      .mingle-welcome-hero {
+        padding: 12px 10px 24px;
+      }
+      #mingleWelcomeHeadlineText {
+        font-size: clamp(30px, 6.2vw, 44px);
+        margin-bottom: 20px;
+      }
+      .mingle-welcome-cta-row .btn-large {
+        padding: 14px 24px !important;
+        font-size: 16.5px !important;
+      }
+      .mingle-topbar {
+        padding: 8px 10px;
+        gap: 7px;
+        border-radius: 16px;
+      }
+      .mingle-brand {
+        width: 100%;
+        gap: 9px;
+      }
+      .mingle-brand img {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+      }
+      .mingle-brand-title {
+        font-size: 15px;
+      }
+      .mingle-brand-sub {
+        font-size: 11.5px;
+        max-width: calc(100vw - 110px);
+      }
+      .mingle-topbar-actions {
+        width: 100%;
+        gap: 5px;
+        justify-content: flex-start;
+      }
+      .mingle-topbar-actions > .btn,
+      .mingle-topbar-actions > a.btn,
+      .mingle-topbar-actions .mingle-status-pill,
+      .mingle-topbar-actions select {
+        padding: 5px 9px !important;
+        font-size: 11px !important;
+        line-height: 1.2 !important;
+      }
+      .mingle-hero-note {
+        padding: 11px 13px;
+        border-radius: 16px;
+      }
+      .mingle-files-mode-card {
+        padding: 12px 14px;
+        border-radius: 16px;
+      }
+      #mingleCameraOrientRow {
+        border-radius: 16px !important;
+        padding: 8px 10px !important;
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .mingle-frames-grid {
+        grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+        gap: 12px;
+      }
+      .mingle-frame-thumb {
+        height: 175px;
+      }
+      .mingle-card {
+        padding: 12px;
+        gap: 10px;
+        border-radius: 18px;
+      }
       .mingle-ready-grid,
       .mingle-result-grid,
       .mingle-ready-grid.is-landscape,
@@ -451,22 +785,131 @@
       body.mingle-top-live .mingle-ready-grid,
       body.mingle-top-live .mingle-ready-grid.is-landscape {
         grid-template-columns: minmax(0, 1fr) !important;
+        gap: 10px;
+      }
+      .mingle-viewfinder {
+        min-height: 220px;
+        max-height: 44dvh;
+      }
+      .mingle-viewfinder.is-landscape {
+        height: auto;
+        max-height: 43dvh;
+        width: 100%;
       }
       .mingle-viewfinder.is-portrait {
-        height: min(68dvh, 96vw);
-        max-height: 74dvh;
+        height: min(44dvh, 72vw);
+        max-height: 44dvh;
         width: auto;
         max-width: 100%;
       }
       body.mingle-top-live .mingle-viewfinder,
       body.mingle-top-live .mingle-viewfinder.is-landscape {
-        min-height: 260px;
-        height: min(62dvh, 62vw);
-        max-height: 70dvh;
+        min-height: 250px;
+        height: min(54dvh, 62vw);
+        max-height: 56dvh;
       }
       body.mingle-top-live .mingle-viewfinder.is-portrait {
-        height: min(68dvh, 88vw);
-        max-height: 74dvh;
+        height: min(56dvh, 84vw);
+        max-height: 58dvh;
+      }
+      #mingleReadyControlsHeader .btn,
+      #mingleReadyControlsHeader button {
+        font-size: 11px !important;
+        padding: 4px 8px !important;
+      }
+      /* Padatkan kartu kontrol Ready di Tablet Potret agar tombol Jepret langsung terlihat tanpa scroll */
+      .mingle-ready-controls-card {
+        padding: 10px 12px !important;
+        gap: 8px !important;
+      }
+      .mingle-ready-section-label {
+        display: none !important;
+      }
+      .mingle-ready-meta-grid {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
+        gap: 8px !important;
+        align-items: stretch;
+      }
+      .mingle-ready-frame-box {
+        padding: 7px 9px !important;
+        border-radius: 12px !important;
+        gap: 9px !important;
+      }
+      .mingle-ready-frame-box #mingleSelectedThumb {
+        width: 44px !important;
+        height: 56px !important;
+        border-radius: 8px !important;
+        padding: 2px !important;
+      }
+      .mingle-ready-frame-box #mingleSelectedName {
+        font-size: 13.5px !important;
+        margin-bottom: 3px !important;
+      }
+      .mingle-ready-shots-row {
+        flex-direction: column;
+        align-items: stretch !important;
+        justify-content: center !important;
+        padding: 7px 9px !important;
+        gap: 4px !important;
+      }
+      .mingle-ready-shots-row select {
+        width: 100%;
+      }
+      .mingle-ready-controls-card .mingle-shutter-banner {
+        padding: 7px 10px !important;
+        border-radius: 12px !important;
+      }
+      .mingle-ready-controls-card .mingle-shutter-banner p {
+        font-size: 11.5px !important;
+      }
+      .mingle-ready-action-btns {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+        gap: 8px !important;
+      }
+      .mingle-ready-action-btns #btnMingleFinishSession {
+        grid-column: 1 / -1;
+        padding: 11px 12px !important;
+        font-size: 14px !important;
+      }
+      .mingle-ready-action-btns #btnMingleScreenCapture {
+        padding: 11px 12px !important;
+        font-size: 14px !important;
+      }
+      .mingle-ready-action-btns #btnMingleReadyBackWelcome {
+        padding: 11px 10px !important;
+        font-size: 12.5px !important;
+      }
+      .mingle-canvas-stage {
+        min-height: 260px;
+        max-height: 50dvh;
+      }
+      #mingleFinalCanvas,
+      #mingleFinalCanvas.is-landscape {
+        max-height: calc(50dvh - 18px);
+      }
+      .mingle-qr-box {
+        padding: 12px;
+        gap: 8px;
+      }
+      .mingle-qr-box img {
+        width: 168px;
+        height: 168px;
+      }
+      .mingle-filter-btn {
+        padding: 5px 9px;
+        font-size: 11px;
+      }
+    }
+
+    @media (max-width: 540px) {
+      .mingle-welcome-cta-row {
+        flex-direction: column;
+      }
+      .mingle-welcome-cta-row .btn-large {
+        width: 100%;
+        max-width: 340px;
       }
     }
 
@@ -1117,47 +1560,49 @@
       <!-- Banner Order Pelari Aktif (Hanya tampil saat Event Lari & sudah scan QR pelari) -->
       <div id="mingleRunActiveOrderBar" style="display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: linear-gradient(135deg, #FFF5EE, #FFF9E6); border: 2px solid #FC4C02; border-radius: 16px; padding: 8px 14px; box-shadow: 0 4px 12px rgba(252,76,2,0.12);"></div>
 
-      <!-- SCREEN 0: WELCOME SAMBUTAN EVENT (SAMA PERSIS TAMPILAN KIOSK) -->
+      <!-- SCREEN 0: WELCOME SAMBUTAN EVENT (SAMA PERSIS TAMPILAN KIOSK, ANTI-TUMPUK DI TABLET LANSKAP & POTRET) -->
       <section id="screenMingleWelcome" class="mingle-screen active">
-        <div class="mingle-welcome-top-left">
-          <div style="display: flex; align-items: center; gap: 8px; background: var(--cream-card); padding: 8px 18px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); box-shadow: 0 4px 12px rgba(123,72,46,0.12);">
-            <span style="font-size: 18px;">📷</span>
-            <span id="mingleWelcomeBrandTitle" style="font-family: var(--font-heading); font-size: 16px; font-weight: 700; color: var(--caramel-brown); letter-spacing: 0.8px;">MAFAZA</span>
+        <div class="mingle-welcome-header">
+          <div class="mingle-welcome-top-left">
+            <div class="mingle-welcome-brand-pill">
+              <span style="font-size: 17px;">📷</span>
+              <span id="mingleWelcomeBrandTitle" style="font-family: var(--font-heading); font-size: 15px; font-weight: 700; color: var(--caramel-brown); letter-spacing: 0.7px;">MAFAZA</span>
+            </div>
+          </div>
+
+          <div class="mingle-welcome-top-right">
+            <span id="mingleWelcomeCamPill" class="mingle-status-pill offline mingle-welcome-pill">📷 Kamera Tablet</span>
+            <span id="mingleRunStationWrapWelcome" style="display: none;">
+              <select id="mingleRunStationSelectWelcome" class="mingle-welcome-pill is-station" onchange="window.MafazaMingleRunning && window.MafazaMingleRunning.setStation(this.value)"></select>
+            </span>
+            <button type="button" id="btnMingleDeviceEventLockWelcomeUnused" style="display:none;"></button>
+            <button type="button" id="btnMingleWelcomeDeviceEventLock" class="mingle-welcome-pill is-event" onclick="mingle.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini">
+              🎪 Event
+            </button>
+            <button type="button" id="btnMingleWelcomeEventPhotos" class="mingle-welcome-pill is-photos" onclick="mingle.openEventPhotosModal()">
+              🖼️ Hasil Foto
+            </button>
+            <button type="button" id="btnMingleWelcomeOfflineGallery" class="mingle-welcome-pill" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(mingle.eventId, mingle.eventName)">
+              📂 Antrean Offline
+            </button>
+            <button type="button" id="btnMingleWelcomeHardReload" class="mingle-welcome-pill" onclick="window.pbHardReloadApp && window.pbHardReloadApp(this)" title="Muat Ulang Bersih (setara Ctrl+Shift+R)">
+              ⚡ Hard Refresh
+            </button>
+            <button type="button" class="mingle-welcome-pill is-fullscreen" onclick="mingle.toggleFullScreen()">
+              ⛶ Layar Penuh
+            </button>
+            <a id="linkMingleToKioskWelcome" class="mingle-welcome-pill" href="/kiosk?fullscreen=1">
+              🖥️ Mode Kiosk
+            </a>
           </div>
         </div>
 
-        <div class="mingle-welcome-top-right">
-          <span id="mingleWelcomeCamPill" class="mingle-status-pill offline" style="background: var(--cream-card); box-shadow: 0 4px 12px rgba(123,72,46,0.12);">📷 Mode Kamera Tablet</span>
-          <span id="mingleRunStationWrapWelcome" style="display: none;">
-            <select id="mingleRunStationSelectWelcome" onchange="window.MafazaMingleRunning && window.MafazaMingleRunning.setStation(this.value)" style="background: #FFF5EE; padding: 8px 12px; border-radius: var(--radius-pill); border: 2px solid #FC4C02; font-size: 13px; font-weight: 800; color: #C93B00; cursor: pointer; box-shadow: 0 4px 12px rgba(252,76,2,0.14);"></select>
-          </span>
-          <button type="button" id="btnMingleDeviceEventLockWelcomeUnused" style="display:none;"></button>
-          <button type="button" id="btnMingleWelcomeDeviceEventLock" onclick="mingle.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #D4A754; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
-            🎪 Event
-          </button>
-          <button type="button" id="btnMingleWelcomeEventPhotos" onclick="mingle.openEventPhotosModal()" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #7B482E; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
-            🖼️ Hasil Foto
-          </button>
-          <button type="button" id="btnMingleWelcomeOfflineGallery" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(mingle.eventId, mingle.eventName)" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
-            📂 Antrean Offline
-          </button>
-          <button type="button" id="btnMingleWelcomeHardReload" onclick="window.pbHardReloadApp && window.pbHardReloadApp(this)" title="Muat Ulang Bersih (setara Ctrl+Shift+R)" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 800; color: var(--caramel-brown); cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
-            ⚡ Hard Refresh
-          </button>
-          <button type="button" onclick="mingle.toggleFullScreen()" style="background: var(--cream-card); padding: 8px 16px; border-radius: var(--radius-pill); border: 2px solid var(--coral); font-size: 13px; font-weight: 800; color: var(--coral); cursor: pointer; box-shadow: 0 4px 12px rgba(230,120,107,0.18);">
-            ⛶ Layar Penuh
-          </button>
-          <a id="linkMingleToKioskWelcome" href="/kiosk?fullscreen=1" style="background: var(--cream-card); padding: 8px 16px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); font-size: 13px; font-weight: 700; color: var(--caramel-brown); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(123,72,46,0.1);">
-            🖥️ Mode Kiosk
-          </a>
-        </div>
-
-        <div style="max-width: 680px; position: relative; z-index: 25; text-align: center; padding: 16px;">
-          <h1 id="mingleWelcomeHeadlineText" style="font-size: 52px; font-weight: 800; color: var(--caramel-brown); line-height: 1.15; margin-bottom: 28px; text-shadow: 0 2px 4px rgba(123,72,46,0.05);">
+        <div class="mingle-welcome-hero">
+          <h1 id="mingleWelcomeHeadlineText">
             Abadikan<br>Momen Spesialmu<br>Di Sini! 😊
           </h1>
 
-          <div style="display: flex; justify-content: center; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <div class="mingle-welcome-cta-row">
             <button id="mingleWelcomeStartBtn" type="button" class="btn btn-coral btn-large" style="cursor: pointer;" onclick="mingle.enterFrameSelection()">
               Mulai Foto ➔
             </button>
@@ -1166,7 +1611,7 @@
             </button>
           </div>
           <div style="margin-top: 14px;">
-            <button type="button" onclick="mingle.startFilesOnlyMode()" style="background: rgba(255, 251, 245, 0.88); backdrop-filter: blur(8px); padding: 6px 14px; border-radius: 999px; border: 1.5px solid var(--border-soft); color: var(--caramel-brown); font-size: 12px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.12);">
+            <button type="button" onclick="mingle.startFilesOnlyMode()" style="background: rgba(255, 251, 245, 0.9); backdrop-filter: blur(8px); padding: 7px 15px; border-radius: 999px; border: 1.5px solid var(--border-soft); color: var(--caramel-brown); font-size: 12px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.12);">
               📁 Mode Jual File (Banyak Foto Tanpa Bingkai)
             </button>
           </div>
@@ -1315,27 +1760,29 @@
 
         <div class="mingle-card mingle-ready-controls-card" style="justify-content: flex-start; gap: 10px;">
           <div style="display: flex; flex-direction: column; gap: 10px;">
-            <div style="font-size: 12px; font-weight: 800; color: var(--text-muted);">MODE &amp; BINGKAI TERPILIH</div>
-            <div style="display: flex; gap: 12px; align-items: center; background: #FFF; border: 1.5px solid var(--border-soft); border-radius: 16px; padding: 10px;">
-              <img id="mingleSelectedThumb" src="/assets/templates/single-green-template.svg" alt="Bingkai" style="width: 72px; height: 96px; object-fit: contain; background: #2E2A3B; border-radius: 10px; padding: 4px;">
-              <div style="min-width: 0;">
-                <h3 id="mingleSelectedName" style="margin: 0 0 4px; font-size: 15.5px; font-weight: 800; color: var(--caramel-brown);">Bingkai Mingle</h3>
-                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                  <span id="mingleSelectedFormatBadge" class="sticker-badge sticker-mustard" style="font-size: 11px;">4R Potret</span>
-                  <span id="mingleShotsProgressPill" class="sticker-badge sticker-teal" style="font-size: 11px;">📸 0 / 1 Foto</span>
+            <div class="mingle-ready-section-label" style="font-size: 12px; font-weight: 800; color: var(--text-muted);">MODE &amp; BINGKAI TERPILIH</div>
+            <div class="mingle-ready-meta-grid" style="display: flex; flex-direction: column; gap: 10px;">
+              <div class="mingle-ready-frame-box" style="display: flex; gap: 12px; align-items: center; background: #FFF; border: 1.5px solid var(--border-soft); border-radius: 16px; padding: 10px;">
+                <img id="mingleSelectedThumb" src="/assets/templates/single-green-template.svg" alt="Bingkai" style="width: 72px; height: 96px; object-fit: contain; background: #2E2A3B; border-radius: 10px; padding: 4px; flex-shrink: 0;">
+                <div style="min-width: 0;">
+                  <h3 id="mingleSelectedName" style="margin: 0 0 4px; font-size: 15.5px; font-weight: 800; color: var(--caramel-brown);">Bingkai Mingle</h3>
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <span id="mingleSelectedFormatBadge" class="sticker-badge sticker-mustard" style="font-size: 11px;">4R Potret</span>
+                    <span id="mingleShotsProgressPill" class="sticker-badge sticker-teal" style="font-size: 11px;">📸 0 / 1 Foto</span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #FFF; border: 1.5px solid var(--border-soft); border-radius: 12px; padding: 8px 10px;">
-              <span style="font-size: 11.5px; font-weight: 800; color: var(--caramel-brown);">🎯 Jumlah Cekrek:</span>
-              <select id="mingleReadyShotsSelect" onchange="mingle.setShotsOverride(this.value)" style="padding: 5px 8px; border-radius: 8px; border: 1.5px solid var(--border-soft); background: var(--cream-card); font-size: 12px; font-weight: 800; color: var(--caramel-brown);">
-                <option value="1">1× Langsung Jadi</option>
-                <option value="2">2× Pose</option>
-                <option value="3">3× Pose</option>
-                <option value="4">4× Pose</option>
-                <option value="unlimited">♾️ Banyak Foto (Bebas)</option>
-              </select>
+              <div class="mingle-ready-shots-row" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #FFF; border: 1.5px solid var(--border-soft); border-radius: 12px; padding: 8px 10px;">
+                <span style="font-size: 11.5px; font-weight: 800; color: var(--caramel-brown);">🎯 Jumlah Cekrek:</span>
+                <select id="mingleReadyShotsSelect" onchange="mingle.setShotsOverride(this.value)" style="padding: 5px 8px; border-radius: 8px; border: 1.5px solid var(--border-soft); background: var(--cream-card); font-size: 12px; font-weight: 800; color: var(--caramel-brown);">
+                  <option value="1">1× Langsung Jadi</option>
+                  <option value="2">2× Pose</option>
+                  <option value="3">3× Pose</option>
+                  <option value="4">4× Pose</option>
+                  <option value="unlimited">♾️ Banyak Foto (Bebas)</option>
+                </select>
+              </div>
             </div>
 
             <!-- Strip Thumbnail Hasil Foto (Di Sebelah Kanan, Tepat Di Bawah Jumlah Cekrek · Klik Untuk Perbesar) -->
@@ -1357,7 +1804,7 @@
             </p>
           </div>
 
-          <div style="display: flex; flex-direction: column; gap: 10px;">
+          <div class="mingle-ready-action-btns" style="display: flex; flex-direction: column; gap: 10px;">
             <button type="button" id="btnMingleFinishSession" class="btn" style="display: none; width: 100%; padding: 14px; font-size: 15px; font-weight: 800; background: #1F5B56; color: #FFF; border-radius: 14px;" onclick="mingle.finishCaptureSession()">
               ✅ Selesai Foto &amp; Buat QR Galeri ➔
             </button>
@@ -1846,6 +2293,6 @@
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
   <script src="/js/strava-stickers.js?v=run-v1.4"></script>
   <script src="/js/mingle-running.js?v=run-v1.8"></script>
-  <script src="/js/mingle.js?v=4.19-sync-ev"></script>
+  <script src="/js/mingle.js?v=4.19-tablet-ui"></script>
 </body>
 </html>
