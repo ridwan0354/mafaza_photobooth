@@ -3784,6 +3784,10 @@ class MingleBoothEngine {
     ));
   }
 
+  isServerPrintHiddenForEvent() {
+    return Boolean(this.eventConfig && this.eventConfig.showServerPrint === false);
+  }
+
   openPrintOptionsModal() {
     if (this.filesOnlyMode) {
       this.showToast('Mode Jual File tidak memakai bingkai cetak.', 'ℹ️', 2200);
@@ -3798,13 +3802,37 @@ class MingleBoothEngine {
     this.setModalPrintPaper(this.isDefaultTemplate5R() ? '5R' : '4R');
     const readyCheck = document.getElementById('minglePaperAlreadyReadyCheck');
     if (readyCheck) readyCheck.checked = false;
+
+    const hideServer = this.isServerPrintHiddenForEvent();
     const confirmBtn = document.getElementById('minglePrintModalConfirmBtn');
+    const localBtn = document.getElementById('minglePrintModalLocalBtn');
+    const notice5rText = document.getElementById('minglePrint5rNoticeText');
+    const readyRow = document.getElementById('minglePaperReadyRow');
+
     if (confirmBtn) {
+      confirmBtn.style.display = hideServer ? 'none' : '';
       confirmBtn.innerText = this.isAutoLocalMode()
         ? '⚡ Cetak Langsung (Mode Lokal Otomatis)'
         : (this.isLocalPrintMode()
           ? (this.isLocalStorageMode() ? '⚡ Cetak Langsung (Mode Lokal)' : '⚡ Cetak Langsung (QR Tetap Server)')
           : '🚀 Kirim Cetak ke Server');
+    }
+    if (localBtn) {
+      if (hideServer) {
+        localBtn.className = 'btn btn-coral';
+        localBtn.style.cssText = 'flex: 1; padding: 12px 14px; font-size: 14px; font-weight: 800;';
+      } else {
+        localBtn.className = 'btn btn-secondary';
+        localBtn.style.cssText = 'flex: 1; padding: 9px 12px; font-size: 12px; font-weight: 700;';
+      }
+    }
+    if (notice5rText) {
+      notice5rText.innerHTML = hideServer
+        ? '<strong>⚠️ Kertas 5R (Cetak Lokal):</strong> Pastikan kertas <strong>5R (13×18 cm)</strong> sudah terpasang di printer sebelum mencetak.'
+        : '<strong>⚠️ Konfirmasi Kertas 5R:</strong> Laptop Printer / Admin akan memunculkan popup konfirmasi penggantian kertas 5R terlebih dahulu sebelum mencetak.';
+    }
+    if (readyRow) {
+      readyRow.style.display = hideServer ? 'none' : 'flex';
     }
     modal.style.display = 'flex';
   }

@@ -818,6 +818,25 @@
 
       this.setReprintCopies(1);
       this.setReprintPaper(defaultPaper);
+
+      const hideServer = typeof window.isServerPrintHiddenForEvent === 'function'
+        && window.isServerPrintHiddenForEvent(this.currentEventId);
+      const btnSrv = document.getElementById('btnAdminRunReprintServer');
+      const stWrap = document.getElementById('adminRunReprintStationWrap');
+      const btnLoc = document.getElementById('btnAdminRunReprintLocal');
+      if (btnSrv) btnSrv.style.display = hideServer ? 'none' : '';
+      if (stWrap) stWrap.style.display = hideServer ? 'none' : '';
+      if (btnLoc) {
+        btnLoc.className = hideServer ? 'btn btn-coral' : 'btn btn-secondary';
+        btnLoc.style.cssText = hideServer
+          ? 'flex: 1; padding: 12px 14px; font-size: 14px; font-weight: 800;'
+          : 'flex: 1; padding: 9px 12px; font-size: 12.5px; font-weight: 800; background: var(--cream-bg); color: var(--caramel-brown);';
+      }
+      if (hideServer) {
+        const notice5r = document.getElementById('adminRunReprint5rNotice');
+        if (notice5r) notice5r.style.display = 'none';
+      }
+
       const modal = document.getElementById('adminRunningReprintModal');
       if (modal) modal.style.display = 'flex';
     },

@@ -637,6 +637,7 @@ class KioskEngine {
           this.syncDeviceEventLockUI();
           this.applyKioskWelcomeText();
           this.applyKioskBackground();
+          this.syncPrintOptionsModalLabels();
           this.syncDefaultEventPhotoFilter(false);
           this.applyCameraImageAdjustToLiveVideo();
           this.renderStepProgressBars();
@@ -731,6 +732,7 @@ class KioskEngine {
           this.syncDeviceEventLockUI();
           this.applyKioskWelcomeText();
           this.applyKioskBackground();
+          this.syncPrintOptionsModalLabels();
           this.syncDefaultEventPhotoFilter(false);
           this.applyCameraImageAdjustToLiveVideo();
           this.renderStepProgressBars();
@@ -6438,42 +6440,64 @@ class KioskEngine {
     }).catch(err => console.warn('Offline session save error:', err));
   }
 
+  isServerPrintHiddenForEvent() {
+    return Boolean(this.eventConfig && this.eventConfig.showServerPrint === false);
+  }
+
   syncPrintOptionsModalLabels() {
     const isAutoLocal = this.isAutoLocalMode();
     const isServerDown = this.isServerDownMode();
     const isLocalPrint = this.isEffectiveLocalPrintMode();
     const isLocalStorage = this.isLocalStorageMode();
+    const hideServer = this.isServerPrintHiddenForEvent();
     const sub = document.getElementById('kioskPrintModalSubtitle');
     const confirmBtn = document.getElementById('kioskPrintModalConfirmBtn');
+    const localBtn = document.getElementById('kioskPrintModalLocalBtn');
+    const directRow = document.getElementById('kioskResultDirectPrintRow');
     const notice5r = document.getElementById('kioskPrint5rNoticeText');
     const readyRow = document.getElementById('kioskPaperReadyRow');
+    if (directRow && directRow.style) {
+      directRow.style.display = hideServer ? 'none' : 'flex';
+    }
     if (sub) {
-      sub.innerText = isAutoLocal
-        ? (isServerDown
-          ? '🔴 Server Down — Mode Lokal Otomatis: pilih 4R / 5R lalu langsung cetak ke printer lokal'
-          : '⚡ Internet Mati — Mode Lokal Otomatis: pilih 4R / 5R lalu langsung cetak ke printer lokal')
-        : (isLocalPrint
-          ? (isLocalStorage
-            ? 'Mode Tahan Upload Aktif: pilih 4R / 5R lalu langsung cetak ke printer laptop'
-            : 'Cetak Lokal Aktif: pilih 4R / 5R, foto & QR tetap tersimpan di server')
-          : (this.preferredPrintAction === 'direct'
-            ? 'Pilih ukuran kertas 4R / 5R lalu ketuk Cetak Langsung atau Kirim Cetak ke Server'
-            : 'Pilih jumlah lembar & ukuran kertas 4R / 5R sebelum mencetak'));
+      sub.innerText = hideServer
+        ? 'Mode Print Lokal Event Ini: pilih jumlah lembar & ukuran 4R / 5R lalu ketuk Cetak Langsung'
+        : (isAutoLocal
+          ? (isServerDown
+            ? '🔴 Server Down — Mode Lokal Otomatis: pilih 4R / 5R lalu langsung cetak ke printer lokal'
+            : '⚡ Internet Mati — Mode Lokal Otomatis: pilih 4R / 5R lalu langsung cetak ke printer lokal')
+          : (isLocalPrint
+            ? (isLocalStorage
+              ? 'Mode Tahan Upload Aktif: pilih 4R / 5R lalu langsung cetak ke printer laptop'
+              : 'Cetak Lokal Aktif: pilih 4R / 5R, foto & QR tetap tersimpan di server')
+            : (this.preferredPrintAction === 'direct'
+              ? 'Pilih ukuran kertas 4R / 5R lalu ketuk Cetak Langsung atau Kirim Cetak ke Server'
+              : 'Pilih jumlah lembar & ukuran kertas 4R / 5R sebelum mencetak')));
     }
     if (confirmBtn) {
+      if (confirmBtn.style) confirmBtn.style.display = hideServer ? 'none' : '';
       confirmBtn.innerText = isAutoLocal
         ? '⚡ Cetak Langsung (Mode Lokal Otomatis)'
         : (isLocalPrint
           ? '⚡ Cetak Langsung (Tanpa Server)'
           : '🚀 Kirim Cetak ke Server');
     }
+    if (localBtn) {
+      if (hideServer) {
+        localBtn.className = 'btn btn-coral';
+        if (localBtn.style) localBtn.style.cssText = 'flex: 1; padding: 12px 16px; font-size: 14.5px; font-weight: 800;';
+      } else {
+        localBtn.className = 'btn btn-secondary';
+        if (localBtn.style) localBtn.style.cssText = 'flex: 1; padding: 8px 12px; font-size: 12px; font-weight: 700;';
+      }
+    }
     if (notice5r) {
-      notice5r.innerHTML = isLocalPrint
+      notice5r.innerHTML = (isLocalPrint || hideServer)
         ? '<strong>⚠️ Kertas 5R (Cetak Lokal):</strong> Pastikan kertas <strong>5R (13×18 cm)</strong> sudah terpasang di printer yang tercolok ke laptop ini sebelum mencetak.'
         : '<strong>⚠️ Konfirmasi Kertas 5R:</strong> Laptop Stasiun Printer akan menampilkan popup pengingat ganti kertas 5R sebelum mencetak ke Epson.';
     }
     if (readyRow) {
-      readyRow.style.display = isLocalPrint ? 'none' : 'flex';
+      readyRow.style.display = (isLocalPrint || hideServer) ? 'none' : 'flex';
     }
   }
 

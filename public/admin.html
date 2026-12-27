@@ -2133,6 +2133,21 @@
             </div>
           </div>
 
+          <!-- PENGATURAN TOMBOL CETAK SERVER PER EVENT -->
+          <div style="margin-top: 20px; padding: 14px 16px; border-radius: 16px; border: 2px solid rgba(95, 143, 138, 0.45); background: linear-gradient(135deg, #F4FBFA 0%, #FFFDF9 100%); display: flex; flex-direction: column; gap: 10px;">
+            <div>
+              <div style="font-size: 14px; font-weight: 800; color: var(--caramel-brown);">🖨️ Pengaturan Tombol Cetak Khusus Event Ini <span style="font-size: 11px; font-weight: 700; color: #1F5B56;">(Tersimpan Per Event · Berlaku di Admin, Kiosk &amp; Mingle)</span></div>
+              <div style="font-size: 12px; color: var(--text-muted); line-height: 1.45; margin-top: 2px;">Matikan opsi di bawah jika event ini hanya memakai <strong>Print Lokal / Cetak Langsung</strong> agar seluruh tombol <em>Kirim Cetak ke Server</em> disembunyikan.</div>
+            </div>
+            <label style="display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; background: #fff; border: 1.5px solid var(--border-soft); border-radius: 12px; cursor: pointer;">
+              <input type="checkbox" id="cfgShowServerPrint" checked style="width: 17px; height: 17px; accent-color: var(--coral); margin-top: 2px; flex-shrink: 0;">
+              <div>
+                <div style="font-size: 13.5px; font-weight: 800; color: var(--caramel-brown);">🚀 Tampilkan Tombol "Kirim Cetak ke Server"</div>
+                <div style="font-size: 11.5px; color: var(--text-muted); line-height: 1.4; margin-top: 2px;">Jika <strong>tidak dicentang</strong>, semua tombol <strong>Kirim Cetak ke Server</strong> di Detail Foto, Cetak Cepat, Galeri Khusus, Kiosk, dan Mingle pada event ini disembunyikan — hanya menampilkan <strong>🖨️ Cetak Langsung</strong>.</div>
+              </div>
+            </label>
+          </div>
+
           <div style="margin-top: 20px; padding: 14px 16px; border-radius: 16px; border: 2px solid rgba(212, 167, 84, 0.45); background: linear-gradient(135deg, #FFFBF2 0%, #FFF6E6 100%); display: flex; flex-direction: column; gap: 12px;">
             <div>
               <div style="font-size: 14px; font-weight: 800; color: var(--caramel-brown);">💻 Mode Lokal Khusus Browser / Perangkat Ini <span style="font-size: 11px; font-weight: 700; color: #7A4B0E;">(Terpisah · Tidak Memengaruhi Laptop Lain)</span></div>
@@ -4206,7 +4221,7 @@
             <button id="modalBtnReprint" class="btn btn-coral" style="width: 100%; font-size: 14px; padding: 11px; font-weight: 800; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 6px;" onclick="executeModalReprint()" title="Kirim antrean cetak ke server / Print Agent di Laptop Printer">
               🚀 Kirim Cetak ke Server
             </button>
-            <button type="button" class="btn" style="width: 100%; padding: 7px 10px; font-weight: 700; font-size: 11.5px; background: rgba(123,72,46,0.06); color: var(--caramel-brown); border: 1px dashed var(--border-soft); border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; margin-bottom: 6px;" onclick="printModalPhotoViaDevice()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
+            <button type="button" id="modalBtnPrintLocal" class="btn" style="width: 100%; padding: 7px 10px; font-weight: 700; font-size: 11.5px; background: rgba(123,72,46,0.06); color: var(--caramel-brown); border: 1px dashed var(--border-soft); border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; margin-bottom: 6px;" onclick="printModalPhotoViaDevice()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
               🖨️ Cetak Langsung
             </button>
             <button type="button" id="modalBtnOpenSpecialGallery" class="btn btn-secondary" style="width: 100%; padding: 8px 10px; font-weight: 800; font-size: 12px; background: #FFF5F0; color: var(--coral); border: 1.5px solid rgba(226,98,79,0.35); border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;" onclick="openSpecialGalleryFromModal()">
@@ -4424,7 +4439,7 @@
           🚀 Kirim Cetak ke Server (<span id="quickPrintCopiesLabel">1</span>×)
         </button>
         <div style="display: flex; gap: 8px;">
-          <button type="button" class="btn btn-secondary" style="flex: 1; padding: 9px 12px; font-size: 12px; font-weight: 700; background: var(--cream-bg); color: var(--caramel-brown);" onclick="executeQuickPrintBrowser()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
+          <button type="button" id="btnQuickPrintLocal" class="btn btn-secondary" style="flex: 1; padding: 9px 12px; font-size: 12px; font-weight: 700; background: var(--cream-bg); color: var(--caramel-brown);" onclick="executeQuickPrintBrowser()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
             🖨️ Cetak Langsung
           </button>
           <button type="button" class="btn btn-secondary" style="padding: 9px 16px; font-size: 12px; font-weight: 700; background: #fff;" onclick="closeQuickPrintModal()">
@@ -4935,7 +4950,7 @@
         </label>
       </div>
 
-      <div style="margin-bottom: 14px;">
+      <div id="adminRunReprintStationWrap" style="margin-bottom: 14px;">
         <label style="display: block; font-size: 12px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 5px;">🖨️ Tujuan Laptop Printer (Cetak Server):</label>
         <select id="adminRunReprintStationSel" style="width: 100%; padding: 9px 12px; border-radius: 11px; border: 1.5px solid var(--border-soft); font-size: 13px; font-weight: 700; color: var(--dark-roast); background: #FFF;">
           <option value="operator_1">🖨️ Operator 1</option>
@@ -4974,8 +4989,8 @@
   <script src="/js/offline-store.js?v=2.0"></script>
   <script src="/js/print-client.js?v=2.1"></script>
   <script src="/js/photo-filters.js?v=1.4"></script>
-  <script src="/js/admin-running.js?v=run-v1.5"></script>
+  <script src="/js/admin-running.js?v=run-v1.6"></script>
   <script src="/js/admin-manual-upload.js?v=mu-v1.1"></script>
-  <script src="/js/admin.js?v=responsive-v10.0"></script>
+  <script src="/js/admin.js?v=responsive-v10.1"></script>
 </body>
 </html>

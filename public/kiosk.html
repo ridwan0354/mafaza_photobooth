@@ -1253,7 +1253,7 @@
             </button>
 
             <!-- Secondary row: Chrome Print Dialog button -->
-            <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-bottom: 8px;">
+            <div id="kioskResultDirectPrintRow" style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-bottom: 8px;">
               <button type="button" class="preview-tool-btn" style="width: 100%; font-size: 11px; padding: 5px 8px;" onclick="kiosk.openPrintOptionsModal('direct')" title="Pilih ukuran 4R / 5R lalu langsung cetak dari perangkat/browser ini">
                 🖨️ Cetak Langsung
               </button>
@@ -1435,7 +1435,7 @@
           🚀 Kirim Cetak ke Server
         </button>
         <div style="display: flex; gap: 8px;">
-          <button type="button" class="btn btn-secondary" style="flex: 1; padding: 8px 12px; font-size: 12px; font-weight: 700;" onclick="kiosk.printFromModalViaDevice()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
+          <button type="button" id="kioskPrintModalLocalBtn" class="btn btn-secondary" style="flex: 1; padding: 8px 12px; font-size: 12px; font-weight: 700;" onclick="kiosk.printFromModalViaDevice()" title="Langsung cetak dari perangkat/browser ini tanpa antrean server">
             🖨️ Cetak Langsung
           </button>
           <button type="button" class="btn btn-secondary" style="padding: 8px 16px; font-size: 12px; font-weight: 700;" onclick="kiosk.closePrintOptionsModal()">Batal</button>
@@ -1557,6 +1557,6 @@
   <script src="/js/print-client.js?v=2.0"></script>
   <script src="/js/photo-filters.js?v=1.0"></script>
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
-  <script src="/js/kiosk.js?v=warm-retro-v9.38"></script>
+  <script src="/js/kiosk.js?v=warm-retro-v9.39"></script>
 </body>
 </html>

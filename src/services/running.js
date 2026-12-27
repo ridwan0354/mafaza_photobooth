@@ -201,6 +201,7 @@ export function getPublicRunningEventInfo(eventIdOrNull = null) {
     timezone: ev.timezone || 'Asia/Makassar',
     tenantName: (tenant && tenant.name) || 'Mafaza',
     isPrimaryBannerEvent: brandCfg.activeRunningEventId === ev.id,
+    showServerPrint: !(ev.config && ev.config.showServerPrint === false),
     runningMode: {
       enabled: runCfg.enabled,
       disableGalleryZip: runCfg.disableGalleryZip,

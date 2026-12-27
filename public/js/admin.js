@@ -1181,6 +1181,7 @@ function renderEventsTable() {
             <span class="sticker-badge sticker-purple" style="font-size: 11px; font-weight: 700; white-space: nowrap;">
               ${bgLabel}
             </span>
+            ${cfg.showServerPrint === false ? '<span class="sticker-badge" style="font-size: 10.5px; font-weight: 800; white-space: nowrap; background: #EAF4F3; color: #164C47; border: 1px solid #5F8F8A;">🖨️ Lokal Saja</span>' : ''}
           </div>
         </td>
         <td style="font-size: 12.5px; color: var(--dusty-teal); font-weight: 600; min-width: 130px; white-space: nowrap;" title="Masa aktif galeri dan penyimpanan foto acara">
@@ -1354,6 +1355,7 @@ function populateSelectedEventConfig() {
   if (document.getElementById('cfgEventAccessCode')) document.getElementById('cfgEventAccessCode').value = ev.access_code || '';
   if (document.getElementById('cfgDefaultPhotoFilter')) document.getElementById('cfgDefaultPhotoFilter').value = cfg.defaultPhotoFilter || 'normal';
   if (document.getElementById('cfgLivePhotoFilter')) document.getElementById('cfgLivePhotoFilter').checked = Boolean(cfg.livePhotoFilter);
+  if (document.getElementById('cfgShowServerPrint')) document.getElementById('cfgShowServerPrint').checked = cfg.showServerPrint !== false;
 
   // Set Masa Berlaku Galeri Foto & QR
   const expSelect = document.getElementById('cfgGalleryExpiry');
@@ -2100,6 +2102,7 @@ async function saveEventConfig() {
     welcomeBtnText: welcomeBtnText,
     defaultPhotoFilter: document.getElementById('cfgDefaultPhotoFilter')?.value || 'normal',
     livePhotoFilter: Boolean(document.getElementById('cfgLivePhotoFilter')?.checked),
+    showServerPrint: document.getElementById('cfgShowServerPrint') ? Boolean(document.getElementById('cfgShowServerPrint').checked) : true,
     kioskBackground: {
       type: bgType,
       url: bgType === 'default' ? '' : bgUrl,
@@ -2132,6 +2135,7 @@ async function saveEventConfig() {
     if (res.ok) {
       alert('✅ Konfigurasi Event berhasil disimpan & disinkronkan ke Kiosk!');
       await loadEvents();
+      activeEvent = eventsList.find(e => e.id === activeKioskEventId) || activeEvent;
     } else {
       const err = await res.json().catch(() => ({}));
       alert('Gagal menyimpan konfigurasi: ' + (err.error || 'Terjadi kesalahan'));
@@ -5203,7 +5207,8 @@ function setModalPrintPaper(size) {
     opt5.style.background = a ? '#FFF8E6' : '#fff';
   }
   if (notice5r) {
-    notice5r.style.display = modalPrintPaperChoice === '5R' ? 'block' : 'none';
+    const hideSrv = isServerPrintHiddenForEvent((activeModalPhoto && activeModalPhoto.event_id) || activeKioskEventId);
+    notice5r.style.display = (modalPrintPaperChoice === '5R' && !hideSrv) ? 'block' : 'none';
   }
 }
 window.setModalPrintPaper = setModalPrintPaper;
@@ -5325,8 +5330,45 @@ function openPhotoPreviewModal(photo) {
     btnReprint.textContent = '🚀 Kirim Cetak ke Server';
   }
 
+  const hideServer = isServerPrintHiddenForEvent(photo.event_id || activeKioskEventId);
+  if (btnReprint) {
+    btnReprint.style.display = hideServer ? 'none' : 'flex';
+  }
+  const btnLocal = document.getElementById('modalBtnPrintLocal');
+  if (btnLocal) {
+    if (hideServer) {
+      btnLocal.className = 'btn btn-coral';
+      btnLocal.style.cssText = 'width: 100%; font-size: 14px; padding: 11px; font-weight: 800; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 6px; cursor: pointer;';
+    } else {
+      btnLocal.className = 'btn';
+      btnLocal.style.cssText = 'width: 100%; padding: 7px 10px; font-weight: 700; font-size: 11.5px; background: rgba(123,72,46,0.06); color: var(--caramel-brown); border: 1px dashed var(--border-soft); border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; margin-bottom: 6px;';
+    }
+  }
+  const modal5rNotice = document.getElementById('modalPrint5rNotice');
+  if (modal5rNotice && hideServer) {
+    modal5rNotice.style.display = 'none';
+  }
+
   modal.style.display = 'flex';
 }
+
+function isServerPrintHiddenForEvent(eventId = null) {
+  const targetId = eventId || activeKioskEventId || (activeEvent && activeEvent.id) || null;
+  let ev = null;
+  if (targetId && Array.isArray(eventsList)) {
+    ev = eventsList.find(e => e && e.id === targetId) || null;
+  }
+  if (!ev && activeEvent && (!targetId || activeEvent.id === targetId)) {
+    ev = activeEvent;
+  }
+  if (!ev) return false;
+  let cfg = ev.config;
+  if (!cfg && ev.config_json) {
+    try { cfg = JSON.parse(ev.config_json); } catch (_) { cfg = {}; }
+  }
+  return Boolean(cfg && cfg.showServerPrint === false);
+}
+window.isServerPrintHiddenForEvent = isServerPrintHiddenForEvent;
 
 function closePhotoPreviewModal() {
   const modal = document.getElementById('photoPreviewModal');
@@ -5635,7 +5677,8 @@ function setQuickPrintPaper(size) {
     opt5.style.background = a ? '#FFF8E6' : '#fff';
   }
   if (notice5r) {
-    notice5r.style.display = quickPrintPaperChoice === '5R' ? 'block' : 'none';
+    const hideSrv = isServerPrintHiddenForEvent((pendingQuickPrintPhoto && pendingQuickPrintPhoto.event_id) || activeKioskEventId);
+    notice5r.style.display = (quickPrintPaperChoice === '5R' && !hideSrv) ? 'block' : 'none';
   }
 }
 window.setQuickPrintPaper = setQuickPrintPaper;
@@ -5665,8 +5708,27 @@ function openQuickPrintForPhoto(photo) {
   const historyBadge = document.getElementById('quickPrintHistoryBadge');
   const eventTitle = document.getElementById('quickPrintEventTitle');
 
+  const hideServer = isServerPrintHiddenForEvent(photo.event_id || activeKioskEventId);
   if (thumbImg) thumbImg.src = photo.file_path || '/assets/templates/strip-green-template.svg';
-  if (eventTitle) eventTitle.textContent = `${photo.event_name || 'Event Mafaza'} • Dikirim ke antrean server Laptop Printer`;
+  if (eventTitle) {
+    eventTitle.textContent = hideServer
+      ? `${photo.event_name || 'Event Mafaza'} • Mode Cetak Langsung (Print Lokal)`
+      : `${photo.event_name || 'Event Mafaza'} • Dikirim ke antrean server Laptop Printer`;
+  }
+  const btnServerQuick = document.getElementById('btnConfirmQuickPrint');
+  const btnLocalQuick = document.getElementById('btnQuickPrintLocal');
+  if (btnServerQuick) {
+    btnServerQuick.style.display = hideServer ? 'none' : '';
+  }
+  if (btnLocalQuick) {
+    if (hideServer) {
+      btnLocalQuick.className = 'btn btn-coral';
+      btnLocalQuick.style.cssText = 'flex: 1; padding: 12px 14px; font-size: 14px; font-weight: 800;';
+    } else {
+      btnLocalQuick.className = 'btn btn-secondary';
+      btnLocalQuick.style.cssText = 'flex: 1; padding: 9px 12px; font-size: 12px; font-weight: 700; background: var(--cream-bg); color: var(--caramel-brown);';
+    }
+  }
   if (sessLabel) sessLabel.textContent = photo.session_id ? `Sesi: ${photo.session_id}` : 'Foto Kiosk';
   if (timeLabel) timeLabel.textContent = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '-';
 
@@ -5693,6 +5755,10 @@ function openQuickPrintForPhoto(photo) {
   setQuickPrintPaper(is5rPhoto ? '5R' : '4R');
   const readyCheck = document.getElementById('quickPrintPaperAlreadyReadyCheck');
   if (readyCheck) readyCheck.checked = false;
+  if (hideServer) {
+    const q5rNotice = document.getElementById('quickPrint5rNotice');
+    if (q5rNotice) q5rNotice.style.display = 'none';
+  }
 
   modal.style.display = 'flex';
 }
@@ -8585,6 +8651,7 @@ function selectSpecialGallerySession(sessionId) {
   }
 
   syncSpecialGalleryPaperWithTemplate(getSelectedSpecialTemplate());
+  syncSpecialGalleryPrintButtonsVisibility();
   resetSlotAssignmentsForTemplate(!isNewSession);
   renderSpecialGalleryFilterBar();
   renderSpecialGallerySessionsList();
@@ -8594,6 +8661,30 @@ function selectSpecialGallerySession(sessionId) {
   scheduleSpecialGalleryRender();
 }
 window.selectSpecialGallerySession = selectSpecialGallerySession;
+
+function syncSpecialGalleryPrintButtonsVisibility() {
+  const session = getSelectedSpecialSession();
+  const targetEvId = (session && session.eventId) || sgState.eventId || activeKioskEventId;
+  const hideServer = isServerPrintHiddenForEvent(targetEvId);
+  const btnServer = document.getElementById('btnSpecialPrintServer');
+  const btnLocal = document.getElementById('btnSpecialPrintLocal');
+  const confirm5rBox = document.getElementById('specialGallery5rConfirmBox');
+  if (btnServer) {
+    btnServer.style.display = hideServer ? 'none' : '';
+  }
+  if (btnLocal) {
+    if (hideServer) {
+      btnLocal.className = 'btn btn-coral';
+      btnLocal.style.cssText = 'grid-column: 1 / -1; padding: 11px 10px; font-size: 13px; font-weight: 800; border-radius: 11px; min-width: 0;';
+    } else {
+      btnLocal.className = 'btn btn-secondary';
+      btnLocal.style.cssText = 'padding: 10px 8px; font-size: 12px; font-weight: 800; background: #FFFDF9; border: 2px solid var(--dusty-teal); color: var(--dusty-teal); border-radius: 11px; min-width: 0;';
+    }
+  }
+  if (confirm5rBox && hideServer) {
+    confirm5rBox.style.display = 'none';
+  }
+}
 
 function syncSpecialGalleryPaperWithTemplate(tpl) {
   if (!tpl) return;
@@ -8615,7 +8706,9 @@ function selectSpecialGalleryPaper(choice) {
     btn5r.style.background = sgState.paperChoice === '5R' ? '#FFF2ED' : '#fff';
   }
   if (confirmBox) {
-    confirmBox.style.display = sgState.paperChoice === '5R' ? 'block' : 'none';
+    const sgSess = getSelectedSpecialSession();
+    const hideSrv = isServerPrintHiddenForEvent((sgSess && sgSess.eventId) || sgState.eventId || activeKioskEventId);
+    confirmBox.style.display = (sgState.paperChoice === '5R' && !hideSrv) ? 'block' : 'none';
   }
 }
 window.selectSpecialGalleryPaper = selectSpecialGalleryPaper;

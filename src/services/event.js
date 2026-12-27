@@ -137,6 +137,7 @@ export function createEvent(tenantId, data) {
     welcomeBtnText: data.welcomeBtnText || 'Mulai Foto ➔',
     defaultPhotoFilter: data.defaultPhotoFilter || 'normal',
     livePhotoFilter: Boolean(data.livePhotoFilter),
+    showServerPrint: data.showServerPrint !== false,
     kioskBackground: data.kioskBackground || {
       type: 'default',
       url: '',

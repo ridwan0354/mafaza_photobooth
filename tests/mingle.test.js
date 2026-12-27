@@ -4465,5 +4465,59 @@ test('Mingle tablet layout uses non-overlapping flex welcome header, high-contra
   assert.match(mingleJs, /btn\.style\.background\s*=\s*'#EAF4F3'/);
 });
 
+test('Per-event showServerPrint toggle persists in DB and hides server print buttons across Admin, Kiosk, Mingle, and Crew Run', async () => {
+  const root = process.cwd();
+  const eventService = await import('../src/services/event.js');
+  const tenantId = 'tenant_studiokeren_01';
+  const evA = eventService.createEvent(tenantId, { name: 'Event Lokal Saja Test', shotsCount: 3 });
+  const evB = eventService.createEvent(tenantId, { name: 'Event Normal Server Test', shotsCount: 3 });
+  try {
+    // 1. Default is true for newly created events
+    assert.equal(evA.config.showServerPrint, true);
+    assert.equal(evB.config.showServerPrint, true);
+
+    // 2. Disabling showServerPrint on Event A isolates strictly to Event A
+    const updatedA = eventService.updateEventConfig(evA.id, tenantId, { showServerPrint: false });
+    const reloadedB = eventService.getEventById(evB.id, tenantId);
+    assert.equal(updatedA.config.showServerPrint, false);
+    assert.equal(reloadedB.config.showServerPrint, true);
+
+    // 3. Frontend wiring across Admin, Kiosk, Mingle, and Crew Run
+    const adminHtml = fs.readFileSync(path.join(root, 'public/admin.html'), 'utf8');
+    const adminJs = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
+    const adminRunJs = fs.readFileSync(path.join(root, 'public/js/admin-running.js'), 'utf8');
+    const kioskHtml = fs.readFileSync(path.join(root, 'public/kiosk.html'), 'utf8');
+    const kioskJs = fs.readFileSync(path.join(root, 'public/js/kiosk.js'), 'utf8');
+    const mingleHtml = fs.readFileSync(path.join(root, 'public/mingle.html'), 'utf8');
+    const mingleJs = fs.readFileSync(path.join(root, 'public/js/mingle.js'), 'utf8');
+    const crewHtml = fs.readFileSync(path.join(root, 'public/crew-run.html'), 'utf8');
+    const crewJs = fs.readFileSync(path.join(root, 'public/js/crew-run.js'), 'utf8');
+
+    assert.match(adminHtml, /id="cfgShowServerPrint"/);
+    assert.match(adminHtml, /id="modalBtnPrintLocal"/);
+    assert.match(adminHtml, /id="btnQuickPrintLocal"/);
+    assert.match(adminHtml, /id="adminRunReprintStationWrap"/);
+    assert.match(adminJs, /function isServerPrintHiddenForEvent\(/);
+    assert.match(adminJs, /function syncSpecialGalleryPrintButtonsVisibility\(/);
+    assert.match(adminJs, /showServerPrint:/);
+    assert.match(adminRunJs, /isServerPrintHiddenForEvent/);
+
+    assert.match(kioskHtml, /id="kioskPrintModalLocalBtn"/);
+    assert.match(kioskHtml, /id="kioskResultDirectPrintRow"/);
+    assert.match(kioskJs, /isServerPrintHiddenForEvent\(\)/);
+    assert.match(kioskJs, /confirmBtn\.style\.display = hideServer \? 'none' : ''/);
+
+    assert.match(mingleHtml, /id="minglePrintModalLocalBtn"/);
+    assert.match(mingleJs, /isServerPrintHiddenForEvent\(\)/);
+    assert.match(mingleJs, /confirmBtn\.style\.display = hideServer \? 'none' : ''/);
+
+    assert.match(crewHtml, /id="crewReprintStationWrap"/);
+    assert.match(crewJs, /this\.eventInfo\.showServerPrint === false/);
+  } finally {
+    db.prepare('DELETE FROM events WHERE id IN (?, ?)').run(evA.id, evB.id);
+  }
+});
+
+
 
 
