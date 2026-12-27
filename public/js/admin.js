@@ -8128,12 +8128,188 @@ const sgState = {
   showSpotGuides: true,
   fullPreview: { mode: 'framed', poseIdx: 0, scale: 1, tx: 0, ty: 0, bound: false },
   imgCache: new Map(),
+  imgPending: new Map(),
   frameCache: new Map(),
   isPrinting: false,
   renderScheduled: false,
+  renderTimer: null,
+  renderSeq: 0,
+  progressHideTimer: null,
   drag: { active: false, pointerId: null, lastX: 0, lastY: 0 },
   lastRenderedMeta: null
 };
+
+const SG_MAX_IMG_CACHE = 24;
+const SG_MAX_FRAME_CACHE = 5;
+
+function waitSgUiPaint() {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    const fallback = setTimeout(finish, 80);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          clearTimeout(fallback);
+          finish();
+        });
+      });
+    } else {
+      clearTimeout(fallback);
+      setTimeout(finish, 16);
+    }
+  });
+}
+
+async function sgFetchWithTimeout(url, options = {}, timeoutMs = 20000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      const timeoutErr = new Error('Koneksi ke server terlalu lambat (timeout).');
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function setSgCanvasLoading(visible, text = 'Memuat foto & bingkai...') {
+  const overlay = document.getElementById('sgCanvasLoadingOverlay');
+  const label = document.getElementById('sgCanvasLoadingText');
+  if (label && text) label.textContent = text;
+  if (overlay) overlay.style.display = visible ? 'flex' : 'none';
+}
+
+function setSgPrintProgress(visible, opts = {}) {
+  const box = document.getElementById('sgPrintProgressBox');
+  const spinner = document.getElementById('sgPrintProgressSpinner');
+  const textEl = document.getElementById('sgPrintProgressText');
+  const subEl = document.getElementById('sgPrintProgressSub');
+  const barEl = document.getElementById('sgPrintProgressBar');
+
+  if (sgState.progressHideTimer) {
+    clearTimeout(sgState.progressHideTimer);
+    sgState.progressHideTimer = null;
+  }
+  if (!box) return;
+  if (!visible) {
+    box.style.display = 'none';
+    box.classList.remove('is-success', 'is-info', 'is-error');
+    if (barEl) barEl.style.width = '0%';
+    return;
+  }
+
+  const state = opts.state || 'working'; // working | success | info | error
+  box.style.display = 'block';
+  box.classList.remove('is-success', 'is-info', 'is-error');
+  if (state === 'success') box.classList.add('is-success');
+  else if (state === 'info') box.classList.add('is-info');
+  else if (state === 'error') box.classList.add('is-error');
+
+  if (spinner) spinner.style.display = state === 'working' ? 'inline-block' : 'none';
+  if (textEl && opts.text !== undefined) textEl.textContent = opts.text;
+  if (subEl) {
+    subEl.textContent = opts.sub || '';
+    subEl.style.display = opts.sub ? 'block' : 'none';
+  }
+  if (barEl && opts.percent !== undefined) {
+    const pct = Math.max(0, Math.min(100, Number(opts.percent) || 0));
+    barEl.style.width = `${pct}%`;
+  }
+  if (opts.autoHideMs && opts.autoHideMs > 0) {
+    sgState.progressHideTimer = setTimeout(() => {
+      if (!sgState.isPrinting) setSgPrintProgress(false);
+    }, opts.autoHideMs);
+  }
+}
+
+function releaseSgFrameEntry(entry) {
+  if (entry && entry.frameCanvas) {
+    try {
+      entry.frameCanvas.width = 0;
+      entry.frameCanvas.height = 0;
+    } catch (_) {}
+  }
+}
+
+function cleanupSpecialGalleryCaches(fullReset = false) {
+  if (window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.clearCache === 'function') {
+    window.MafazaPhotoFilters.clearCache();
+  }
+  if (fullReset) {
+    for (const entry of sgState.frameCache.values()) {
+      releaseSgFrameEntry(entry);
+    }
+    sgState.frameCache.clear();
+    if (sgState.imgCache.size > SG_MAX_IMG_CACHE) {
+      sgState.imgCache.clear();
+    }
+  } else {
+    while (sgState.frameCache.size > SG_MAX_FRAME_CACHE) {
+      const oldestKey = sgState.frameCache.keys().next().value;
+      const oldest = sgState.frameCache.get(oldestKey);
+      sgState.frameCache.delete(oldestKey);
+      releaseSgFrameEntry(oldest);
+    }
+    while (sgState.imgCache.size > SG_MAX_IMG_CACHE) {
+      const oldestKey = sgState.imgCache.keys().next().value;
+      sgState.imgCache.delete(oldestKey);
+    }
+  }
+}
+
+async function sgCanvasToJpegBlob(canvas, quality = 0.92) {
+  if (!canvas) return null;
+  const blobFromApi = await new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) { settled = true; resolve(null); }
+    }, 10000);
+    try {
+      canvas.toBlob((b) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(b || null);
+        }
+      }, 'image/jpeg', quality);
+    } catch (_) {
+      if (!settled) { settled = true; clearTimeout(timer); resolve(null); }
+    }
+  });
+  if (blobFromApi && blobFromApi.size > 0) return blobFromApi;
+  // Cadangan saat RAM terbatas di Chrome Windows: konversi via toDataURL -> Blob
+  try {
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    const parts = dataUrl.split(',');
+    if (parts.length < 2) return null;
+    const bin = atob(parts[1]);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: 'image/jpeg' });
+  } catch (_) {
+    return null;
+  }
+}
+
+function sgBlobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    if (!blob || blob.size === 0) return resolve(null);
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' && reader.result.startsWith('data:image/') ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
 
 const SG_EDIT_PRESETS = {
   fix_overexposed: { brightness: -22, highlights: -42, contrast: 10, saturation: 12, warmth: 6 },
@@ -8215,22 +8391,45 @@ function openSpecialGalleryModal(targetSessionId = null, targetEventId = null) {
 
   const tplFilterEl = document.getElementById('specialGalleryTplFilter');
   if (tplFilterEl) tplFilterEl.value = 'event';
+  if (!sgState.isPrinting) {
+    setSgPrintProgress(false);
+  }
+  setSgCanvasLoading(true, 'Memuat sesi & bingkai...');
 
-  // Muat seluruh template (semua event + global) agar dapat difilter sesuai event sesi
+  // Muat seluruh template & sesi secara PARALEL (lebih cepat 2x) dengan batas waktu jelas
   const boot = async () => {
-    try {
-      const tplRes = await fetch('/api/templates', { cache: 'no-store' });
-      if (tplRes.ok) {
-        sgState.allTemplates = await tplRes.json();
-      }
-    } catch (e) {}
+    bindSpecialGalleryCanvasDrag();
+    renderSpecialGalleryFilterBar();
+    const tplTask = sgFetchWithTimeout('/api/templates', { cache: 'no-store' }, 12000)
+      .then(async (r) => {
+        if (r && r.ok) {
+          const parsed = await r.json().catch(() => null);
+          if (Array.isArray(parsed) && parsed.length > 0) sgState.allTemplates = parsed;
+        }
+      })
+      .catch(() => {});
+    const sessTask = (async () => {
+      const qs = new URLSearchParams();
+      if (sgState.eventId) qs.set('eventId', sgState.eventId);
+      if (targetSessionId) qs.set('sessionId', targetSessionId);
+      const res = await sgFetchWithTimeout(`/api/photos/sessions/special-gallery${qs.toString() ? `?${qs.toString()}` : ''}`, { cache: 'no-store' }, 15000);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat sesi Galeri Khusus');
+      return Array.isArray(data) ? data : [];
+    })();
+
+    const [_, sessResult] = await Promise.allSettled([tplTask, sessTask]);
     if (getSpecialGalleryTemplatesPool().length === 0) {
       try { await loadTemplates(); } catch (e) {}
     }
-    bindSpecialGalleryCanvasDrag();
-    renderSpecialGalleryFilterBar();
     renderSpecialGalleryTemplates();
-    await loadSpecialGallerySessions(targetSessionId);
+
+    if (sessResult.status === 'fulfilled') {
+      applySpecialGallerySessionsData(sessResult.value, targetSessionId);
+    } else {
+      setSgCanvasLoading(false);
+      await loadSpecialGallerySessions(targetSessionId);
+    }
   };
   boot();
 }
@@ -8248,10 +8447,59 @@ window.openSpecialGalleryFromModal = openSpecialGalleryFromModal;
 
 function closeSpecialGalleryModal() {
   setSpecialGallerySpotAddMode(null);
+  setSgCanvasLoading(false);
+  if (sgState.renderTimer) {
+    clearTimeout(sgState.renderTimer);
+    sgState.renderTimer = null;
+  }
   const modal = document.getElementById('specialGalleryModal');
   if (modal) modal.style.display = 'none';
+  if (!sgState.isPrinting) {
+    setSgPrintProgress(false);
+    cleanupSpecialGalleryCaches(true);
+  }
 }
 window.closeSpecialGalleryModal = closeSpecialGalleryModal;
+
+function applySpecialGallerySessionsData(sessionsData, preferredSessionId = null) {
+  const sessionSelectEl = document.getElementById('specialGallerySessionSelect');
+  const posesGrid = document.getElementById('specialGalleryPosesGrid');
+  const eventId = sgState.eventId || '';
+
+  sgState.sessions = Array.isArray(sessionsData) ? sessionsData : [];
+
+  if (sgState.sessions.length === 0) {
+    sgState.selectedSessionId = null;
+    if (sessionSelectEl) {
+      sessionSelectEl.innerHTML = '<option value="">0 Sesi Foto</option>';
+    }
+    renderSpecialGalleryPoses();
+    if (posesGrid && eventId) {
+      const showAllBtn = (!adminIsMaster && adminScopedEventId)
+        ? ''
+        : `<button type="button" class="sg-slot-pill" onclick="sgState.eventId=''; loadSpecialGallerySessions();" style="background: var(--coral); color: #fff; border-color: var(--coral);">
+            📂 Tampilkan Semua Event
+          </button>`;
+      posesGrid.innerHTML = `
+        <div style="grid-column: 1 / -1; text-align: center; font-size: 12px; color: var(--text-muted); padding: 12px; display: flex; flex-direction: column; gap: 8px; align-items: center;">
+          <span>Belum ada sesi foto di event ini.</span>
+          ${showAllBtn}
+        </div>
+      `;
+    }
+    setSgCanvasLoading(false);
+    renderSpecialGalleryCanvasSafe();
+    return;
+  }
+
+  const pickId = (preferredSessionId && sgState.sessions.some(s => s.sessionId === preferredSessionId))
+    ? preferredSessionId
+    : (sgState.selectedSessionId && sgState.sessions.some(s => s.sessionId === sgState.selectedSessionId))
+      ? sgState.selectedSessionId
+      : sgState.sessions[0].sessionId;
+
+  selectSpecialGallerySession(pickId);
+}
 
 async function loadSpecialGallerySessions(preferredSessionId = null) {
   const sessionSelectEl = document.getElementById('specialGallerySessionSelect');
@@ -8266,43 +8514,12 @@ async function loadSpecialGallerySessions(preferredSessionId = null) {
     const qs = new URLSearchParams();
     if (eventId) qs.set('eventId', eventId);
     if (preferredSessionId) qs.set('sessionId', preferredSessionId);
-    const res = await fetch(`/api/photos/sessions/special-gallery${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const res = await sgFetchWithTimeout(`/api/photos/sessions/special-gallery${qs.toString() ? `?${qs.toString()}` : ''}`, { cache: 'no-store' }, 15000);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Gagal memuat sesi Galeri Khusus');
-
-    sgState.sessions = Array.isArray(data) ? data : [];
-
-    if (sgState.sessions.length === 0) {
-      sgState.selectedSessionId = null;
-      if (sessionSelectEl) {
-        sessionSelectEl.innerHTML = '<option value="">0 Sesi Foto</option>';
-      }
-      renderSpecialGalleryPoses();
-      if (posesGrid && eventId) {
-        const showAllBtn = (!adminIsMaster && adminScopedEventId)
-          ? ''
-          : `<button type="button" class="sg-slot-pill" onclick="sgState.eventId=''; loadSpecialGallerySessions();" style="background: var(--coral); color: #fff; border-color: var(--coral);">
-              📂 Tampilkan Semua Event
-            </button>`;
-        posesGrid.innerHTML = `
-          <div style="grid-column: 1 / -1; text-align: center; font-size: 12px; color: var(--text-muted); padding: 12px; display: flex; flex-direction: column; gap: 8px; align-items: center;">
-            <span>Belum ada sesi foto di event ini.</span>
-            ${showAllBtn}
-          </div>
-        `;
-      }
-      renderSpecialGalleryCanvasSafe();
-      return;
-    }
-
-    const pickId = (preferredSessionId && sgState.sessions.some(s => s.sessionId === preferredSessionId))
-      ? preferredSessionId
-      : (sgState.selectedSessionId && sgState.sessions.some(s => s.sessionId === sgState.selectedSessionId))
-        ? sgState.selectedSessionId
-        : sgState.sessions[0].sessionId;
-
-    selectSpecialGallerySession(pickId);
+    applySpecialGallerySessionsData(data, preferredSessionId);
   } catch (err) {
+    setSgCanvasLoading(false);
     if (sessionSelectEl) {
       sessionSelectEl.innerHTML = '<option value="">Gagal memuat sesi</option>';
     }
@@ -8347,6 +8564,9 @@ function selectSpecialGallerySession(sessionId) {
     sgState.compareOriginal = false;
     sgState.spotAddMode = null;
     sgState.activeSpotId = null;
+    if (window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.clearCache === 'function') {
+      window.MafazaPhotoFilters.clearCache();
+    }
   }
   const session = getSelectedSpecialSession();
 
@@ -8625,9 +8845,10 @@ function renderSpecialGalleryTemplates() {
     const isActive = tpl.id === sgState.selectedTemplateId;
     const fmt = String(tpl.paper_size || '4x6').toUpperCase() === '5X7' ? '5R' : (String(tpl.paper_size || '').toLowerCase() === '2x6' ? 'Strip' : '4R');
     const slotCount = Array.isArray(tpl.slots) ? tpl.slots.length : 1;
+    const tplThumb = getAdminPhotoThumbUrl(tpl.image_storage_key);
     return `
       <button type="button" class="sg-thumb-btn ${isActive ? 'active' : ''}" onclick="selectSpecialGalleryTemplate('${escapeHtml(tpl.id)}')">
-        <img src="${escapeHtml(tpl.image_storage_key)}" style="width: 100%; height: 68px; object-fit: contain; border-radius: 7px; background: #FFF5EA;">
+        <img src="${escapeHtml(tplThumb)}" data-fullsrc="${escapeHtml(tpl.image_storage_key)}" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackTried!=='1'&&this.dataset.fullsrc&&this.src!==this.dataset.fullsrc){this.dataset.fallbackTried='1';this.src=this.dataset.fullsrc;}else{this.onerror=null;this.style.opacity='0.2';}" style="width: 100%; height: 68px; object-fit: contain; border-radius: 7px; background: #FFF5EA;">
         <span style="font-size: 10.5px; font-weight: 800; color: var(--caramel-brown); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(tpl.name || 'Frame')}</span>
         <span style="position: absolute; top: 6px; left: 6px; background: rgba(56,30,17,0.8); color: #fff; font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 999px;">${fmt} · ${slotCount}S</span>
       </button>
@@ -8850,7 +9071,7 @@ function updateActiveSpecialGallerySpot(field, rawValue) {
   sgState.compareOriginal = false;
   syncSpecialGalleryEditControls();
   renderSpecialGallerySlotTabs();
-  scheduleSpecialGalleryRender();
+  scheduleSpecialGalleryRender(true);
 }
 window.updateActiveSpecialGallerySpot = updateActiveSpecialGallerySpot;
 
@@ -8962,7 +9183,7 @@ function setSpecialGalleryAdjustment(field, rawValue) {
   sgState.compareOriginal = false;
   syncSpecialGalleryEditControls();
   renderSpecialGallerySlotTabs();
-  scheduleSpecialGalleryRender();
+  scheduleSpecialGalleryRender(true);
 }
 window.setSpecialGalleryAdjustment = setSpecialGalleryAdjustment;
 
@@ -9063,21 +9284,47 @@ function resetSpecialGalleryTransform() {
 }
 window.resetSpecialGalleryTransform = resetSpecialGalleryTransform;
 
-function loadSgImage(url) {
+function loadSgImage(url, timeoutMs = 20000) {
   if (!url) return Promise.resolve(null);
   const cached = sgState.imgCache.get(url);
-  if (cached) return Promise.resolve(cached);
+  if (cached && cached.naturalWidth > 0) {
+    // Segarkan posisi LRU
+    sgState.imgCache.delete(url);
+    sgState.imgCache.set(url, cached);
+    return Promise.resolve(cached);
+  }
+  const pending = sgState.imgPending.get(url);
+  if (pending) return pending;
 
-  return new Promise((resolve) => {
+  const promise = new Promise((resolve) => {
+    let settled = false;
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      sgState.imgCache.set(url, img);
-      resolve(img);
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      sgState.imgPending.delete(url);
+      if (result && result.naturalWidth > 0) {
+        sgState.imgCache.set(url, result);
+        cleanupSpecialGalleryCaches(false);
+        resolve(result);
+      } else {
+        resolve(null);
+      }
     };
-    img.onerror = () => resolve(null);
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
     img.src = url;
+    if (img.complete && img.naturalWidth > 0) {
+      finish(img);
+    }
   });
+  sgState.imgPending.set(url, promise);
+  return promise;
 }
 
 function isChromaGreenPixel(r, g, b, a) {
@@ -9223,10 +9470,19 @@ async function prepareSpecialGalleryFrame(tpl) {
 
   const res = { frameCanvas, slots, tplW, tplH };
   sgState.frameCache.set(cacheKey, res);
+  cleanupSpecialGalleryCaches(false);
   return res;
 }
 
-function scheduleSpecialGalleryRender() {
+function scheduleSpecialGalleryRender(throttleForSlider = false) {
+  if (throttleForSlider) {
+    if (sgState.renderTimer) return;
+    sgState.renderTimer = setTimeout(() => {
+      sgState.renderTimer = null;
+      scheduleSpecialGalleryRender(false);
+    }, 45);
+    return;
+  }
   if (sgState.renderScheduled) return;
   sgState.renderScheduled = true;
   requestAnimationFrame(() => {
@@ -9246,8 +9502,10 @@ async function renderSpecialGalleryCanvas(forExport = false) {
   const session = getSelectedSpecialSession();
   const tpl = getSelectedSpecialTemplate();
   const poses = (session && session.poses) || [];
+  const renderSeq = ++sgState.renderSeq;
 
   if (!tpl || poses.length === 0) {
+    setSgCanvasLoading(false);
     canvas.width = 600;
     canvas.height = 800;
     ctx.fillStyle = '#FFF9F0';
@@ -9259,7 +9517,58 @@ async function renderSpecialGalleryCanvas(forExport = false) {
     return null;
   }
 
-  const prepared = await prepareSpecialGalleryFrame(tpl);
+  // Tentukan pose unik yang benar-benar dipakai slot agar tidak menunggu pose yang belum terpakai
+  const rawSlotsCount = (Array.isArray(tpl.slots) && tpl.slots.length > 0) ? tpl.slots.length : 1;
+  const neededPoseIdxSet = new Set();
+  for (let i = 0; i < rawSlotsCount; i++) {
+    const a = sgState.slotAssignments[i];
+    const pIdx = a ? Math.max(0, Math.min(poses.length - 1, a.poseIndex || 0)) : (i % poses.length);
+    neededPoseIdxSet.add(pIdx);
+  }
+  if (neededPoseIdxSet.size === 0) neededPoseIdxSet.add(0);
+  const neededIndices = Array.from(neededPoseIdxSet);
+
+  const frameCacheKey = `${tpl.id}:${tpl.image_storage_key}:${Boolean(tpl.chroma_key)}:${JSON.stringify(tpl.slots || [])}`;
+  const uncachedPoses = neededIndices.filter(idx => poses[idx] && !sgState.imgCache.has(poses[idx].filePath));
+  const needsNetworkWait = !sgState.frameCache.has(frameCacheKey) || uncachedPoses.length > 0;
+
+  if (!forExport && needsNetworkWait) {
+    setSgCanvasLoading(true, uncachedPoses.length > 0
+      ? `Memuat foto HD (0/${uncachedPoses.length})...`
+      : 'Memuat bingkai frame...');
+  }
+
+  let prepared = null;
+  let loadedImgs = new Array(poses.length).fill(null);
+  try {
+    let loadedCount = 0;
+    const poseTasks = neededIndices.map(async (pIdx) => {
+      const p = poses[pIdx];
+      if (!p) return;
+      const wasCached = sgState.imgCache.has(p.filePath);
+      const img = await loadSgImage(p.filePath);
+      loadedImgs[pIdx] = img;
+      if (!wasCached && !forExport && renderSeq === sgState.renderSeq) {
+        loadedCount++;
+        if (uncachedPoses.length > 0 && loadedCount < uncachedPoses.length) {
+          setSgCanvasLoading(true, `Memuat foto HD (${loadedCount}/${uncachedPoses.length})...`);
+        }
+      }
+    });
+
+    const [prepRes] = await Promise.all([
+      prepareSpecialGalleryFrame(tpl),
+      ...poseTasks
+    ]);
+    prepared = prepRes;
+  } finally {
+    if (!forExport && renderSeq === sgState.renderSeq) {
+      setSgCanvasLoading(false);
+    }
+  }
+
+  // Jika selama menunggu jaringan user sudah ganti sesi/frame/slider, hentikan render lama ini
+  if (!forExport && renderSeq !== sgState.renderSeq) return null;
   if (!prepared) return null;
 
   const { frameCanvas, slots, tplW, tplH } = prepared;
@@ -9282,8 +9591,14 @@ async function renderSpecialGalleryCanvas(forExport = false) {
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, tplW, tplH);
 
-  // Preload all needed pose images in parallel
-  const loadedImgs = await Promise.all(poses.map(p => loadSgImage(p.filePath)));
+  // Pastikan setiap pose yang dipakai slot tersedia (bila jumlah slot berubah)
+  for (let i = 0; i < slots.length; i++) {
+    const assign = sgState.slotAssignments[i] || { poseIndex: i % poses.length };
+    const pIdx = Math.max(0, Math.min(poses.length - 1, assign.poseIndex || 0));
+    if (!loadedImgs[pIdx] && poses[pIdx]) {
+      loadedImgs[pIdx] = await loadSgImage(poses[pIdx].filePath);
+    }
+  }
   const slotBoxes = [];
 
   for (let i = 0; i < slots.length; i++) {
@@ -9317,12 +9632,15 @@ async function renderSpecialGalleryCanvas(forExport = false) {
     const needsGrading = (activeFilterKey !== 'normal') || hasSgAdjust(slotAdjust) || hasSgSpotPoints(slotSpots);
 
     if (needsGrading && window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.drawFilteredImage === 'function') {
+      // Gunakan cacheKey berbasis pose (tanpa _s${i}) agar slot kembar 2-up (mis. 6-slot) hanya diproses 1x per pose unik (50% lebih cepat!).
+      // Batasi resolusi olah warna: 600px untuk preview super lancar, 1600px untuk cetak HD (>300 DPI, hemat RAM 4-6x di laptop 8GB!)
       window.MafazaPhotoFilters.drawFilteredImage(ctx, pImg, dx, dy, dw, dh, activeFilterKey, {
         intensity: 1.0,
         adjust: slotAdjust,
         spotPoints: slotSpots,
-        maxDim: forExport ? 0 : 960,
-        cacheKey: `${poses[pIdx].filePath}_s${i}`
+        maxDim: forExport ? 1600 : 600,
+        skipCache: false,
+        cacheKey: poses[pIdx].filePath
       });
     } else {
       ctx.drawImage(pImg, dx, dy, dw, dh);
@@ -9332,6 +9650,11 @@ async function renderSpecialGalleryCanvas(forExport = false) {
 
   // Tempelkan frame di atas seluruh slot foto
   ctx.drawImage(frameCanvas, 0, 0, tplW, tplH);
+
+  // Setelah render ekspor HD selesai digambar ke canvas utama, langsung bebaskan cache kanvas HD sementara agar RAM 8GB tetap lega
+  if (forExport && window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.clearCache === 'function') {
+    window.MafazaPhotoFilters.clearCache();
+  }
 
   // Sorot slot aktif & tanda titik cahaya selektif hanya di mode pratinjau (TIDAK pernah ikut saat cetak / lihat full)
   if (!forExport && slots.length > 1 && slots[sgState.activeSlotIdx]) {
@@ -9745,7 +10068,10 @@ function bindSpecialGalleryCanvasDrag() {
 }
 
 async function executeSpecialGalleryPrint(printMode = 'server') {
-  if (sgState.isPrinting) return;
+  if (sgState.isPrinting) {
+    window.pbToast && window.pbToast('⏳ Proses cetak sedang berjalan, mohon tunggu sebentar...', 'warn', 2400);
+    return;
+  }
   const session = getSelectedSpecialSession();
   const tpl = getSelectedSpecialTemplate();
   if (!session || !tpl) {
@@ -9757,20 +10083,46 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
   const btnLocal = document.getElementById('btnSpecialPrintLocal');
   const btnServer = document.getElementById('btnSpecialPrintServer');
   const btnSaveOnly = document.getElementById('btnSpecialSaveOnly');
+  const origLabels = {
+    local: btnLocal ? btnLocal.innerHTML : '',
+    server: btnServer ? btnServer.innerHTML : '',
+    save: btnSaveOnly ? btnSaveOnly.innerHTML : ''
+  };
   if (btnLocal) btnLocal.disabled = true;
   if (btnServer) btnServer.disabled = true;
   if (btnSaveOnly) btnSaveOnly.disabled = true;
 
+  if (printMode === 'local' && btnLocal) btnLocal.innerHTML = '⏳ Memproses...';
+  else if (printMode === 'save' && btnSaveOnly) btnSaveOnly.innerHTML = '⏳ Menyimpan...';
+  else if (btnServer) btnServer.innerHTML = '⏳ Mengirim...';
+
+  const paperChoiceLabel = sgState.paperChoice === '5R' ? '5R' : '4R';
+  const paperSize = sgState.paperChoice === '5R' ? '5x7' : '4x6';
+  const copies = Math.max(1, Math.min(20, parseInt(document.getElementById('specialGalleryCopies')?.value || '1', 10) || 1));
+  const paperConfirmed = sgState.paperChoice === '5R' && Boolean(document.getElementById('specialGallery5rConfirmed')?.checked);
+
   try {
+    setSgPrintProgress(true, {
+      state: 'working',
+      percent: 14,
+      text: printMode === 'local'
+        ? '⏳ (1/4) Merender foto & efek cahaya...'
+        : (printMode === 'save' ? '⏳ (1/2) Merender foto & efek cahaya...' : '⏳ (1/3) Merender foto & efek cahaya...'),
+      sub: 'Mohon tunggu sebentar, jangan klik ulang tombol cetak.'
+    });
+    // Beri browser 1-2 frame untuk menggambar indikator loading sebelum CPU merender kanvas HD
+    await waitSgUiPaint();
+
+    // Bersihkan cache filter preview agar RAM 8GB lega saat render cetak HD
+    if (window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.clearCache === 'function') {
+      window.MafazaPhotoFilters.clearCache();
+    }
+
     const canvas = await renderSpecialGalleryCanvas(true);
-    if (!canvas) throw new Error('Kanvas foto belum siap');
+    if (!canvas) throw new Error('Kanvas foto belum siap — pastikan foto sudah selesai dimuat.');
 
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-    if (!blob) throw new Error('Gagal merender gambar frame baru');
-
-    const paperSize = sgState.paperChoice === '5R' ? '5x7' : '4x6';
-    const copies = Math.max(1, Math.min(20, parseInt(document.getElementById('specialGalleryCopies')?.value || '1', 10) || 1));
-    const paperConfirmed = sgState.paperChoice === '5R' && Boolean(document.getElementById('specialGallery5rConfirmed')?.checked);
+    const blob = await sgCanvasToJpegBlob(canvas, 0.92);
+    if (!blob) throw new Error('Gagal merender gambar frame baru (RAM browser penuh). Coba tutup tab lain lalu klik lagi.');
 
     const form = new FormData();
     form.append('finalImage', blob, `special_reframe_${Date.now()}.jpg`);
@@ -9780,31 +10132,91 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
     form.append('paperConfirmed', paperConfirmed ? 'true' : 'false');
     form.append('printMode', printMode === 'local' ? 'local' : (printMode === 'save' ? 'save' : 'server'));
 
-    const res = await fetch(`/api/photos/sessions/${encodeURIComponent(session.sessionId)}/custom-print`, {
-      method: 'POST',
-      body: form
+    setSgPrintProgress(true, {
+      state: 'working',
+      percent: printMode === 'save' ? 62 : 42,
+      text: printMode === 'local'
+        ? '⏳ (2/4) Menyimpan bingkai baru ke server...'
+        : (printMode === 'save' ? '⏳ (2/2) Menyimpan frame ke Menu Foto...' : '⏳ (2/3) Mengunggah & membuat antrean cetak...'),
+      sub: `Ukuran ${paperChoiceLabel} · ${copies} lembar · Frame "${tpl.name}"`
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Gagal memproses cetak Galeri Khusus');
+
+    let data = null;
+    let serverSaveError = null;
+    try {
+      const res = await sgFetchWithTimeout(`/api/photos/sessions/${encodeURIComponent(session.sessionId)}/custom-print`, {
+        method: 'POST',
+        body: form
+      }, 22000);
+      data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        throw new Error((data && data.error) || `Server membalas HTTP ${res.status}`);
+      }
+    } catch (uploadErr) {
+      serverSaveError = uploadErr;
+      // Khusus Cetak Langsung: jika internet/server lambat atau putus, TETAP cetak langsung dari laptop!
+      if (printMode !== 'local') {
+        throw uploadErr;
+      }
+      console.warn('SG local print server save fallback:', uploadErr);
+    }
 
     if (printMode === 'save') {
+      setSgPrintProgress(true, {
+        state: 'success',
+        percent: 100,
+        text: `✅ Frame "${tpl.name}" berhasil disimpan ke Menu Foto!`,
+        sub: 'Foto baru sudah muncul di halaman Foto dan siap dicetak kapan saja.',
+        autoHideMs: 7000
+      });
       window.pbToast && window.pbToast(`💾 Frame "${tpl.name}" berhasil disimpan ke Menu Foto!`, 'ok', 4000);
       if (window.AdminManualUpload && typeof window.AdminManualUpload.loadHistory === 'function') {
         window.AdminManualUpload.loadHistory();
       }
     } else if (printMode === 'local') {
-      let printableUrl = data.finalImageUrl;
-      let objectUrlToRevoke = null;
-      if (data.sheetUrl) {
+      const tplHasQr = Boolean(
+        (Array.isArray(tpl.qr_coords) && tpl.qr_coords.length > 0) ||
+        (tpl.qr_position && tpl.qr_position !== 'none')
+      );
+      let printableDataUrl = null;
+      let printableUrl = data && data.finalImageUrl ? data.finalImageUrl : null;
+
+      if (data && data.sheetUrl && tplHasQr) {
+        setSgPrintProgress(true, {
+          state: 'working',
+          percent: 66,
+          text: `⏳ (3/4) Menyiapkan lembar cetak ${paperChoiceLabel} & QR...`,
+          sub: 'Mengambil lembar siap cetak dari server (maks 12 detik, otomatis cadangan lokal jika lambat).'
+        });
         try {
           const fastSheetUrl = `${data.sheetUrl}${String(data.sheetUrl).includes('?') ? '&' : '?'}format=jpg`;
-          const sheetRes = await fetch(fastSheetUrl);
-          if (sheetRes.ok) {
+          const sheetRes = await sgFetchWithTimeout(fastSheetUrl, { cache: 'no-store' }, 12000);
+          const contentType = String((sheetRes.headers && sheetRes.headers.get('content-type')) || '').toLowerCase();
+          if (sheetRes.ok && contentType.startsWith('image/')) {
             const sheetBlob = await sheetRes.blob();
-            objectUrlToRevoke = URL.createObjectURL(sheetBlob);
-            printableUrl = objectUrlToRevoke;
+            printableDataUrl = await sgBlobToDataUrl(sheetBlob);
           }
-        } catch (e) {}
+        } catch (sheetErr) {
+          console.warn('SG sheet fetch fallback to local sheet:', sheetErr);
+        }
+      }
+
+      if (!printableDataUrl) {
+        setSgPrintProgress(true, {
+          state: 'working',
+          percent: 68,
+          text: serverSaveError
+            ? `⚡ (3/4) Server lambat — menyusun lembar ${paperChoiceLabel} langsung di laptop...`
+            : `⚡ (3/4) Menyusun lembar cetak ${paperChoiceLabel} langsung di laptop...`,
+          sub: 'Tidak menunggu download ulang dari server agar cetak jauh lebih cepat.'
+        });
+        await waitSgUiPaint();
+        if (typeof window.pbComposePrintableSheetDataUrl === 'function') {
+          printableDataUrl = window.pbComposePrintableSheetDataUrl(canvas, paperSize, null, 'image/jpeg', 0.94);
+        }
+        if (!printableDataUrl) {
+          try { printableDataUrl = canvas.toDataURL('image/jpeg', 0.94); } catch (_) {}
+        }
       }
 
       const is5r = sgState.paperChoice === '5R';
@@ -9815,39 +10227,124 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
         borderless: true,
         orientation: canvas.width > canvas.height ? 'landscape' : 'portrait'
       };
+
+      setSgPrintProgress(true, {
+        state: 'working',
+        percent: 85,
+        text: '🖨️ (4/4) Mengirim ke Printer Epson / Print Agent...',
+        sub: `Menghubungi Print Agent lokal (${copies}× ${paperChoiceLabel}). Tunggu konfirmasi...`
+      });
+      await waitSgUiPaint();
+
+      let printRes = { mode: 'browser' };
       if (typeof window.pbPrintWithLocalAgentFallback === 'function') {
-        await window.pbPrintWithLocalAgentFallback({ imageUrl: printableUrl, copies, job: localJob });
+        printRes = await window.pbPrintWithLocalAgentFallback({
+          imageDataUrl: printableDataUrl,
+          imageUrl: printableUrl,
+          copies,
+          job: localJob,
+          onStatus: (stage) => {
+            if (stage === 'sending-agent') {
+              setSgPrintProgress(true, {
+                state: 'working',
+                percent: 92,
+                text: '🖨️ (4/4) Print Agent aktif — mengirim ke antrean Printer Epson...',
+                sub: 'Tunggu sebentar hingga popup Epson / antrean cetak Windows muncul.'
+              });
+            } else if (stage === 'browser-dialog') {
+              setSgPrintProgress(true, {
+                state: 'info',
+                percent: 95,
+                text: '🖨️ Print Agent lokal tidak aktif — membuka dialog cetak browser...',
+                sub: 'Klik tombol "Print" pada jendela browser / Epson yang muncul.'
+              });
+            }
+          }
+        }) || { mode: 'browser' };
       } else {
-        await window.pbPrintViaBrowser({ imageUrl: printableUrl, copies, job: localJob });
+        await window.pbPrintViaBrowser({ imageUrl: printableDataUrl || printableUrl, copies, job: localJob });
       }
-      if (objectUrlToRevoke) {
-        setTimeout(() => { try { URL.revokeObjectURL(objectUrlToRevoke); } catch (_) {} }, 15000);
+
+      if (printRes.mode === 'error') {
+        throw new Error(printRes.error || 'Printer gagal menerima gambar cetak.');
       }
-      window.pbToast && window.pbToast(`🖨️ Menyiapkan cetak lokal ${copies}× ${sgState.paperChoice} dengan frame "${tpl.name}"`, 'ok');
+
+      if (printRes.mode === 'local-agent') {
+        const printerLabel = printRes.printerName || 'Printer Epson';
+        setSgPrintProgress(true, {
+          state: 'success',
+          percent: 100,
+          text: `✅ Terkirim ke ${printerLabel} (${copies}× ${paperChoiceLabel})!`,
+          sub: serverSaveError
+            ? 'Sudah masuk antrean printer — tunggu popup Epson / kertas keluar. (Catatan: koneksi ke server lambat, namun foto tetap langsung tercetak dari laptop.)'
+            : 'Perintah cetak sudah masuk antrean printer Windows/Epson. Tunggu popup Epson / kertas keluar — tidak perlu klik ulang.',
+          autoHideMs: 10000
+        });
+      } else {
+        setSgPrintProgress(true, {
+          state: 'info',
+          percent: 100,
+          text: `🖨️ Dialog Cetak Browser Dibuka (${copies}× ${paperChoiceLabel})`,
+          sub: serverSaveError
+            ? 'Klik Print di dialog browser/Epson. (Koneksi ke server sempat lambat, dicetak langsung dari laptop.)'
+            : 'Print Agent lokal tidak terdeteksi — silakan klik "Print" di jendela cetak browser / Epson.',
+          autoHideMs: 9000
+        });
+      }
     } else {
       const printJob = data.printJob;
+      setSgPrintProgress(true, {
+        state: 'working',
+        percent: 82,
+        text: '🚀 (3/3) Meneruskan antrean cetak ke server...',
+        sub: `Ukuran ${paperChoiceLabel} · ${copies} lembar`
+      });
       if (printJob) {
         markPrintJobSeen(printJob);
         if (printJob.requiresPaperConfirm || printJob.state === 'awaiting_paper') {
+          setSgPrintProgress(true, {
+            state: 'info',
+            percent: 100,
+            text: `📄 Antrean 5R (${copies}×) masuk — menunggu konfirmasi kertas 5R`,
+            sub: 'Konfirmasi pemasangan kertas 5R di Laptop Printer / menu Progres Print.',
+            autoHideMs: 9000
+          });
           window.pbToast && window.pbToast(`📄 Antrean 5R (${copies}×) dikirim ke server! Menunggu konfirmasi pasang kertas 5R.`, 'warn', 4500);
         } else {
           await window.pbSmartPrint(printJob, data.finalImageUrl, copies);
-          window.pbToast && window.pbToast(`🚀 ${copies}× ${sgState.paperChoice} dengan frame "${tpl.name}" terkirim ke antrean server!`, 'ok');
+          setSgPrintProgress(true, {
+            state: 'success',
+            percent: 100,
+            text: `✅ Terkirim ke Antrean Server (${copies}× ${paperChoiceLabel})!`,
+            sub: `Frame "${tpl.name}" sudah masuk Progres Print dan siap diproses Laptop Printer.`,
+            autoHideMs: 9000
+          });
+          window.pbToast && window.pbToast(`🚀 ${copies}× ${paperChoiceLabel} dengan frame "${tpl.name}" terkirim ke antrean server!`, 'ok');
         }
-        await loadPrintJobs();
+        loadPrintJobs().catch(() => {});
       }
     }
 
-    await loadRecentPhotos();
+    // Segarkan galeri foto di latar belakang tanpa memperlambat respon cetak
+    if (!serverSaveError) {
+      loadRecentPhotos().catch(() => {});
+    }
     // Kembalikan sorotan slot preview setelah ekspor
     scheduleSpecialGalleryRender();
   } catch (err) {
-    window.pbToast && window.pbToast(`Gagal cetak: ${err.message}`, 'error');
+    const errMsg = (err && err.message) ? err.message : 'Terjadi kendala saat memproses cetak.';
+    setSgPrintProgress(true, {
+      state: 'error',
+      percent: 100,
+      text: `❌ Gagal memproses: ${errMsg}`,
+      sub: 'Tombol sudah aktif kembali — Anda bisa langsung mencoba klik lagi tanpa perlu Hard Refresh.'
+    });
+    window.pbToast && window.pbToast(`Gagal cetak: ${errMsg}`, 'error', 5000);
   } finally {
     sgState.isPrinting = false;
-    if (btnLocal) btnLocal.disabled = false;
-    if (btnServer) btnServer.disabled = false;
-    if (btnSaveOnly) btnSaveOnly.disabled = false;
+    if (btnLocal) { btnLocal.disabled = false; btnLocal.innerHTML = origLabels.local; }
+    if (btnServer) { btnServer.disabled = false; btnServer.innerHTML = origLabels.server; }
+    if (btnSaveOnly) { btnSaveOnly.disabled = false; btnSaveOnly.innerHTML = origLabels.save; }
   }
 }
 window.executeSpecialGalleryPrint = executeSpecialGalleryPrint;

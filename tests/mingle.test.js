@@ -4363,3 +4363,88 @@ test('Mingle preserves mixed portrait/landscape captures without forced crop, au
   assert.equal(engine.selectedTemplate.height, 1200);
 });
 
+test('Special Gallery fast loading, 8GB RAM canvas hygiene, anti-hang Cetak Langsung progress UI, and SW /sheet bypass', () => {
+  const root = process.cwd();
+  const swSrc = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+  const filtersSrc = fs.readFileSync(path.join(root, 'public/js/photo-filters.js'), 'utf8');
+  const printClientSrc = fs.readFileSync(path.join(root, 'public/js/print-client.js'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(root, 'public/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
+
+  // 1. Runtime test: MafazaPhotoFilters zeroes canvas dimensions on LRU eviction & clearCache (prevents 8GB Win11 Chrome GPU/RAM leaks)
+  const createdCanvases = [];
+  const mockDoc = {
+    createElement() {
+      const c = {
+        width: 0,
+        height: 0,
+        _pixels: null,
+        getContext() {
+          return {
+            filter: 'none',
+            globalCompositeOperation: 'source-over',
+            globalAlpha: 1,
+            fillStyle: '#000',
+            imageSmoothingEnabled: true,
+            save() {},
+            restore() {},
+            fillRect() {},
+            drawImage(img) {
+              c._pixels = img && img._pixels ? new Uint8ClampedArray(img._pixels) : new Uint8ClampedArray(16);
+            },
+            getImageData() {
+              return { data: c._pixels || new Uint8ClampedArray(16) };
+            },
+            putImageData(imgData) {
+              c._pixels = new Uint8ClampedArray(imgData.data);
+            }
+          };
+        }
+      };
+      createdCanvases.push(c);
+      return c;
+    }
+  };
+  const mockWin = {};
+  new Function('window', 'document', filtersSrc)(mockWin, mockDoc);
+  const mf = mockWin.MafazaPhotoFilters;
+
+  const dummyImg = { naturalWidth: 2, naturalHeight: 2, src: 'pose1.jpg', _pixels: new Uint8ClampedArray(16).fill(180) };
+  for (let b = 1; b <= 14; b++) {
+    mf.renderStyledCanvas(dummyImg, 'normal', { adjust: { brightness: b }, cacheKey: 'pose1.jpg' });
+  }
+  // Entries 0..3 were evicted beyond MAX_CACHE_ENTRIES (10) and must be zeroed immediately
+  assert.equal(createdCanvases[0].width, 0, 'Evicted cached canvas width must be zeroed');
+  assert.equal(createdCanvases[0].height, 0, 'Evicted cached canvas height must be zeroed');
+  assert.ok(createdCanvases[createdCanvases.length - 1].width > 0, 'Most recent cached canvas remains active');
+
+  mf.clearCache();
+  assert.equal(createdCanvases[createdCanvases.length - 1].width, 0, 'clearCache must zero all remaining cached canvases');
+  assert.equal(createdCanvases[createdCanvases.length - 1].height, 0, 'clearCache must zero all remaining cached canvas heights');
+
+  // 2. Service Worker bypasses /api/photos/.../sheet (prevents 4.5s JSON fallback masquerading as image) & does not block /uploads/ on transient API hiccups
+  assert.match(swSrc, /url\.pathname\.startsWith\('\/api\/photos\/'\)\s*&&\s*url\.pathname\.endsWith\('\/sheet'\)/);
+  assert.doesNotMatch(swSrc, /if\s*\(url\.pathname\.startsWith\('\/uploads\/'\)\)[\s\S]{0,300}isFastOffline\(\)/);
+
+  // 3. print-client.js guards image probe timeout, image/* MIME check in resolveImageDataUrl, and onStatus callback
+  assert.match(printClientSrc, /const probeTimer = setTimeout\(/);
+  assert.match(printClientSrc, /!ct\.startsWith\('image\/'\)/);
+  assert.match(printClientSrc, /onStatus = null/);
+
+  // 4. Special Gallery HTML & JS: loading overlay, step-by-step print progress box, lazy template thumbs, deduped pose cacheKey, capped maxDim, timeouts & local fallback
+  assert.match(adminHtml, /id="sgCanvasLoadingOverlay"/);
+  assert.match(adminHtml, /id="sgPrintProgressBox"/);
+  assert.match(adminHtml, /id="sgPrintProgressBar"/);
+  assert.match(adminJs, /async function sgFetchWithTimeout\(/);
+  assert.match(adminJs, /function waitSgUiPaint\(/);
+  assert.match(adminJs, /function setSgPrintProgress\(/);
+  assert.match(adminJs, /function setSgCanvasLoading\(/);
+  assert.match(adminJs, /async function sgCanvasToJpegBlob\(/);
+  assert.match(adminJs, /getAdminPhotoThumbUrl\(tpl\.image_storage_key\)/);
+  assert.match(adminJs, /maxDim:\s*forExport\s*\?\s*1600\s*:\s*600/);
+  assert.match(adminJs, /cacheKey:\s*poses\[pIdx\]\.filePath\b/);
+  assert.match(adminJs, /contentType\.startsWith\('image\/'\)/);
+  assert.match(adminJs, /pbComposePrintableSheetDataUrl\(canvas,\s*paperSize,\s*null,\s*'image\/jpeg'/);
+});
+
+

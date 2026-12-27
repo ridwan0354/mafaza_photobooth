@@ -274,9 +274,17 @@
 
     return new Promise((resolve) => {
       let started = false;
+      const probeTimer = setTimeout(() => {
+        if (started) return;
+        started = true;
+        cleanup();
+        toast('Waktu tunggu memuat gambar cetak habis. Coba klik cetak sekali lagi.', 'error');
+        resolve();
+      }, 12000);
       const startOnce = (w, h) => {
         if (started) return;
         started = true;
+        clearTimeout(probeTimer);
         Promise.resolve(runWithDimensions(w, h)).then(resolve, resolve);
       };
       const probe = new Image();
@@ -284,6 +292,7 @@
       probe.onerror = () => {
         if (started) return;
         started = true;
+        clearTimeout(probeTimer);
         cleanup();
         toast('Gagal memuat gambar untuk dicetak.', 'error');
         resolve();
@@ -318,14 +327,17 @@
     return { mode: 'browser' };
   }
 
-  function composePrintableSheetDataUrl(sourceCanvas, paperSize = '4x6', safeMarginOverride = null) {
+  function composePrintableSheetDataUrl(sourceCanvas, paperSize = '4x6', safeMarginOverride = null, outputMime = 'image/png', outputQuality = 0.94) {
     if (!sourceCanvas || !sourceCanvas.width || !sourceCanvas.height) return null;
     const rawKey = String(paperSize || '4x6').trim().toLowerCase();
     const is5r = rawKey === '5x7' || rawKey === '5r';
     const is4r = rawKey === '2x6' || rawKey === '4x6' || rawKey === '4r';
     const isStrip = sourceCanvas.width > 0 && sourceCanvas.width * 1.8 <= sourceCanvas.height;
+    const mime = outputMime === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    const encodeCanvas = (c) => (mime === 'image/jpeg' ? c.toDataURL('image/jpeg', outputQuality) : c.toDataURL('image/png'));
 
     let base = sourceCanvas;
+    let temp2up = null;
     if (isStrip && (is4r || is5r)) {
       const sheet2up = document.createElement('canvas');
       sheet2up.width = sourceCanvas.width * 2;
@@ -336,10 +348,19 @@
       sCtx.drawImage(sourceCanvas, 0, 0);
       sCtx.drawImage(sourceCanvas, sourceCanvas.width, 0);
       base = sheet2up;
+      temp2up = sheet2up;
     }
 
+    const releaseTemp = (c) => {
+      if (c && c !== sourceCanvas) {
+        try { c.width = 0; c.height = 0; } catch (_) {}
+      }
+    };
+
     if (!is5r && !is4r) {
-      return base.toDataURL('image/png');
+      const outUrl = encodeCanvas(base);
+      releaseTemp(temp2up);
+      return outUrl;
     }
 
     const baseLandscape = base.width > base.height;
@@ -364,7 +385,9 @@
     const tgtAspect = targetW / Math.max(1, targetH);
     const sameRatio = Math.abs(srcAspect - tgtAspect) <= 0.015;
     if (scale >= 0.999 && sameRatio && base.width === targetW && base.height === targetH) {
-      return base.toDataURL('image/png');
+      const outUrl = encodeCanvas(base);
+      releaseTemp(temp2up);
+      return outUrl;
     }
 
     const maxInnerW = Math.round(targetW * scale);
@@ -402,7 +425,10 @@
     if (offX > 0 && offY + innerH < targetH) oCtx.drawImage(base, 0, base.height - 1, 1, 1, 0, offY + innerH, offX, targetH - (offY + innerH));
     if (offX + innerW < targetW && offY + innerH < targetH) oCtx.drawImage(base, base.width - 1, base.height - 1, 1, 1, offX + innerW, offY + innerH, targetW - (offX + innerW), targetH - (offY + innerH));
     oCtx.drawImage(base, 0, 0, base.width, base.height, offX, offY, innerW, innerH);
-    return out.toDataURL('image/png');
+    const outUrl = encodeCanvas(out);
+    releaseTemp(out);
+    releaseTemp(temp2up);
+    return outUrl;
   }
 
   function readLocalPrinterOptions() {
@@ -437,12 +463,22 @@
       let token = null;
       try { token = localStorage.getItem('pb_admin_token'); } catch (e) {}
       const headers = token && String(fetchUrl).startsWith('/api/') ? { Authorization: `Bearer ${token}` } : undefined;
-      const res = await fetch(fetchUrl, { cache: 'no-store', headers });
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      const res = await fetch(fetchUrl, { cache: 'no-store', headers, signal: ctrl.signal });
+      clearTimeout(timer);
       if (!res.ok) return null;
+      const ct = String((res.headers && res.headers.get('content-type')) || '').toLowerCase();
+      if (ct && !ct.startsWith('image/') && !String(src).startsWith('blob:')) {
+        return null;
+      }
       const blob = await res.blob();
+      if (!blob || blob.size === 0 || (blob.type && !blob.type.toLowerCase().startsWith('image/'))) {
+        return null;
+      }
       return await new Promise((resolve) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onload = () => resolve(typeof reader.result === 'string' && reader.result.startsWith('data:image/') ? reader.result : null);
         reader.onerror = () => resolve(null);
         reader.readAsDataURL(blob);
       });
@@ -516,18 +552,26 @@
     return { ok: false, reason: 'agent-timeout' };
   }
 
-  async function printWithLocalAgentFallback({ imageUrl = null, imageDataUrl = null, copies = 1, job = null, toastMessage = null, precheckedAgentOnline = null } = {}) {
+  async function printWithLocalAgentFallback({ imageUrl = null, imageDataUrl = null, copies = 1, job = null, toastMessage = null, precheckedAgentOnline = null, onStatus = null } = {}) {
+    const emit = (stage, detail) => {
+      if (typeof onStatus === 'function') {
+        try { onStatus(stage, detail); } catch (_) {}
+      }
+    };
     const paper = await resolvePaper(job);
     const src = imageDataUrl || ((job && job.sheetUrl) ? job.sheetUrl : imageUrl);
     if (!src) {
       toast('File gambar tidak ditemukan untuk dicetak.', 'error');
-      return { mode: 'error' };
+      return { mode: 'error', error: 'File gambar tidak ditemukan' };
     }
     const rawPaper = (job && job.paperSize) || ((Math.min(paper.w, paper.h) >= 4.9 && Math.max(paper.w, paper.h) >= 6.9) ? '5x7' : '4x6');
+    emit('checking-agent');
     const online = precheckedAgentOnline !== null ? Boolean(precheckedAgentOnline) : await isLocalPrintAgentOnline();
     if (online) {
+      emit('preparing-image');
       const resolvedDataUrl = imageDataUrl || await resolveImageDataUrl(src);
       if (resolvedDataUrl) {
+        emit('sending-agent');
         const orientation = (job && job.orientation) || 'portrait';
         const agentRes = await tryLocalPrintAgent({
           imageDataUrl: resolvedDataUrl,
@@ -541,11 +585,13 @@
         if (agentRes.ok) {
           const paperLabel = rawPaper === '5x7' ? '5R' : (rawPaper === '2x6' ? 'Strip 2×6' : '4R');
           toast(toastMessage || `⚡ ${copies}× ${paperLabel} langsung dicetak via Print Agent (${agentRes.printerName})`);
-          return { mode: 'local-agent', printerName: agentRes.printerName };
+          emit('agent-sent', { printerName: agentRes.printerName, spoolerId: agentRes.spoolerId });
+          return { mode: 'local-agent', printerName: agentRes.printerName, spoolerId: agentRes.spoolerId };
         }
       }
     }
 
+    emit('browser-dialog');
     await printViaBrowser({ imageUrl: imageUrl || imageDataUrl, copies, job });
     return { mode: 'browser' };
   }

@@ -545,20 +545,38 @@
   }
 
   // LRU cache keyed by source tag + filter parameters so slot panning runs at 60fps
+  // Explicitly releases GPU/RAM canvas backing memory on eviction (critical on 8GB RAM Windows laptops)
   const _filteredCache = new Map();
-  const MAX_CACHE_ENTRIES = 18;
+  const MAX_CACHE_ENTRIES = 10;
+
+  function releaseCanvasMemory(c) {
+    if (!c || typeof c !== 'object') return;
+    if (typeof c.getContext === 'function') {
+      try {
+        c.width = 0;
+        c.height = 0;
+      } catch (e) {}
+    }
+  }
 
   function setCacheEntry(key, val) {
     if (_filteredCache.has(key)) {
+      const prev = _filteredCache.get(key);
       _filteredCache.delete(key);
+      if (prev && prev !== val) releaseCanvasMemory(prev);
     } else if (_filteredCache.size >= MAX_CACHE_ENTRIES) {
       const oldestKey = _filteredCache.keys().next().value;
+      const oldestVal = _filteredCache.get(oldestKey);
       _filteredCache.delete(oldestKey);
+      releaseCanvasMemory(oldestVal);
     }
     _filteredCache.set(key, val);
   }
 
   function clearCache() {
+    for (const val of _filteredCache.values()) {
+      releaseCanvasMemory(val);
+    }
     _filteredCache.clear();
   }
 
@@ -650,6 +668,7 @@
           ctx.drawImage(bloomCanvas, 0, 0, outW, outH);
           ctx.restore();
         }
+        releaseCanvasMemory(bloomCanvas);
       } catch (e) {}
     }
 
@@ -685,6 +704,9 @@
     const styled = renderStyledCanvas(img, filterKey, options);
     if (!styled) return;
     ctx.drawImage(styled, dx, dy, dw, dh);
+    if (options && options.skipCache && styled !== img) {
+      releaseCanvasMemory(styled);
+    }
   }
 
   // Generate lightweight square preview dataURLs for filter pill mini-thumbnails
@@ -789,6 +811,7 @@
     updateFilterPillThumbnails,
     renderFilteredDataUrl,
     filterDataUrlToBlob,
+    releaseCanvasMemory,
     clearCache
   };
 

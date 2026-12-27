@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.73';
+const CACHE_NAME = 'mafaza-offline-v4.74';
 
 // Circuit breaker in-memory: begitu server terdeteksi down/5xx/timeout, SW langsung melayani dari cache (0ms)
 // tanpa membuat setiap file JS/CSS/API menunggu timeout berulang kali.
@@ -172,10 +172,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Installer APK, thumbnail galeri immutable, health probe (/api/health), halaman login admin, dan rute Event Lari realtime ditangani langsung ke jaringan tanpa cache SW.
+  // Installer APK, thumbnail galeri immutable, lembar cetak (/sheet), health probe (/api/health), halaman login admin, dan rute Event Lari realtime ditangani langsung ke jaringan tanpa cache SW.
   if (
     url.pathname.endsWith('.apk') ||
     url.pathname.startsWith('/api/photos/thumb/') ||
+    (url.pathname.startsWith('/api/photos/') && url.pathname.endsWith('/sheet')) ||
     url.pathname === '/api/health' ||
     url.pathname === '/admin/login' ||
     url.pathname.startsWith('/api/running/') ||
@@ -356,7 +357,9 @@ self.addEventListener('fetch', (event) => {
       (async () => {
         const cached = await caches.match(req) || await caches.match(url.pathname);
         if (cached) return cached;
-        if (isFastOffline()) return new Response('', { status: 404 });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          return new Response('', { status: 404 });
+        }
         try {
           const netRes = await fetch(req);
           if (netRes && netRes.ok && req.url.startsWith('http')) {

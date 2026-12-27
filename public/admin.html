@@ -827,6 +827,96 @@
       border-color: var(--coral);
       color: #fff;
     }
+    @keyframes sgSpin {
+      to { transform: rotate(360deg); }
+    }
+    .sg-spinner {
+      display: inline-block;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 2.5px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #fff;
+      animation: sgSpin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+    .sg-spinner-dark {
+      border-color: rgba(123, 72, 46, 0.22);
+      border-top-color: var(--coral);
+    }
+    .sg-canvas-loading-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      background: rgba(28, 17, 11, 0.62);
+      backdrop-filter: blur(3px);
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .sg-canvas-loading-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: rgba(34, 20, 13, 0.92);
+      border: 1.5px solid rgba(242, 176, 77, 0.65);
+      color: #FFFDF9;
+      font-size: 12.5px;
+      font-weight: 800;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+    }
+    .sg-print-progress-box {
+      display: none;
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1.5px solid #E8C58E;
+      background: #FFF9EE;
+      color: #5C3812;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+    .sg-print-progress-box.is-success {
+      border-color: #2E9E63;
+      background: #EDFBF3;
+      color: #165B37;
+    }
+    .sg-print-progress-box.is-info {
+      border-color: var(--dusty-teal);
+      background: #EEF8F9;
+      color: #1D5560;
+    }
+    .sg-print-progress-box.is-error {
+      border-color: #D9534F;
+      background: #FFF0EF;
+      color: #8F221C;
+    }
+    .sg-print-progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(123, 72, 46, 0.14);
+      overflow: hidden;
+      margin-top: 7px;
+    }
+    .sg-print-progress-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--coral), #F2B04D);
+      transition: width 0.28s ease;
+    }
+    .sg-print-progress-box.is-success .sg-print-progress-bar {
+      background: #2E9E63;
+    }
+    .sg-print-progress-box.is-info .sg-print-progress-bar {
+      background: var(--dusty-teal);
+    }
+    .sg-print-progress-box.is-error .sg-print-progress-bar {
+      background: #D9534F;
+    }
 
     /* Small Phones (<= 600px) */
     @media (max-width: 600px) {
@@ -4513,6 +4603,12 @@
         <div style="display: flex; flex-direction: column; gap: 10px; min-width: 0;">
           <div id="specialGalleryCanvasWrap" style="background: #2C1D15; border-radius: 18px; padding: 12px; display: flex; align-items: center; justify-content: center; min-height: 320px; max-height: 445px; border: 2px solid var(--border-soft); position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;">
             <canvas id="specialGalleryCanvas" style="max-width: 100%; max-height: 420px; border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,0.38); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;"></canvas>
+            <div id="sgCanvasLoadingOverlay" class="sg-canvas-loading-overlay">
+              <div class="sg-canvas-loading-pill">
+                <span class="sg-spinner"></span>
+                <span id="sgCanvasLoadingText">Memuat foto &amp; bingkai...</span>
+              </div>
+            </div>
             <div id="sgSpotModeBanner"
               onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()"
               style="display: none; position: absolute; top: 10px; left: 10px; z-index: 4; padding: 5px 10px; border-radius: 999px; border: 1.5px solid rgba(242,176,77,0.75); background: rgba(30, 18, 12, 0.88); backdrop-filter: blur(6px); color: #FFE6B3; font-size: 11.5px; font-weight: 800; align-items: center; gap: 7px; box-shadow: 0 4px 14px rgba(0,0,0,0.4);">
@@ -4734,6 +4830,20 @@
             <button type="button" id="btnSpecialSaveOnly" class="btn btn-secondary" style="width: 100%; margin-top: 8px; padding: 9px 10px; font-size: 12px; font-weight: 800; background: #FFF8E6; border: 1.5px solid #D4A754; color: #7A4B0E; border-radius: 11px;" onclick="executeSpecialGalleryPrint('save')" title="Simpan hasil frame baru ini ke Menu Foto tanpa langsung mencetak">
               💾 Simpan Frame ke Menu Foto (Tanpa Cetak)
             </button>
+
+            <!-- Status & Progres Cetak Real-Time (Anti Bingung & Anti Spam Klik) -->
+            <div id="sgPrintProgressBox" class="sg-print-progress-box" role="status" aria-live="polite">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span id="sgPrintProgressSpinner" class="sg-spinner sg-spinner-dark"></span>
+                <div style="flex: 1; min-width: 0;">
+                  <div id="sgPrintProgressText" style="font-size: 12px; font-weight: 800; line-height: 1.35;">Menyiapkan cetak...</div>
+                  <div id="sgPrintProgressSub" style="font-size: 11px; font-weight: 600; opacity: 0.88; line-height: 1.35; margin-top: 2px;"></div>
+                </div>
+              </div>
+              <div class="sg-print-progress-track">
+                <div id="sgPrintProgressBar" class="sg-print-progress-bar"></div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -4868,10 +4978,10 @@
 
   <script src="/js/notify.js?v=warm-retro-v3.6"></script>
   <script src="/js/offline-store.js?v=2.0"></script>
-  <script src="/js/print-client.js?v=2.0"></script>
-  <script src="/js/photo-filters.js?v=1.3"></script>
+  <script src="/js/print-client.js?v=2.1"></script>
+  <script src="/js/photo-filters.js?v=1.4"></script>
   <script src="/js/admin-running.js?v=run-v1.5"></script>
   <script src="/js/admin-manual-upload.js?v=mu-v1.1"></script>
-  <script src="/js/admin.js?v=responsive-v9.9"></script>
+  <script src="/js/admin.js?v=responsive-v10.0"></script>
 </body>
 </html>
