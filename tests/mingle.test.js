@@ -4500,6 +4500,8 @@ test('Per-event showServerPrint toggle persists in DB and hides server print but
     assert.match(adminJs, /function isServerPrintHiddenForEvent\(/);
     assert.match(adminJs, /function syncSpecialGalleryPrintButtonsVisibility\(/);
     assert.match(adminJs, /showServerPrint:/);
+    assert.match(adminJs, /ev\.config\?\.showServerPrint === false/);
+    assert.doesNotMatch(adminJs, /\$\{cfg\.showServerPrint/);
     assert.match(adminRunJs, /isServerPrintHiddenForEvent/);
 
     assert.match(kioskHtml, /id="kioskPrintModalLocalBtn"/);

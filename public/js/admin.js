@@ -1181,7 +1181,7 @@ function renderEventsTable() {
             <span class="sticker-badge sticker-purple" style="font-size: 11px; font-weight: 700; white-space: nowrap;">
               ${bgLabel}
             </span>
-            ${cfg.showServerPrint === false ? '<span class="sticker-badge" style="font-size: 10.5px; font-weight: 800; white-space: nowrap; background: #EAF4F3; color: #164C47; border: 1px solid #5F8F8A;">🖨️ Lokal Saja</span>' : ''}
+            ${ev.config?.showServerPrint === false ? '<span class="sticker-badge" style="font-size: 10.5px; font-weight: 800; white-space: nowrap; background: #EAF4F3; color: #164C47; border: 1px solid #5F8F8A;">🖨️ Lokal Saja</span>' : ''}
           </div>
         </td>
         <td style="font-size: 12.5px; color: var(--dusty-teal); font-weight: 600; min-width: 130px; white-space: nowrap;" title="Masa aktif galeri dan penyimpanan foto acara">
