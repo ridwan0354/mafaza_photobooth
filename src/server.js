@@ -61,6 +61,9 @@ const publicDir = path.join(__dirname, '../public');
 // Protected Admin Dashboard Route (Kode Master Owner default: 99313354, atau Kode Rahasia per Event)
 // Ditempatkan SEBELUM express.static agar /admin.html tidak bisa diakses langsung tanpa autentikasi
 app.get(['/admin', '/admin.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Vary', 'Cookie');
   const token = req.cookies?.pb_admin_auth || req.cookies?.pb_token || req.query?.auth || req.query?.token;
   const requestedEventId = req.query?.event ? String(req.query.event).trim() : null;
 
@@ -97,6 +100,22 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 
 // Admin Login page route
 app.get('/admin/login', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Vary', 'Cookie');
+  res.setHeader('X-Mafaza-Page', 'admin-login');
+
+  const isForcedLogout = req.query?.logged_out === '1' || req.query?.expired === '1';
+  if (isForcedLogout) {
+    const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
+    const secureAttr = isHttps ? '; Secure' : '';
+    res.setHeader('Set-Cookie', [
+      `pb_admin_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureAttr}`,
+      `pb_token=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureAttr}`
+    ]);
+    return res.sendFile(path.join(publicDir, 'admin-login.html'));
+  }
+
   const token = req.cookies?.pb_admin_auth || req.cookies?.pb_token || req.query?.auth || req.query?.token;
   const requestedEventId = req.query?.event ? String(req.query.event).trim() : null;
   const verified = token ? verifyToken(token) : null;

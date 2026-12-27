@@ -324,6 +324,28 @@
     const loginParams = new URLSearchParams(window.location.search);
     const requestedEventId = (loginParams.get('event') || loginParams.get('eventId') || '').trim();
 
+    // Bersihkan sisa cache SW /admin setiap kali masuk ke halaman login agar tidak pernah loop ke admin lama
+    (async function purgeStaleAdminCacheOnLoginPage() {
+      try {
+        if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'MAFAZA_CLEAR_ADMIN_CACHE' });
+        }
+        if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+          const names = await caches.keys();
+          for (const name of names) {
+            const cache = await caches.open(name);
+            const keys = await cache.keys();
+            for (const req of keys) {
+              try {
+                const u = new URL(req.url);
+                if (u.pathname === '/admin' || u.pathname === '/admin.html') await cache.delete(req);
+              } catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
+    })();
+
     (async function initEventLoginContext() {
       if (!requestedEventId) return;
       try {
@@ -397,8 +419,9 @@
         if (res.ok && data.success) {
           // Set client-side cookies & localStorage backup
           if (data.token) {
-            document.cookie = 'pb_admin_auth=' + encodeURIComponent(data.token) + '; Path=/; SameSite=Lax; Max-Age=2592000';
-            document.cookie = 'pb_token=' + encodeURIComponent(data.token) + '; Path=/; SameSite=Lax; Max-Age=2592000';
+            const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
+            document.cookie = 'pb_admin_auth=' + encodeURIComponent(data.token) + '; Path=/; SameSite=Lax; Max-Age=2592000' + secureAttr;
+            document.cookie = 'pb_token=' + encodeURIComponent(data.token) + '; Path=/; SameSite=Lax; Max-Age=2592000' + secureAttr;
             try {
               localStorage.setItem('pb_admin_token', data.token);
               if (data.scopedEventId) {

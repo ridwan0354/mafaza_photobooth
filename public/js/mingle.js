@@ -109,10 +109,9 @@ class MingleBoothEngine {
     this.startStatusPolling();
     this.setUsbMingleListen(false);
 
-    await Promise.allSettled([
-      this.fetchEventConfig(),
-      this.fetchTemplates()
-    ]);
+    // Pastikan eventId terbaru terdeteksi DULU sebelum mengambil template agar tidak memuat template event lama!
+    await this.fetchEventConfig();
+    await this.fetchTemplates();
 
     this.renderFramesGrid();
     this.updateOfflineGalleryBadge();
@@ -519,7 +518,8 @@ class MingleBoothEngine {
         await window.pbOfflineStore.checkServerHealth({ timeoutMs: 3000, silent: true }).catch(() => false);
       }
     }
-    await Promise.allSettled([this.fetchEventConfig(), this.fetchTemplates()]);
+    await this.fetchEventConfig();
+    await this.fetchTemplates();
     this.renderFramesGrid();
     if (window.pbOfflineStore && typeof window.pbOfflineStore.syncAllPending === 'function' && navigator.onLine !== false) {
       const pendingBefore = typeof window.pbOfflineStore.getPendingCount === 'function'
@@ -594,6 +594,7 @@ class MingleBoothEngine {
 
   async fetchEventConfig() {
     const titleEl = document.getElementById('mingleEventTitle');
+    const prevEventId = this.eventId;
     try {
       const urlParams = new URLSearchParams(window.location.search);
       const paramEventId = (urlParams.get('eventId') || '').trim();
@@ -610,7 +611,7 @@ class MingleBoothEngine {
       if (!this.isAutoLocalMode()) {
         if (!paramEventId && !lockedEventId) {
           try {
-            const curRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+            const curRes = await this.fetchWithTimeout('/api/events/active/current', { cache: 'no-store' }, 3500);
             const isCurFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
               && window.pbOfflineStore.isOfflineFallbackResponse(curRes);
             if (curRes.ok && !isCurFallback) {
@@ -623,20 +624,29 @@ class MingleBoothEngine {
           } catch (err) {}
         }
 
-        let evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+        let evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, { cache: 'no-store' }, 3500);
         if (evRes.status === 404 && lockedEventId && !paramEventId) {
           try {
             localStorage.removeItem('pb_device_locked_event_id');
             localStorage.removeItem('pb_device_locked_event_name');
           } catch (e) {}
-          const curRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+          const curRes = await this.fetchWithTimeout('/api/events/active/current', { cache: 'no-store' }, 3500);
           if (curRes.ok) {
             const curData = await curRes.json();
             if (curData && curData.activeEventId && !curData._offlineFallback) {
               this.eventId = curData.activeEventId;
-              evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+              try { localStorage.setItem('pb_active_event_id', this.eventId); } catch (e) {}
+              evRes = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, { cache: 'no-store' }, 3500);
             }
           }
+        }
+        // Jika eventId berubah dari cache awal, segera bersihkan template event lama agar tidak bocor lintas event!
+        if (prevEventId && this.eventId && prevEventId !== this.eventId) {
+          this.templates = [];
+          this.allTemplates = [];
+          this.selectedTemplate = null;
+          this.cachedKeyedFrame = null;
+          if (this._keyedFrameCache) this._keyedFrameCache.clear();
         }
         const isEvFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
           && window.pbOfflineStore.isOfflineFallbackResponse(evRes);
@@ -834,12 +844,17 @@ class MingleBoothEngine {
   }
 
   async fetchTemplates() {
+    const reqEventId = this.eventId;
+    let serverLoadedMingle = false;
+    let serverLoadedAll = false;
+
     if (!this.isAutoLocalMode()) {
       try {
         const [mingleRes, allRes] = await Promise.all([
-          this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}&booth=mingle`, { cache: 'no-store' }, 2500),
-          this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}`, { cache: 'no-store' }, 2500)
+          this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(reqEventId)}&booth=mingle`, { cache: 'no-store' }, 5000),
+          this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(reqEventId)}`, { cache: 'no-store' }, 5000)
         ]);
+        if (this.eventId !== reqEventId) return;
         const isMingleFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
           && window.pbOfflineStore.isOfflineFallbackResponse(mingleRes);
         const isAllFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
@@ -847,40 +862,49 @@ class MingleBoothEngine {
         if (mingleRes.ok && !isMingleFallback) {
           const mingleList = await mingleRes.json();
           if (Array.isArray(mingleList)) {
+            serverLoadedMingle = true;
             this.templates = mingleList;
-            if (window.pbOfflineStore && mingleList.length > 0) {
-              window.pbOfflineStore.cacheConfig('mingle_templates_' + this.eventId, this.templates);
+            if (window.pbOfflineStore) {
+              window.pbOfflineStore.cacheConfig('mingle_templates_' + reqEventId, this.templates);
             }
           }
         }
         if (allRes.ok && !isAllFallback) {
           const allList = await allRes.json();
           if (Array.isArray(allList)) {
+            serverLoadedAll = true;
             this.allTemplates = allList.filter(t => (t.slots && t.slots.length <= 1) || t.orientation !== 'strip');
-            if (window.pbOfflineStore && this.allTemplates.length > 0) {
-              window.pbOfflineStore.cacheConfig('mingle_all_templates_' + this.eventId, this.allTemplates);
+            if (window.pbOfflineStore) {
+              window.pbOfflineStore.cacheConfig('mingle_all_templates_' + reqEventId, this.allTemplates);
             }
           }
         }
-        if (this.selectedTemplate && this.selectedTemplate.id) {
+        if (this.selectedTemplate && this.selectedTemplate.id && !this.selectedTemplate.isBorderlessRunning) {
           const freshSelected = (this.allTemplates || []).find(t => t.id === this.selectedTemplate.id)
             || (this.templates || []).find(t => t.id === this.selectedTemplate.id);
           if (freshSelected) this.selectedTemplate = freshSelected;
+          else if (serverLoadedMingle || serverLoadedAll) this.selectedTemplate = null;
         }
       } catch (e) {
         console.warn('Mingle template fetch fallback:', e);
       }
     }
 
-    if ((!this.templates || this.templates.length === 0) && window.pbOfflineStore) {
+    if (this.eventId !== reqEventId) return;
+
+    // Bersihkan template lintas event yang mungkin tersisa dari memori sebelumnya
+    this.templates = (this.templates || []).filter(t => !t || !t.event_id || t.event_id === reqEventId);
+    this.allTemplates = (this.allTemplates || []).filter(t => !t || !t.event_id || t.event_id === reqEventId);
+
+    if (!serverLoadedMingle && (!this.templates || this.templates.length === 0) && window.pbOfflineStore) {
       try {
-        const cachedMingle = await window.pbOfflineStore.getCachedConfig('mingle_templates_' + this.eventId);
+        const cachedMingle = await window.pbOfflineStore.getCachedConfig('mingle_templates_' + reqEventId);
         if (Array.isArray(cachedMingle) && cachedMingle.length > 0) this.templates = cachedMingle;
       } catch (e) {}
     }
-    if ((!this.allTemplates || this.allTemplates.length === 0) && window.pbOfflineStore) {
+    if (!serverLoadedAll && (!this.allTemplates || this.allTemplates.length === 0) && window.pbOfflineStore) {
       try {
-        const cachedAll = await window.pbOfflineStore.getCachedConfig('mingle_all_templates_' + this.eventId);
+        const cachedAll = await window.pbOfflineStore.getCachedConfig('mingle_all_templates_' + reqEventId);
         if (Array.isArray(cachedAll) && cachedAll.length > 0) this.allTemplates = cachedAll;
       } catch (e) {}
     }
@@ -1606,12 +1630,22 @@ class MingleBoothEngine {
     this.showToast(`🗑️ Foto #${idx + 1} dihapus — silakan jepret ulang pose pengganti.`, '📸', 2200);
   }
 
-  openSelectScreen() {
+  async openSelectScreen() {
     this._physicalReadyArmed = false;
     this.setUsbMingleListen(false);
     this.stopLiveViewLoop();
     this.stopWebcam();
     this.showScreen('screenMingleSelect');
+    if (!this.isAutoLocalMode()) {
+      try {
+        const prevEv = this.eventId;
+        await Promise.race([this.fetchEventConfig(), new Promise(r => setTimeout(r, 2000))]);
+        if (prevEv !== this.eventId || !this.templates || this.templates.length === 0) {
+          await Promise.race([this.fetchTemplates(), new Promise(r => setTimeout(r, 2500))]);
+        }
+        this.renderFramesGrid();
+      } catch (e) {}
+    }
   }
 
   openWelcomeScreen() {

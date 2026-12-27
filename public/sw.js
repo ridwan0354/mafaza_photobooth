@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.72';
+const CACHE_NAME = 'mafaza-offline-v4.73';
 
 // Circuit breaker in-memory: begitu server terdeteksi down/5xx/timeout, SW langsung melayani dari cache (0ms)
 // tanpa membuat setiap file JS/CSS/API menunggu timeout berulang kali.
@@ -31,6 +31,20 @@ self.addEventListener('message', (event) => {
   if (data.type === 'MAFAZA_SERVER_STATUS') {
     if (data.reachable === false) markServerUnreachable(data.ttlMs || 15000);
     else if (data.reachable === true) markServerReachable();
+  } else if (data.type === 'MAFAZA_CLEAR_ADMIN_CACHE') {
+    event.waitUntil(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const keys = await cache.keys();
+        for (const req of keys) {
+          try {
+            const u = new URL(req.url);
+            if (u.pathname === '/admin' || u.pathname === '/admin.html' || u.pathname.startsWith('/admin/')) {
+              await cache.delete(req);
+            }
+          } catch (e) {}
+        }
+      }).catch(() => {})
+    );
   } else if (data.type === 'MAFAZA_PRECACHE_URLS' && Array.isArray(data.urls)) {
     event.waitUntil(
       caches.open(CACHE_NAME).then(async (cache) => {
@@ -158,11 +172,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Installer APK, thumbnail galeri immutable, health probe (/api/health), dan rute Event Lari realtime ditangani langsung ke jaringan tanpa cache SW.
+  // Installer APK, thumbnail galeri immutable, health probe (/api/health), halaman login admin, dan rute Event Lari realtime ditangani langsung ke jaringan tanpa cache SW.
   if (
     url.pathname.endsWith('.apk') ||
     url.pathname.startsWith('/api/photos/thumb/') ||
     url.pathname === '/api/health' ||
+    url.pathname === '/admin/login' ||
     url.pathname.startsWith('/api/running/') ||
     url.pathname === '/run' ||
     url.pathname.startsWith('/run/') ||
@@ -177,11 +192,16 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate' || req.destination === 'document') {
     event.respondWith(
       (async () => {
-        if (!isFastOffline()) {
+        const isAdminNav = url.pathname === '/admin' || url.pathname === '/admin.html' || url.pathname.startsWith('/admin/');
+        if (isAdminNav || !isFastOffline()) {
           try {
-            // Coba jaringan dulu dengan batas waktu cepat (2.2 detik)
-            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), 2200));
-            const netRes = await Promise.race([fetch(req), timeoutPromise]);
+            // Untuk /admin beri timeout lebih longgar (5s) + cache: 'no-store' agar status login/logout selalu segar dari server
+            const navTimeoutMs = isAdminNav ? 5000 : 2200;
+            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), navTimeoutMs));
+            const netRes = await Promise.race([
+              isAdminNav ? fetch(req, { cache: 'no-store' }) : fetch(req),
+              timeoutPromise
+            ]);
             if (netRes && netRes.ok) {
               markServerReachable();
               const cache = await caches.open(CACHE_NAME);
@@ -189,7 +209,12 @@ self.addEventListener('fetch', (event) => {
               if (pageType === 'admin') {
                 cache.put(req, netRes.clone());
                 cache.put('/admin', netRes.clone());
-              } else if (pageType !== 'admin-login') {
+              } else if (pageType === 'admin-login') {
+                // Hapus cache /admin lama yang masih terautentikasi agar logout tidak pernah memicu loop refresh!
+                cache.delete('/admin').catch(() => {});
+                cache.delete('/admin.html').catch(() => {});
+                cache.delete(req).catch(() => {});
+              } else {
                 cache.put(req, netRes.clone());
                 if (url.pathname === '/kiosk' || url.pathname === '/mingle') {
                   cache.put(url.pathname, netRes.clone());

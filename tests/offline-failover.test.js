@@ -665,3 +665,41 @@ test('Mingle weak-WiFi anti-loss: Write-Ahead IndexedDB save before upload, Refr
     }
   }
 });
+
+test('Admin logout anti-reload-loop & Kiosk/Mingle sequential event-to-template refresh', () => {
+  const root = process.cwd();
+  const serverSrc = fs.readFileSync(path.join(root, 'src/server.js'), 'utf8');
+  const swSrc = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
+  const loginHtml = fs.readFileSync(path.join(root, 'public/admin-login.html'), 'utf8');
+  const mingleJs = fs.readFileSync(path.join(root, 'public/js/mingle.js'), 'utf8');
+  const kioskJs = fs.readFileSync(path.join(root, 'public/js/kiosk.js'), 'utf8');
+
+  // 1. Admin logout & 401 redirect must go to /admin/login (never loop back to cached /admin)
+  assert.match(serverSrc, /Cache-Control', 'no-store, no-cache, must-revalidate, private'/);
+  assert.match(serverSrc, /logged_out === '1'/);
+  assert.match(swSrc, /url\.pathname === '\/admin\/login'/);
+  assert.match(swSrc, /MAFAZA_CLEAR_ADMIN_CACHE/);
+  assert.match(swSrc, /pageType === 'admin-login'[\s\S]*cache\.delete\('\/admin'\)/);
+  assert.match(adminJs, /clearAdminClientAuthAndCaches/);
+  assert.match(adminJs, /window\.location\.replace\('\/admin\/login\?logged_out=1'\)/);
+  assert.match(adminJs, /window\.location\.replace\('\/admin\/login\?expired=1'\)/);
+  assert.match(loginHtml, /purgeStaleAdminCacheOnLoginPage/);
+
+  // 2. Mingle init() & refreshAll() must await fetchEventConfig() BEFORE fetchTemplates() (no parallel race!)
+  const initStart = mingleJs.indexOf('async init()');
+  const initBody = mingleJs.slice(initStart, initStart + 1100);
+  assert.doesNotMatch(initBody, /Promise\.allSettled\(\[\s*this\.fetchEventConfig\(\),\s*this\.fetchTemplates\(\)/);
+  assert.ok(initBody.indexOf('await this.fetchEventConfig()') < initBody.indexOf('await this.fetchTemplates()'));
+
+  const refreshStart = mingleJs.indexOf('async refreshAll()');
+  const refreshBody = mingleJs.slice(refreshStart, refreshStart + 900);
+  assert.ok(refreshBody.indexOf('await this.fetchEventConfig()') < refreshBody.indexOf('await this.fetchTemplates()'));
+
+  // 3. Kiosk & Mingle clear stale templates on eventId change and guard against cross-event leakage
+  assert.match(mingleJs, /prevEventId && this\.eventId && prevEventId !== this\.eventId/);
+  assert.match(mingleJs, /!t\.event_id \|\| t\.event_id === reqEventId/);
+  assert.match(kioskJs, /prevEventId && this\.eventId && prevEventId !== this\.eventId/);
+  assert.match(kioskJs, /!t\.event_id \|\| t\.event_id === reqEventId/);
+  assert.match(kioskJs, /openTemplateChooserDirectly[\s\S]*await this\.fetchEventConfig\(\)[\s\S]*await this\.fetchTemplates\(\)/);
+});

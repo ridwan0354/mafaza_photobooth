@@ -443,10 +443,21 @@ apiRouter.post('/admin/login', (req, res) => {
 
 // Admin Gate Logout
 apiRouter.post('/admin/logout', (req, res) => {
-  res.setHeader('Set-Cookie', [
-    'pb_admin_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
-    'pb_token=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'
-  ]);
+  const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
+  const secureAttr = isHttps ? '; Secure' : '';
+  const clearCookies = [
+    `pb_admin_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureAttr}`,
+    `pb_token=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureAttr}`
+  ];
+  if (isHttps) {
+    // Hapus juga varian non-Secure jika pernah diset via document.cookie dari client
+    clearCookies.push(
+      'pb_admin_auth=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+      'pb_token=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'
+    );
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Set-Cookie', clearCookies);
   return res.json({ success: true, message: 'Berhasil keluar dari dashboard admin' });
 });
 

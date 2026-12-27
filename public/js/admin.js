@@ -10102,30 +10102,69 @@ window.closeSpecialGalleryFullPreview = closeSpecialGalleryFullPreview;
 // -------------------------------------------------------------
 // ADMIN LOGOUT & AUTHENTICATION SESSION GUARDS
 // -------------------------------------------------------------
+async function clearAdminClientAuthAndCaches() {
+  try {
+    localStorage.removeItem('pb_admin_token');
+    localStorage.removeItem('pb_admin_focus_event_id');
+  } catch (e) {}
+  try {
+    const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = 'pb_admin_auth=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT' + secureAttr;
+    document.cookie = 'pb_token=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT' + secureAttr;
+    document.cookie = 'pb_admin_auth=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    document.cookie = 'pb_token=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+  } catch (e) {}
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'MAFAZA_CLEAR_ADMIN_CACHE' });
+    }
+  } catch (e) {}
+  try {
+    if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+      const names = await caches.keys();
+      await Promise.all(names.map(async (name) => {
+        try {
+          const cache = await caches.open(name);
+          const keys = await cache.keys();
+          await Promise.all(keys.map((req) => {
+            try {
+              const u = new URL(req.url);
+              if (u.pathname === '/admin' || u.pathname === '/admin.html' || u.pathname.startsWith('/admin/')) {
+                return cache.delete(req);
+              }
+            } catch (_) {}
+            return Promise.resolve();
+          }));
+        } catch (_) {}
+      }));
+    }
+  } catch (e) {}
+}
+
 async function logoutAdmin() {
   const confirmed = confirm('Apakah Anda yakin ingin keluar dan mengunci Dashboard Admin?');
   if (!confirmed) return;
 
+  window.__pbAdminLoggingOut = true;
   try {
     if (window.pbNotify) {
       window.pbNotify.info('Mengunci Dashboard Admin...', { title: 'Keluar' });
     }
-    try {
-      localStorage.removeItem('pb_admin_token');
-      localStorage.removeItem('pb_admin_focus_event_id');
-    } catch (e) {}
-    await fetch('/api/admin/logout', { method: 'POST' });
+    await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' }).catch(() => {});
+    await clearAdminClientAuthAndCaches();
   } catch (e) {
     console.error('Logout error:', e);
   }
-  // Redirect ke halaman login / admin gate
-  window.location.href = '/admin';
+  // Arahkan langsung ke halaman login (bukan /admin) agar SW/cache tidak pernah memicu loop reload!
+  window.location.replace('/admin/login?logged_out=1');
 }
 window.logoutAdmin = logoutAdmin;
 
-// Intercept 401 Unauthorized responses to safely redirect to login gate
+// Intercept 401 Unauthorized responses to safely redirect to login gate (anti-loop!)
 (function setupAuthInterceptor() {
   const originalFetch = window.fetch;
+  let isRedirectingToLogin = false;
+
   window.fetch = async function(resource, init = {}) {
     init = init || {};
     const rawUrl = typeof resource === 'string' ? resource : (resource?.url || '');
@@ -10143,15 +10182,15 @@ window.logoutAdmin = logoutAdmin;
     }
 
     const response = await originalFetch.call(this, resource, init);
-    if (response && response.status === 401) {
+    if (response && response.status === 401 && !window.__pbAdminLoggingOut && !isRedirectingToLogin) {
       const url = typeof resource === 'string' ? resource : (resource?.url || '');
-      // Hindari loop jika endpoint login/check-session
-      if (!url.includes('/api/admin/login') && !url.includes('/api/admin/check-session')) {
-        console.warn('⚠️ Sesi Admin habis atau tidak valid. Mengalihkan ke gerbang password...');
-        try { localStorage.removeItem('pb_admin_token'); } catch (e) {}
-        setTimeout(() => {
-          window.location.href = '/admin';
-        }, 300);
+      // Hindari loop jika endpoint login/logout/check-session
+      if (!url.includes('/api/admin/login') && !url.includes('/api/admin/logout') && !url.includes('/api/admin/check-session')) {
+        isRedirectingToLogin = true;
+        console.warn('⚠️ Sesi Admin habis atau tidak valid. Mengalihkan ke halaman login...');
+        clearAdminClientAuthAndCaches().finally(() => {
+          window.location.replace('/admin/login?expired=1');
+        });
       }
     }
     return response;

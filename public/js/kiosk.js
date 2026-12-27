@@ -621,6 +621,7 @@ class KioskEngine {
   }
 
   async fetchEventConfig() {
+    const prevEventId = this.eventId;
     const loadFromLocalCache = async () => {
       if (window.pbOfflineStore) {
         const cached = await window.pbOfflineStore.getCachedConfig('event_' + this.eventId);
@@ -664,7 +665,7 @@ class KioskEngine {
 
       if (!paramEventId && !lockedEventId) {
         try {
-          const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+          const activeRes = await this.fetchWithTimeout('/api/events/active/current', { cache: 'no-store' }, 3500);
           const isFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
             && window.pbOfflineStore.isOfflineFallbackResponse(activeRes);
           if (activeRes.ok && !isFallback) {
@@ -677,21 +678,28 @@ class KioskEngine {
         } catch (err) {}
       }
 
-      let res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+      let res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, { cache: 'no-store' }, 3500);
       // Jika event terkunci sudah dihapus di server (404), otomatis lepas kunci & fallback ke event aktif utama
       if (res.status === 404 && lockedEventId && !paramEventId) {
         try {
           localStorage.removeItem('pb_device_locked_event_id');
           localStorage.removeItem('pb_device_locked_event_name');
         } catch (e) {}
-        const activeRes = await this.fetchWithTimeout('/api/events/active/current', {}, 1800);
+        const activeRes = await this.fetchWithTimeout('/api/events/active/current', { cache: 'no-store' }, 3500);
         if (activeRes.ok) {
           const activeData = await activeRes.json();
           if (activeData && activeData.activeEventId && !activeData._offlineFallback) {
             this.eventId = activeData.activeEventId;
-            res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, {}, 2000);
+            localStorage.setItem('pb_active_event_id', this.eventId);
+            res = await this.fetchWithTimeout(`/api/events/${encodeURIComponent(this.eventId)}`, { cache: 'no-store' }, 3500);
           }
         }
+      }
+      // Jika eventId berubah dari cache awal, bersihkan template event lama agar tidak muncul di event baru!
+      if (prevEventId && this.eventId && prevEventId !== this.eventId) {
+        this.templates = [];
+        this.selectedTemplate = null;
+        this.cachedKeyedFrame = null;
       }
       const isEvFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
         && window.pbOfflineStore.isOfflineFallbackResponse(res);
@@ -1202,22 +1210,40 @@ class KioskEngine {
   }
 
   async fetchTemplates() {
+    const reqEventId = this.eventId;
+    let serverLoaded = false;
+
     if (!this.isAutoLocalMode()) {
       try {
-        const res = await this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(this.eventId)}&booth=kiosk`, { cache: 'no-store' }, 2500);
+        const res = await this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(reqEventId)}&booth=kiosk`, { cache: 'no-store' }, 5000);
+        if (this.eventId !== reqEventId) return;
         const isFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
           && window.pbOfflineStore.isOfflineFallbackResponse(res);
         if (res.ok && !isFallback) {
-          const fetched = await res.json();
-          if (Array.isArray(fetched) && fetched.length > 0) {
+          let fetched = await res.json();
+          // Jika event baru belum punya template berlabel booth=kiosk, coba ambil semua template milik event ini
+          if (Array.isArray(fetched) && fetched.length === 0) {
+            try {
+              const allEvRes = await this.fetchWithTimeout(`/api/templates?eventId=${encodeURIComponent(reqEventId)}`, { cache: 'no-store' }, 3500);
+              const isAllFallback = window.pbOfflineStore && typeof window.pbOfflineStore.isOfflineFallbackResponse === 'function'
+                && window.pbOfflineStore.isOfflineFallbackResponse(allEvRes);
+              if (allEvRes.ok && !isAllFallback) {
+                const allEvFetched = await allEvRes.json();
+                if (Array.isArray(allEvFetched) && allEvFetched.length > 0) fetched = allEvFetched;
+              }
+            } catch (_) {}
+          }
+          if (this.eventId !== reqEventId) return;
+          if (Array.isArray(fetched)) {
+            serverLoaded = true;
             this.templates = fetched;
             if (this.selectedTemplate && this.selectedTemplate.id) {
               const freshSelected = this.templates.find(t => t.id === this.selectedTemplate.id);
-              if (freshSelected) this.selectedTemplate = freshSelected;
+              this.selectedTemplate = freshSelected || null;
             }
             if (window.pbOfflineStore) {
-              window.pbOfflineStore.cacheConfig('templates_' + this.eventId, this.templates);
-              if (typeof window.pbOfflineStore.precacheAssets === 'function') {
+              window.pbOfflineStore.cacheConfig('templates_' + reqEventId, this.templates);
+              if (typeof window.pbOfflineStore.precacheAssets === 'function' && this.templates.length > 0) {
                 window.pbOfflineStore.precacheAssets(this.templates.map(t => t && t.image_storage_key));
               }
             }
@@ -1235,9 +1261,14 @@ class KioskEngine {
       }
     }
 
-    if (!this.templates || this.templates.length === 0) {
+    if (this.eventId !== reqEventId) return;
+
+    // Jangan pernah menampilkan template dari event lain yang tersisa di memori
+    this.templates = (this.templates || []).filter(t => !t || !t.event_id || t.event_id === reqEventId);
+
+    if (!serverLoaded && (!this.templates || this.templates.length === 0)) {
       if (window.pbOfflineStore) {
-        const cached = await window.pbOfflineStore.getCachedConfig('templates_' + this.eventId);
+        const cached = await window.pbOfflineStore.getCachedConfig('templates_' + reqEventId);
         if (cached && cached.length > 0) {
           this.templates = cached;
           console.log(`✅ Memuat ${this.templates.length} template dari cache offline lokal!`);
@@ -1874,7 +1905,13 @@ class KioskEngine {
   async openTemplateChooserDirectly() {
     try {
       if (!this.isEffectiveLocalMode()) {
-        await Promise.race([this.fetchTemplates(), new Promise(r => setTimeout(r, 1200))]);
+        await Promise.race([
+          (async () => {
+            await this.fetchEventConfig();
+            await this.fetchTemplates();
+          })(),
+          new Promise(r => setTimeout(r, 3000))
+        ]);
       }
     } catch (e) {}
     this.renderTemplateSelection('all');
