@@ -1461,12 +1461,11 @@ class MingleBoothEngine {
     }
     if (finishBtn) {
       finishBtn.style.display = count >= 1 ? 'block' : 'none';
+      finishBtn.innerText = '✅ Selesai Foto';
       if (reachedMultiTarget) {
-        finishBtn.innerText = `✅ Pose Lengkap (${count}/${targetNum}) — Lanjut Hasil & QR ➔`;
         finishBtn.style.background = '#177A57';
         finishBtn.style.boxShadow = '0 8px 22px rgba(23, 122, 87, 0.35)';
       } else {
-        finishBtn.innerText = `✅ Selesai Foto (${count}) & Buat QR Galeri ➔`;
         finishBtn.style.background = '#1F5B56';
         finishBtn.style.boxShadow = '';
       }
@@ -1542,6 +1541,30 @@ class MingleBoothEngine {
         }
       });
     }
+    if (stage && !stage._swipeNavBound && typeof stage.addEventListener === 'function') {
+      stage._swipeNavBound = true;
+      let startX = null;
+      let startY = null;
+      stage.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) { startX = null; return; }
+        const st = this._capturedPhotoZoomCtrl && typeof this._capturedPhotoZoomCtrl.getState === 'function'
+          ? this._capturedPhotoZoomCtrl.getState()
+          : { isZoomed: false };
+        if (st.isZoomed) { startX = null; return; }
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+      }, { passive: true });
+      stage.addEventListener('touchend', (e) => {
+        if (startX === null || !e.changedTouches || e.changedTouches.length === 0) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        startX = null;
+        startY = null;
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          this.stepCapturedPhotoPreview(dx < 0 ? 1 : -1);
+        }
+      }, { passive: true });
+    }
     return this._capturedPhotoZoomCtrl || null;
   }
 
@@ -1613,8 +1636,28 @@ class MingleBoothEngine {
       img.src = photos[safeIdx];
     }
     if (title) title.innerText = `🔍 Preview Foto #${safeIdx + 1} dari ${photos.length}`;
-    if (prevBtn) prevBtn.style.display = photos.length > 1 ? '' : 'none';
-    if (nextBtn) nextBtn.style.display = photos.length > 1 ? '' : 'none';
+    if (prevBtn) prevBtn.style.display = photos.length > 1 ? 'inline-flex' : 'none';
+    if (nextBtn) nextBtn.style.display = photos.length > 1 ? 'inline-flex' : 'none';
+    const tabsWrap = document.getElementById('minglePhotoZoomTabs');
+    if (tabsWrap) {
+      if (photos.length > 1 && typeof tabsWrap.appendChild === 'function' && typeof document.createElement === 'function') {
+        tabsWrap.innerHTML = '';
+        photos.forEach((_, i) => {
+          const tab = document.createElement('button');
+          tab.type = 'button';
+          tab.className = `photo-modal-fs-tab${i === safeIdx ? ' active' : ''}`;
+          tab.innerText = `Foto ${i + 1}`;
+          tab.onclick = (e) => {
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            this.openCapturedPhotoPreview(i);
+          };
+          tabsWrap.appendChild(tab);
+        });
+        tabsWrap.style.display = 'inline-flex';
+      } else if (tabsWrap.style) {
+        tabsWrap.style.display = 'none';
+      }
+    }
     if (modal) modal.style.display = 'flex';
   }
 
@@ -2187,10 +2230,58 @@ class MingleBoothEngine {
     const video = document.getElementById('mingleVideoFeed');
     if (!video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
     try {
-      this.webcamStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        audio: false
-      });
+      const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+      const isIpadOs = ua.includes('Macintosh') && (navigator.maxTouchPoints > 1);
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(ua) || isIpadOs;
+
+      let preferredDevId = '';
+      if (!isMobile && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+        try {
+          const devs = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devs.filter(d => d && d.kind === 'videoinput');
+          const savedPref = localStorage.getItem('pb_preferred_video_device_id') || '';
+          const savedMatch = (savedPref && savedPref !== 'canon_usb_direct')
+            ? videoInputs.find(d => d.deviceId === savedPref)
+            : null;
+          // Di Mac/Laptop, hindari kamera virtual placeholder (seperti EOS Webcam Utility saat DSLR mati)
+          // dan prioritaskan kamera HD bawaan (FaceTime HD / Integrated) agar langsung Full HD 1080p
+          const virtualPlaceholderRx = /eos webcam|obs virtual|snap camera|manycam|virtual/i;
+          const realWebcam = videoInputs.find(d => d.label && !virtualPlaceholderRx.test(d.label));
+          if (savedMatch && (!savedMatch.label || !virtualPlaceholderRx.test(savedMatch.label))) {
+            preferredDevId = savedMatch.deviceId;
+          } else if (realWebcam) {
+            preferredDevId = realWebcam.deviceId;
+          }
+        } catch (e) {}
+      }
+
+      const primaryConstraint = isMobile
+        ? { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        : {
+            ...(preferredDevId ? { deviceId: { exact: preferredDevId } } : { facingMode: { ideal: 'user' } }),
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30 }
+          };
+
+      try {
+        this.webcamStream = await navigator.mediaDevices.getUserMedia({ video: primaryConstraint, audio: false });
+      } catch (primErr) {
+        this.webcamStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false
+        });
+      }
+
+      // Pastikan stream desktop naik ke Full HD (1920x1080) jika awalnya masih < 1280px
+      const track = this.webcamStream && this.webcamStream.getVideoTracks ? this.webcamStream.getVideoTracks()[0] : null;
+      if (!isMobile && track && typeof track.applyConstraints === 'function') {
+        const curW = track.getSettings?.()?.width || 0;
+        if (curW > 0 && curW < 1280) {
+          await track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } }).catch(() => {});
+        }
+      }
+
       video.srcObject = this.webcamStream;
       await video.play().catch(() => {});
       this.applyMingleVideoTransform();
@@ -2244,6 +2335,10 @@ class MingleBoothEngine {
     c.width = swap ? video.videoHeight : video.videoWidth;
     c.height = swap ? video.videoWidth : video.videoHeight;
     const vCtx = c.getContext('2d');
+    if (vCtx) {
+      vCtx.imageSmoothingEnabled = true;
+      vCtx.imageSmoothingQuality = 'high';
+    }
     if (rot === 0) {
       vCtx.drawImage(video, 0, 0, c.width, c.height);
     } else {
@@ -2251,7 +2346,7 @@ class MingleBoothEngine {
       vCtx.rotate((rot * Math.PI) / 180);
       vCtx.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2, video.videoWidth, video.videoHeight);
     }
-    const rawUrl = c.toDataURL('image/jpeg', 0.92);
+    const rawUrl = c.toDataURL('image/jpeg', 0.94);
     const orientedUrl = await this.enforceCaptureOrientationDataUrl(rawUrl);
     await this.finalizeCapturedDataUrl(orientedUrl);
   }

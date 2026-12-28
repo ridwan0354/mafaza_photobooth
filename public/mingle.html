@@ -11,7 +11,7 @@
   <link rel="icon" href="/assets/logo-mafaza.jpg" type="image/jpeg">
   <link rel="apple-touch-icon" href="/assets/logo-mafaza.jpg">
   <title>Mafaza — Mingle Booth (Roaming Camera)</title>
-  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v5.5">
+  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v5.6">
   <style>
     html, body {
       margin: 0;
@@ -928,30 +928,25 @@
       .mingle-ready-shots-row select {
         width: 100%;
       }
-      .mingle-ready-controls-card .mingle-shutter-banner {
-        padding: 7px 10px !important;
-        border-radius: 12px !important;
-      }
-      .mingle-ready-controls-card .mingle-shutter-banner p {
-        font-size: 11.5px !important;
-      }
       .mingle-ready-action-btns {
         display: grid !important;
-        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
         gap: 8px !important;
       }
       .mingle-ready-action-btns #btnMingleFinishSession {
         grid-column: 1 / -1;
-        padding: 11px 12px !important;
+        height: 44px;
+        padding: 0 12px !important;
         font-size: 14px !important;
+        border-radius: 13px !important;
       }
-      .mingle-ready-action-btns #btnMingleScreenCapture {
-        padding: 11px 12px !important;
-        font-size: 14px !important;
-      }
+      .mingle-ready-action-btns #btnMingleScreenCapture,
       .mingle-ready-action-btns #btnMingleReadyBackWelcome {
-        padding: 11px 10px !important;
+        height: 42px;
+        padding: 0 10px !important;
         font-size: 12.5px !important;
+        border-radius: 13px !important;
+        white-space: nowrap;
       }
       .mingle-canvas-stage {
         min-height: 260px;
@@ -2008,9 +2003,9 @@
                 </div>
               </div>
 
-              <div class="mingle-ready-shots-row" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #FFF; border: 1.5px solid var(--border-soft); border-radius: 12px; padding: 8px 10px;">
-                <span style="font-size: 11.5px; font-weight: 800; color: var(--caramel-brown);">🎯 Jumlah Cekrek:</span>
-                <select id="mingleReadyShotsSelect" onchange="mingle.setShotsOverride(this.value)" style="padding: 5px 8px; border-radius: 8px; border: 1.5px solid var(--border-soft); background: var(--cream-card); font-size: 12px; font-weight: 800; color: var(--caramel-brown);">
+              <div class="mingle-ready-shots-row" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #FFF; border: 1.5px solid var(--border-soft); border-radius: 12px; padding: 8px 10px; flex-wrap: wrap;">
+                <span style="font-size: 11.5px; font-weight: 800; color: var(--caramel-brown); flex-shrink: 0;">🎯 Jumlah Cekrek:</span>
+                <select id="mingleReadyShotsSelect" onchange="mingle.setShotsOverride(this.value)" style="min-width: 0; max-width: 100%; padding: 5px 8px; border-radius: 8px; border: 1.5px solid var(--border-soft); background: var(--cream-card); font-size: 12px; font-weight: 800; color: var(--caramel-brown);">
                   <option value="1">1× Langsung Jadi</option>
                   <option value="2">2× Pose</option>
                   <option value="3">3× Pose</option>
@@ -2026,28 +2021,19 @@
                 <span id="mingleStripCountLabel" style="font-size: 12px; font-weight: 800; color: var(--caramel-brown);">🎞️ Foto Tersimpan: 0</span>
                 <span style="font-size: 10.5px; font-weight: 700; color: var(--teal, #1F5B56);">🔍 Klik foto utk perbesar</span>
               </div>
-              <div id="mingleCapturedStrip" class="mingle-captured-strip" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 220px; overflow-y: auto; min-height: 0; padding: 2px;"></div>
+              <div id="mingleCapturedStrip" class="mingle-captured-strip" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 240px; overflow-y: auto; min-height: 0; padding: 2px;"></div>
             </div>
           </div>
 
-          <div class="mingle-shutter-banner" style="margin-top: auto;">
-            <div style="font-size: 14px; font-weight: 800; color: var(--caramel-brown); margin-bottom: 4px;">
-              <span class="mingle-pulse-dot"></span>Menunggu Jepretan Kamera
-            </div>
-            <p id="mingleWaitDesc" style="margin: 0; font-size: 12.5px; color: var(--text-muted);">
-              Tekan langsung shutter fisik kamera Sony A7 III / Canon EOS Anda.
-            </p>
-          </div>
-
-          <div class="mingle-ready-action-btns" style="display: flex; flex-direction: column; gap: 10px;">
-            <button type="button" id="btnMingleFinishSession" class="btn" style="display: none; width: 100%; padding: 14px; font-size: 15px; font-weight: 800; background: #1F5B56; color: #FFF; border-radius: 14px;" onclick="mingle.finishCaptureSession()">
-              ✅ Selesai Foto &amp; Buat QR Galeri ➔
+          <div class="mingle-ready-action-btns" style="margin-top: auto; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 8px;">
+            <button type="button" id="btnMingleFinishSession" class="btn" style="display: none; grid-column: 1 / -1; width: 100%; height: 44px; padding: 0 14px; font-size: 14.5px; font-weight: 800; background: #1F5B56; color: #FFF; border-radius: 13px; white-space: nowrap;" onclick="mingle.finishCaptureSession()">
+              ✅ Selesai Foto
             </button>
-            <button type="button" id="btnMingleScreenCapture" class="btn btn-coral" style="width: 100%; padding: 14px; font-size: 15px; font-weight: 800;" onclick="mingle.triggerBackupCapture()">
+            <button type="button" id="btnMingleScreenCapture" class="btn btn-coral" style="width: 100%; height: 42px; padding: 0 10px; font-size: 12.5px; font-weight: 800; border-radius: 13px; white-space: nowrap;" onclick="mingle.triggerBackupCapture()">
               📸 Jepret dari Layar
             </button>
-            <button type="button" id="btnMingleReadyBackWelcome" class="btn btn-secondary" style="width: 100%; padding: 10px; font-size: 13px;" onclick="mingle.openWelcomeScreen()">
-              ← Kembali ke Beranda
+            <button type="button" id="btnMingleReadyBackWelcome" class="btn btn-secondary" style="width: 100%; height: 42px; padding: 0 10px; font-size: 12.5px; font-weight: 800; border-radius: 13px; white-space: nowrap;" onclick="mingle.openWelcomeScreen()">
+              ← Beranda
             </button>
           </div>
         </div>
@@ -2192,29 +2178,32 @@
     </div>
   </div>
 
-  <!-- Modal Perbesar Hasil Foto Jepretan Mingle Full-Screen (Mendukung Pinch-to-Zoom, Cek Fokus & Foto Ulang) -->
+  <!-- Modal Perbesar Hasil Foto Jepretan Mingle Full-Screen (Full Edge-to-Edge seperti Mode Kiosk + Pinch-to-Zoom, Geser Kiri-Kanan & Foto Ulang) -->
   <div id="minglePhotoZoomModal" style="display: none; position: fixed; inset: 0; z-index: 10020; background: rgba(12, 8, 6, 0.96); backdrop-filter: blur(10px); align-items: center; justify-content: center; padding: 0;" onclick="mingle.closeCapturedPhotoPreview(event)">
-    <div style="position: relative; width: 100vw; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;" onclick="event.stopPropagation()">
-      <!-- Top floating bar -->
-      <div style="position: relative; z-index: 4; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); background: linear-gradient(180deg, rgba(12,8,6,0.82) 0%, transparent 100%);">
-        <div style="display: inline-flex; flex-direction: column; gap: 2px; background: rgba(28,18,12,0.82); border: 1.5px solid rgba(255,255,255,0.28); border-radius: 16px; padding: 6px 14px;">
-          <strong id="minglePhotoZoomTitle" style="font-size: 14.5px; color: #FFFBF5;">🔍 Preview Foto #1</strong>
-          <span id="minglePhotoZoomHint" style="font-size: 11px; font-weight: 600; color: rgba(255,247,235,0.75);">🤏 Cubit 2 jari atau ketuk 2× untuk zoom cek fokus</span>
-        </div>
-        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-          <button type="button" id="minglePhotoZoomPrevBtn" style="padding: 7px 13px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.38); background: rgba(28,18,12,0.84); color: #fff; font-size: 13px; font-weight: 800; cursor: pointer;" onclick="mingle.stepCapturedPhotoPreview(-1)">◀</button>
-          <button type="button" id="minglePhotoZoomNextBtn" style="padding: 7px 13px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.38); background: rgba(28,18,12,0.84); color: #fff; font-size: 13px; font-weight: 800; cursor: pointer;" onclick="mingle.stepCapturedPhotoPreview(1)">▶</button>
-          <button type="button" style="width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.45); background: rgba(28,18,12,0.84); color: #fff; font-size: 16px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="mingle.closeCapturedPhotoPreview()" title="Tutup">✕</button>
-        </div>
+    <div style="position: relative; width: 100vw; height: 100dvh; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden;" onclick="event.stopPropagation()">
+      <!-- Full-screen edge-to-edge zoomable photo stage (identik dengan Mode Kiosk agar foto tampil penuh) -->
+      <div id="minglePhotoZoomStage" style="position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; padding: 10px; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; box-sizing: border-box; z-index: 1;">
+        <img id="minglePhotoZoomImg" src="" alt="Preview Foto Besar" style="width: 100%; height: 100%; max-width: 100vw; max-height: 100dvh; object-fit: contain; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,0.65); user-select: none; pointer-events: none; display: block;" draggable="false">
       </div>
 
-      <!-- Full-screen zoomable photo stage -->
-      <div id="minglePhotoZoomStage" style="background: transparent; flex: 1; min-height: 0; width: 100%; padding: 6px 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; touch-action: none; user-select: none; -webkit-user-select: none; box-sizing: border-box;">
-        <img id="minglePhotoZoomImg" src="" alt="Preview Foto Besar" style="max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,0.65); user-select: none; pointer-events: none;" draggable="false">
+      <!-- Top floating bar (mengambang di atas foto tanpa mengecilkan area foto) -->
+      <div style="position: relative; z-index: 4; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left)); background: linear-gradient(180deg, rgba(12,8,6,0.78) 0%, transparent 100%); pointer-events: none;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: auto;">
+          <div style="display: inline-flex; flex-direction: column; gap: 1px; background: rgba(28,18,12,0.82); border: 1.5px solid rgba(255,255,255,0.28); border-radius: 16px; padding: 6px 14px;">
+            <strong id="minglePhotoZoomTitle" style="font-size: 14.5px; color: #FFFBF5;">🔍 Preview Foto #1</strong>
+            <span id="minglePhotoZoomHint" style="font-size: 10.5px; font-weight: 600; color: rgba(255,247,235,0.75);">🤏 Cubit 2 jari atau ketuk 2× untuk zoom cek fokus</span>
+          </div>
+          <div id="minglePhotoZoomTabs" class="photo-modal-fs-tabs" style="display: none;"></div>
+        </div>
+        <button type="button" style="width: 42px; height: 42px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.45); background: rgba(28,18,12,0.84); color: #fff; font-size: 18px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; pointer-events: auto;" onclick="mingle.closeCapturedPhotoPreview()" title="Tutup">✕</button>
       </div>
 
-      <!-- Bottom floating controls: zoom + Foto Ulang + Hapus + Tutup -->
-      <div data-zoom-ui="1" style="position: relative; z-index: 4; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px max(14px, env(safe-area-inset-bottom)); background: linear-gradient(0deg, rgba(12,8,6,0.9) 0%, rgba(12,8,6,0.45) 70%, transparent 100%);">
+      <!-- Tombol panah kiri / kanan di tepi layar untuk ganti foto cepat -->
+      <button type="button" id="minglePhotoZoomPrevBtn" class="photo-modal-fs-nav prev" onclick="event.stopPropagation(); mingle.stepCapturedPhotoPreview(-1)" title="Foto Sebelumnya (Kiri)" style="display: none;">❮</button>
+      <button type="button" id="minglePhotoZoomNextBtn" class="photo-modal-fs-nav next" onclick="event.stopPropagation(); mingle.stepCapturedPhotoPreview(1)" title="Foto Berikutnya (Kanan)" style="display: none;">❯</button>
+
+      <!-- Bottom floating controls: zoom + Hapus + Foto Ulang + Tutup -->
+      <div data-zoom-ui="1" style="position: relative; z-index: 4; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 14px 14px max(16px, env(safe-area-inset-bottom)); background: linear-gradient(0deg, rgba(12,8,6,0.88) 0%, rgba(12,8,6,0.42) 70%, transparent 100%);">
         <div style="display: inline-flex; align-items: center; gap: 5px; background: rgba(28,18,12,0.85); border: 1.5px solid rgba(255,255,255,0.24); padding: 4px 8px; border-radius: 999px;">
           <button type="button" id="minglePhotoZoomOutBtn" onclick="mingle.adjustCapturedPhotoZoom(1 / 1.35)" title="Perkecil (Zoom Out)" style="width: 30px; height: 30px; border-radius: 50%; border: none; background: rgba(255,255,255,0.16); color: #fff; font-size: 17px; font-weight: 900; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">−</button>
           <button type="button" id="minglePhotoZoomLevelBtn" onclick="mingle.resetCapturedPhotoZoom()" title="Ketuk untuk kembalikan ke 100%" style="padding: 4px 9px; border-radius: 999px; border: none; background: rgba(255,255,255,0.14); color: #FFF7EB; font-size: 11.5px; font-weight: 800; cursor: pointer; min-width: 50px; text-align: center;">100%</button>
@@ -2537,6 +2526,6 @@
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
   <script src="/js/strava-stickers.js?v=run-v1.4"></script>
   <script src="/js/mingle-running.js?v=run-v1.10"></script>
-  <script src="/js/mingle.js?v=4.19-live-fs"></script>
+  <script src="/js/mingle.js?v=4.19-live-fs4"></script>
 </body>
 </html>

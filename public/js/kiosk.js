@@ -2582,6 +2582,11 @@ class KioskEngine {
     if (isUvc03OrCaptureCard) {
       return { width: 640, height: 480, label: '480p' };
     }
+    // 3. Kamera bawaan / webcam desktop (seperti Kamera HD FaceTime MacBook Pro M3 1080p, Logitech, Cam Link):
+    // langsung minta Full HD 1920x1080 agar TIDAK turun ke 640x480 dan hasil foto tajam!
+    if (!isMobileDevice) {
+      return { width: 1920, height: 1080, label: '1080p' };
+    }
     return { width: 1280, height: 720, label: '720p' };
   }
 
@@ -3645,7 +3650,7 @@ class KioskEngine {
         const dims = this.getUvcResolutionDims(resMode, chosenDevice?.label || '');
         this.updateUvcResolutionButtonsUI(dims.label);
 
-        const buildVideoConstraints = (targetId, resolutionDims, isActionCam = false) => {
+        const buildVideoConstraints = (targetId, resolutionDims, isActionCam = false, isCaptureCard = false) => {
           const c = {};
           if (targetId) {
             c.deviceId = { exact: targetId };
@@ -3658,11 +3663,13 @@ class KioskEngine {
           if (resolutionDims && resolutionDims.height) {
             c.height = { ideal: resolutionDims.height };
           }
-          // PENTING: Pada iPadOS WebKit, ideal: 1280 diabaikan kecuali diberi max: 1280!
-          if (resolutionDims && resolutionDims.label === '720p') {
+          // PENTING: Batasi .max HANYA untuk iPadOS / Action Cam / HDMI Capture Card / override eksplisit 480p/720p
+          // agar kamera Full HD desktop (seperti Kamera HD FaceTime MacBook Pro M3 1080p) TIDAK jatuh ke 640x480!
+          const shouldCapMax = Boolean(isIpadOs || isActionCam || isCaptureCard || overrideResMode === '480p' || overrideResMode === '720p');
+          if (shouldCapMax && resolutionDims && resolutionDims.label === '720p') {
             c.width.max = 1280;
             c.height.max = 720;
-          } else if (resolutionDims && resolutionDims.label === '480p') {
+          } else if (shouldCapMax && resolutionDims && resolutionDims.label === '480p') {
             c.width.max = 640;
             c.height.max = 480;
           }
@@ -3730,26 +3737,28 @@ class KioskEngine {
 
         try {
           stream = await navigator.mediaDevices.getUserMedia({
-            video: buildVideoConstraints(targetDevId, dims, isChosenActionCam),
+            video: buildVideoConstraints(targetDevId, dims, isChosenActionCam, isChosenCaptureCard),
             audio: false
           });
         } catch (primErr) {
           console.warn('Percobaan awal getUserMedia gagal, mencoba fallback:', primErr);
+          const fbW = isMobileDevice ? 1280 : 1920;
+          const fbH = isMobileDevice ? 720 : 1080;
           if (targetDevId) {
             try {
               stream = await navigator.mediaDevices.getUserMedia({
-                video: { deviceId: { exact: targetDevId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+                video: { deviceId: { exact: targetDevId }, width: { ideal: fbW }, height: { ideal: fbH }, frameRate: { ideal: 30 } },
                 audio: false
               });
             } catch (secErr) {
               stream = await navigator.mediaDevices.getUserMedia({
-                video: { deviceId: { ideal: targetDevId } },
+                video: { deviceId: { ideal: targetDevId }, width: { ideal: fbW }, height: { ideal: fbH } },
                 audio: false
               });
             }
           } else {
             stream = await navigator.mediaDevices.getUserMedia({
-              video: true,
+              video: { width: { ideal: fbW }, height: { ideal: fbH } },
               audio: false
             });
           }
@@ -3803,16 +3812,17 @@ class KioskEngine {
             await new Promise(r => setTimeout(r, 500));
 
             const isExtAction = actionCamRegex.test(extDevice.label || '');
+            const isExtCaptureCard = captureCardRegex.test(extDevice.label || '');
             let extStream = null;
             try {
               extStream = await navigator.mediaDevices.getUserMedia({
-                video: buildVideoConstraints(extDevice.deviceId, postDims, isExtAction),
+                video: buildVideoConstraints(extDevice.deviceId, postDims, isExtAction, isExtCaptureCard),
                 audio: false
               });
             } catch (switchErr) {
               console.warn('Switch ke exact deviceId gagal, mencoba ideal deviceId:', switchErr);
               extStream = await navigator.mediaDevices.getUserMedia({
-                video: { deviceId: { ideal: extDevice.deviceId } },
+                video: { deviceId: { ideal: extDevice.deviceId }, width: { ideal: postDims?.width || 1920 }, height: { ideal: postDims?.height || 1080 } },
                 audio: false
               });
             }
@@ -3820,6 +3830,15 @@ class KioskEngine {
           }
 
           const finalTrack = this.mediaStream.getVideoTracks()[0];
+          const finalLabel = finalTrack?.label || extDevice?.label || '';
+          const finalIsCapCard = captureCardRegex.test(finalLabel);
+          const finalIsActCam = actionCamRegex.test(finalLabel);
+          if (!isMobileDevice && !finalIsCapCard && !finalIsActCam && resMode !== '480p' && resMode !== '720p' && finalTrack && typeof finalTrack.applyConstraints === 'function') {
+            const curW = finalTrack.getSettings?.()?.width || 0;
+            if (curW > 0 && curW < 1280) {
+              await finalTrack.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } }).catch(() => {});
+            }
+          }
           const finalDevId = finalTrack?.getSettings?.()?.deviceId || extDevice?.deviceId || '';
           this.populateQuickCameraSelect(postVideoInputs, finalDevId);
         } catch (reEnumErr) {}
@@ -3843,11 +3862,11 @@ class KioskEngine {
           }
           await new Promise(r => setTimeout(r, 350));
           this.mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: true,
+            video: { width: { ideal: 1920 }, height: { ideal: 1080 } },
             audio: false
           });
           this.isVirtualFallbackStream = false;
-          this.updateUvcResolutionButtonsUI('720p');
+          this.updateUvcResolutionButtonsUI('1080p');
           const video = document.getElementById('videoFeed');
           const qrVideo = document.getElementById('qrVideoFeed');
           const activeVideo = this.currentScreen === 'screenQR' ? qrVideo : video;
@@ -4633,28 +4652,36 @@ class KioskEngine {
   captureFrame(poseIndex) {
     const video = document.getElementById('videoFeed');
     const canvas = document.createElement('canvas');
-    let targetWidth = 1280;
-    let targetHeight = 720;
+    const useCanonCanvas = Boolean(this.canonUsbStreamActive && this.canonUsbCanvas && this.canonUsbCanvas.width > 0);
+    const sourceEl = useCanonCanvas ? this.canonUsbCanvas : video;
+    const rawW = (sourceEl && (useCanonCanvas ? sourceEl.width : sourceEl.videoWidth)) || 1920;
+    const rawH = (sourceEl && (useCanonCanvas ? sourceEl.height : sourceEl.videoHeight)) || 1080;
+    const hdLongEdge = Math.max(1920, Math.min(2400, Math.max(rawW, rawH)));
+
+    let targetWidth = hdLongEdge;
+    let targetHeight = Math.round((hdLongEdge * 9) / 16);
     if (this.cameraAspectRatio === '3/2') {
-      targetWidth = 1200;
-      targetHeight = 800;
+      targetWidth = hdLongEdge;
+      targetHeight = Math.round((hdLongEdge * 2) / 3);
     } else if (this.cameraAspectRatio === '4/3') {
-      targetWidth = 1200;
-      targetHeight = 900;
+      targetWidth = hdLongEdge;
+      targetHeight = Math.round((hdLongEdge * 3) / 4);
     } else if (this.cameraAspectRatio === '2/3') {
-      targetWidth = 800;
-      targetHeight = 1200;
+      targetHeight = hdLongEdge;
+      targetWidth = Math.round((hdLongEdge * 2) / 3);
     } else if (this.cameraAspectRatio === '3/4') {
-      targetWidth = 900;
-      targetHeight = 1200;
+      targetHeight = hdLongEdge;
+      targetWidth = Math.round((hdLongEdge * 3) / 4);
     }
     canvas.width = targetWidth;
     canvas.height = targetHeight;
     const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
 
     // Jangan di-mirror pada hasil tangkapan agar tulisan/teks terbaca normal (tidak terbalik) saat dicetak
-    const useCanonCanvas = Boolean(this.canonUsbStreamActive && this.canonUsbCanvas && this.canonUsbCanvas.width > 0);
-    const sourceEl = useCanonCanvas ? this.canonUsbCanvas : video;
     const rot = [0, 90, 180, 270].includes(this.cameraRotation) ? this.cameraRotation : 0;
     if (sourceEl) {
       let drawSource = sourceEl;
@@ -4667,6 +4694,8 @@ class KioskEngine {
         rotBuf.height = swap ? vw : vh;
         const rCtx = rotBuf.getContext('2d');
         if (rCtx) {
+          rCtx.imageSmoothingEnabled = true;
+          rCtx.imageSmoothingQuality = 'high';
           rCtx.translate(rotBuf.width / 2, rotBuf.height / 2);
           rCtx.rotate((rot * Math.PI) / 180);
           rCtx.drawImage(sourceEl, -vw / 2, -vh / 2, vw, vh);
@@ -4714,7 +4743,7 @@ class KioskEngine {
       ctx.filter = 'none';
     }
 
-    const photoDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    const photoDataUrl = canvas.toDataURL('image/jpeg', 0.94);
     this.posesCaptured[poseIndex] = photoDataUrl;
     if (!this.__captureFrameRotatedFlags) this.__captureFrameRotatedFlags = {};
     this.__captureFrameRotatedFlags[poseIndex] = true;
@@ -5081,10 +5110,73 @@ class KioskEngine {
     this.processAndRenderFinal();
   }
 
+  getCapturedPoseIndices() {
+    if (!Array.isArray(this.posesCaptured)) return [];
+    const list = [];
+    for (let i = 0; i < this.posesCaptured.length; i++) {
+      if (this.posesCaptured[i]) list.push(i);
+    }
+    return list;
+  }
+
+  bindPhotoModalNavigation() {
+    if (!this._photoModalKeysBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this._photoModalKeysBound = true;
+      window.addEventListener('keydown', (e) => {
+        const modal = document.getElementById('photoPreviewModal');
+        if (!modal || modal.style.display !== 'flex') return;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          this.stepPhotoModal(-1);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          this.stepPhotoModal(1);
+        } else if (e.key === 'Escape') {
+          this.closePhotoModal();
+        }
+      });
+    }
+    const stage = document.getElementById('photoModalStage');
+    if (stage && !stage._swipeNavBound && typeof stage.addEventListener === 'function') {
+      stage._swipeNavBound = true;
+      let startX = null;
+      let startY = null;
+      stage.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) {
+          startX = null;
+          return;
+        }
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+      }, { passive: true });
+      stage.addEventListener('touchend', (e) => {
+        if (startX === null || !e.changedTouches || e.changedTouches.length === 0) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        startX = null;
+        startY = null;
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          this.stepPhotoModal(dx < 0 ? 1 : -1);
+        }
+      }, { passive: true });
+    }
+  }
+
+  stepPhotoModal(delta) {
+    const indices = this.getCapturedPoseIndices();
+    if (indices.length <= 1) return;
+    const curPos = indices.indexOf(this.modalSelectedPoseIndex);
+    const basePos = curPos >= 0 ? curPos : 0;
+    const nextPos = (basePos + delta + indices.length) % indices.length;
+    this.openPhotoModal(indices[nextPos]);
+  }
+
   openPhotoModal(poseIndex) {
     this.modalSelectedPoseIndex = poseIndex;
     const photoSrc = this.posesCaptured[poseIndex];
     if (!photoSrc) return;
+
+    this.bindPhotoModalNavigation();
 
     // Jeda auto-advance saat tamu sedang melihat detail foto ukuran penuh agar tidak mendadak pindah ke preview
     if (this.reviewAutoAdvanceTimerId) {
@@ -5095,6 +5187,9 @@ class KioskEngine {
     const modal = document.getElementById('photoPreviewModal');
     const img = document.getElementById('photoModalImg');
     const title = document.getElementById('photoModalTitle');
+    const prevBtn = document.getElementById('btnPhotoModalPrev');
+    const nextBtn = document.getElementById('btnPhotoModalNext');
+    const tabsWrap = document.getElementById('photoModalPoseTabs');
 
     if (title) title.innerText = `Foto Pose ${poseIndex + 1} dari ${this.totalPosesRequired}`;
     if (img) {
@@ -5108,6 +5203,31 @@ class KioskEngine {
       }
       img.src = photoSrc;
     }
+
+    const capturedIndices = this.getCapturedPoseIndices();
+    const hasMultiple = capturedIndices.length > 1;
+    if (prevBtn && prevBtn.style) prevBtn.style.display = hasMultiple ? 'inline-flex' : 'none';
+    if (nextBtn && nextBtn.style) nextBtn.style.display = hasMultiple ? 'inline-flex' : 'none';
+    if (tabsWrap) {
+      if (hasMultiple && typeof tabsWrap.appendChild === 'function' && typeof document.createElement === 'function') {
+        tabsWrap.innerHTML = '';
+        capturedIndices.forEach((idx) => {
+          const tab = document.createElement('button');
+          tab.type = 'button';
+          tab.className = `photo-modal-fs-tab${idx === poseIndex ? ' active' : ''}`;
+          tab.innerText = `Pose ${idx + 1}`;
+          tab.onclick = (e) => {
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            this.openPhotoModal(idx);
+          };
+          tabsWrap.appendChild(tab);
+        });
+        tabsWrap.style.display = 'inline-flex';
+      } else if (tabsWrap.style) {
+        tabsWrap.style.display = 'none';
+      }
+    }
+
     if (modal) modal.style.display = 'flex';
   }
 

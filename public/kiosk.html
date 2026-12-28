@@ -11,7 +11,7 @@
   <link rel="icon" href="/assets/logo-mafaza.jpg" type="image/jpeg">
   <link rel="apple-touch-icon" href="/assets/logo-mafaza.jpg">
   <title>Mafaza — Photobooth Kiosk</title>
-  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v5.5">
+  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v5.6">
   <style>
     /* Specific overrides for Konsep C: Warm Playful Retro */
     .template-retro-card {
@@ -1458,19 +1458,24 @@
     </div>
   </div>
 
-  <!-- Photo Detail Modal Full-Screen (Lihat Penuh / Foto Ulang / Hapus) -->
+  <!-- Photo Detail Modal Full-Screen (Lihat Penuh / Geser Kiri-Kanan / Foto Ulang / Hapus) -->
   <div id="photoPreviewModal" class="photo-modal-overlay photo-modal-fullscreen" style="display: none;" onclick="kiosk.closePhotoModal(event)">
     <div class="photo-modal-fs-shell" onclick="event.stopPropagation()">
       <div class="photo-modal-fs-topbar">
-        <div class="photo-modal-fs-pill">
-          <span>📸</span>
-          <h3 id="photoModalTitle" style="font-size: 15px; font-weight: 800; color: #FFFBF5; margin: 0;">Foto Pose 1</h3>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: auto;">
+          <div class="photo-modal-fs-pill">
+            <span>📸</span>
+            <h3 id="photoModalTitle" style="font-size: 15px; font-weight: 800; color: #FFFBF5; margin: 0;">Foto Pose 1</h3>
+          </div>
+          <div id="photoModalPoseTabs" class="photo-modal-fs-tabs" style="display: none;"></div>
         </div>
         <button type="button" class="photo-modal-fs-close" onclick="kiosk.closePhotoModal()" title="Tutup Preview Foto">✕</button>
       </div>
-      <div class="photo-modal-fs-stage" onclick="kiosk.closePhotoModal()">
+      <div id="photoModalStage" class="photo-modal-fs-stage" onclick="kiosk.closePhotoModal()">
         <img id="photoModalImg" src="" alt="Detail Foto" class="photo-modal-fs-img" onclick="event.stopPropagation()">
       </div>
+      <button type="button" id="btnPhotoModalPrev" class="photo-modal-fs-nav prev" onclick="event.stopPropagation(); kiosk.stepPhotoModal(-1)" title="Foto Sebelumnya (Kiri)" style="display: none;">❮</button>
+      <button type="button" id="btnPhotoModalNext" class="photo-modal-fs-nav next" onclick="event.stopPropagation(); kiosk.stepPhotoModal(1)" title="Foto Berikutnya (Kanan)" style="display: none;">❯</button>
       <div class="photo-modal-fs-bottombar">
         <button type="button" class="photo-modal-fs-btn danger" onclick="kiosk.deletePoseFromModal()">
           🗑️ Hapus Foto
@@ -1574,6 +1579,6 @@
   <script src="/js/print-client.js?v=2.1"></script>
   <script src="/js/photo-filters.js?v=1.5"></script>
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
-  <script src="/js/kiosk.js?v=warm-retro-v9.42"></script>
+  <script src="/js/kiosk.js?v=warm-retro-v9.44"></script>
 </body>
 </html>

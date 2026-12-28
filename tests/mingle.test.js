@@ -908,9 +908,12 @@ test('Mingle Ready screen places captured thumbnails in right column below Jumla
   const controlsIdx = mingleHtml.indexOf('class="mingle-card mingle-ready-controls-card"');
   const shotsIdx = mingleHtml.indexOf('id="mingleReadyShotsSelect"');
   const stripIdx = mingleHtml.indexOf('id="mingleReadyStripWrap"');
-  const bannerIdx = mingleHtml.indexOf('class="mingle-shutter-banner"');
-  assert.ok(controlsIdx !== -1 && shotsIdx > controlsIdx && stripIdx > shotsIdx && bannerIdx > stripIdx,
-    'mingleReadyStripWrap is placed in right controls column directly below Jumlah Cekrek');
+  const actionsIdx = mingleHtml.indexOf('class="mingle-ready-action-btns"');
+  assert.ok(controlsIdx !== -1 && shotsIdx > controlsIdx && stripIdx > shotsIdx && actionsIdx > stripIdx,
+    'mingleReadyStripWrap is placed in right controls column directly below Jumlah Cekrek and above action buttons');
+  assert.doesNotMatch(mingleHtml, /<div class="mingle-shutter-banner"/, 'Cluttered waiting shutter banner must be removed from Ready sidebar');
+  assert.match(mingleHtml, /class="mingle-ready-action-btns"[^>]*grid-template-columns:\s*minmax\(0, 1\.35fr\) minmax\(0, 1fr\)/);
+  assert.match(mingleHtml, /id="btnMingleFinishSession"[^>]*>\s*✅ Selesai Foto\s*<\/button>/);
   assert.match(mingleHtml, /id="mingleReadyStripWrap"/);
   assert.match(mingleHtml, /id="btnMingleScreenCapture"[^>]*>\s*📸 Jepret dari Layar\s*<\/button>/);
   const qrIdx = mingleHtml.indexOf('class="mingle-qr-box"');
@@ -2400,7 +2403,7 @@ test('Mingle 3x Pose pauses for review/retake of pose #3 before entering Result 
   assert.equal(finishCalls, 0, '3x Pose must pause on Ready screen after shot #3 instead of auto-entering Result');
   assert.equal(engine.capturedPhotos.length, 3);
   assert.equal(dom.get('btnMingleFinishSession').style.display, 'block');
-  assert.match(dom.get('btnMingleFinishSession').innerText, /3\/3/);
+  assert.equal(dom.get('btnMingleFinishSession').innerText, '✅ Selesai Foto');
   assert.match(dom.get('mingleShotsProgressPill').innerText, /3 \/ 3 Foto Siap/);
   assert.ok(viewfinderSynced >= 3);
 
@@ -4644,7 +4647,8 @@ test('Kiosk auto-enters Full Layar Live after choosing frame, shows lower-right 
     'postCapturePreviewOverlay', 'countdownBox', 'poseIndicatorText', 'smileHintText',
     'cameraZoomControls', 'btnToggleCameraControls', 'kioskCameraSettingsDrawer',
     'poseThumbnails', 'capturedCountText', 'btnProceedToPreview', 'btnRetakeAll',
-    'photoPreviewModal', 'photoModalImg', 'photoModalTitle',
+    'photoPreviewModal', 'photoModalImg', 'photoModalTitle', 'photoModalStage',
+    'btnPhotoModalPrev', 'btnPhotoModalNext', 'photoModalPoseTabs',
     'screenCapture', 'screenTemplate'
   ];
   const dom = new Map(ids.map((id) => [id, makeEl(id)]));
@@ -4719,13 +4723,24 @@ test('Kiosk auto-enters Full Layar Live after choosing frame, shows lower-right 
   eng.handleCameraViewportClick({ target: dom.get('liveFullscreenPhotoStrip') });
   assert.equal(shutterCalled, 0);
 
-  // Step 4: Clicking captured thumbnail opens full-screen photo preview modal
+  // Step 4: Clicking captured thumbnail opens full-screen photo preview modal with left/right arrows & pose tabs
   eng.reviewAutoAdvanceTimerId = 999;
   dom.get('liveFullscreenPhotoCards').children[0].onclick({ stopPropagation: () => {} });
   assert.equal(dom.get('photoPreviewModal').style.display, 'flex');
   assert.equal(dom.get('photoModalImg').src, 'data:image/jpeg;base64,POSE1');
   assert.equal(dom.get('photoModalTitle').innerText, 'Foto Pose 1 dari 3');
+  assert.equal(dom.get('btnPhotoModalPrev').style.display, 'inline-flex');
+  assert.equal(dom.get('btnPhotoModalNext').style.display, 'inline-flex');
+  assert.equal(dom.get('photoModalPoseTabs').children.length, 2);
   assert.equal(eng.reviewAutoAdvanceTimerId, null);
+
+  // Step 4b: Stepping right/left cycles between Pose 1 and Pose 2 cleanly
+  eng.stepPhotoModal(1);
+  assert.equal(dom.get('photoModalImg').src, 'data:image/jpeg;base64,POSE2');
+  assert.equal(dom.get('photoModalTitle').innerText, 'Foto Pose 2 dari 3');
+  eng.stepPhotoModal(-1);
+  assert.equal(dom.get('photoModalImg').src, 'data:image/jpeg;base64,POSE1');
+  assert.equal(dom.get('photoModalTitle').innerText, 'Foto Pose 1 dari 3');
 
   // Step 5: Clicking "Foto Ulang Pose Ini" closes modal, clears Pose 1, updates strip to 1/3, stays in Full Live
   dom.get('liveFullscreenPhotoCards').children = [];
@@ -4784,7 +4799,7 @@ test('Mingle selectFrame auto-enters Full Layar Live, shows lower-right photo st
   // 1. Markup & CSS assertions
   assert.match(mingleHtml, /id="mingleViewfinder"[\s\S]*id="mingleLiveFsActionBar"[\s\S]*id="btnMingleLiveFsFinish"[\s\S]*id="mingleLiveFsPhotoStrip"[\s\S]*id="mingleLiveFsShotCount"[\s\S]*id="mingleLiveFsPhotoCards"/);
   assert.match(mingleHtml, /\.mingle-live-fs-photo-strip\s*\{[\s\S]*position:\s*fixed;[\s\S]*right:\s*max\(18px, env\(safe-area-inset-right\)\);[\s\S]*bottom:\s*calc\(max\(16px, env\(safe-area-inset-bottom\)\) \+ 64px\);/);
-  assert.match(mingleHtml, /id="minglePhotoZoomModal"[\s\S]*100vw[\s\S]*100dvh[\s\S]*retakePreviewedPhoto\(\)/);
+  assert.match(mingleHtml, /id="minglePhotoZoomModal"[\s\S]*100vw[\s\S]*100dvh[\s\S]*id="minglePhotoZoomStage"[^>]*position:\s*absolute;\s*inset:\s*0;[\s\S]*id="minglePhotoZoomImg"[^>]*width:\s*100%;\s*height:\s*100%;[\s\S]*object-fit:\s*contain;[\s\S]*retakePreviewedPhoto\(\)/);
 
   // 2. VM runtime assertions
   const trimmed = mingleJs.replace(/\nwindow\.mingle\s*=\s*new MingleBoothEngine\(\);\s*$/, '\n');
@@ -4837,7 +4852,7 @@ test('Mingle selectFrame auto-enters Full Layar Live, shows lower-right photo st
     'mingleLiveFsActionBar', 'btnMingleLiveFsFinish', 'btnMingleFinishSession',
     'mingleLiveFsPhotoStrip', 'mingleLiveFsShotBadge', 'mingleLiveFsShotCount', 'mingleLiveFsPhotoCards',
     'mingleSelectedThumb', 'mingleSelectedName', 'mingleSelectedFormatBadge', 'mingleReadyShotsSelect',
-    'minglePhotoZoomModal', 'minglePhotoZoomImg', 'minglePhotoZoomTitle', 'minglePhotoZoomPrevBtn', 'minglePhotoZoomNextBtn',
+    'minglePhotoZoomModal', 'minglePhotoZoomImg', 'minglePhotoZoomTitle', 'minglePhotoZoomPrevBtn', 'minglePhotoZoomNextBtn', 'minglePhotoZoomTabs',
     'screenMingleSelect', 'screenMingleReady', 'screenMingleResult'
   ];
   const dom = new Map(ids.map((id) => [id, makeEl(id)]));
@@ -4904,9 +4919,16 @@ test('Mingle selectFrame auto-enters Full Layar Live, shows lower-right photo st
   assert.equal(dom.get('btnMingleLiveFsFinish').style.display, 'inline-flex');
   assert.match(dom.get('btnMingleLiveFsFinish').innerText, /Lanjut ke Hasil \(2\/3\)/);
 
-  // Step 3: Clicking captured thumbnail opens full-screen photo preview modal
+  // Step 3: Clicking captured thumbnail opens full-screen photo preview modal with prev/next arrows & pose tabs
   dom.get('mingleLiveFsPhotoCards').children[0].onclick({ stopPropagation: () => {} });
   assert.equal(dom.get('minglePhotoZoomModal').style.display, 'flex');
+  assert.equal(dom.get('minglePhotoZoomImg').src, 'data:image/jpeg;base64,M1');
+  assert.equal(dom.get('minglePhotoZoomPrevBtn').style.display, 'inline-flex');
+  assert.equal(dom.get('minglePhotoZoomNextBtn').style.display, 'inline-flex');
+  assert.equal(dom.get('minglePhotoZoomTabs').children.length, 2);
+  eng.stepCapturedPhotoPreview(1);
+  assert.equal(dom.get('minglePhotoZoomImg').src, 'data:image/jpeg;base64,M2');
+  eng.stepCapturedPhotoPreview(-1);
   assert.equal(dom.get('minglePhotoZoomImg').src, 'data:image/jpeg;base64,M1');
 
   // Step 4: Clicking "Foto Ulang" closes modal, removes photo #1, updates SHOT to 1/3, stays in Full Live
@@ -4920,6 +4942,74 @@ test('Mingle selectFrame auto-enters Full Layar Live, shows lower-right photo st
   eng.showScreen('screenMingleResult');
   assert.equal(bodyClasses.has('mingle-live-fullscreen'), false);
   assert.equal(dom.get('mingleLiveFsPhotoStrip').style.display, 'none');
+});
+
+test('Desktop webcams (e.g. MacBook FaceTime HD) request Full HD 1920x1080 instead of 640x480 in Kiosk and Mingle', async () => {
+  const vm = await import('node:vm');
+  const kioskJs = fs.readFileSync(path.join(process.cwd(), 'public/js/kiosk.js'), 'utf8');
+  const mingleJs = fs.readFileSync(path.join(process.cwd(), 'public/js/mingle.js'), 'utf8');
+
+  // 1. Kiosk getUvcResolutionDims returns 1080p for desktop FaceTime HD, keeps 480p for UVC03 & 720p for Osmo Action
+  const trimmedKiosk = kioskJs.replace(/\n\/\/ Global kiosk instance[\s\S]*$/, '\n');
+  const kCtx = vm.createContext({
+    URL, URLSearchParams, AbortController, Promise, Math, Date, JSON, Set, Array, Number, String, Boolean,
+    window: { __pbNotifyInitialized: true, location: { origin: 'http://localhost', search: '' }, addEventListener: () => {} },
+    document: { body: { classList: { toggle() {} } }, head: { appendChild() {} }, getElementById: () => null, querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0', maxTouchPoints: 0, onLine: true },
+    setTimeout, clearTimeout, setInterval, clearInterval, console
+  });
+  vm.runInContext(trimmedKiosk, kCtx);
+  const kEng = vm.runInContext('Object.create(KioskEngine.prototype)', kCtx);
+  kEng.cameraConfig = { uvcResolution: 'auto_canon' };
+
+  const faceTimeDims = kEng.getUvcResolutionDims('auto_canon', 'Kamera HD FaceTime');
+  assert.deepEqual({ ...faceTimeDims }, { width: 1920, height: 1080, label: '1080p' });
+
+  const uvc03Dims = kEng.getUvcResolutionDims('auto_canon', 'Display capture-UVC03 (1de1:f113)');
+  assert.deepEqual({ ...uvc03Dims }, { width: 640, height: 480, label: '480p' });
+
+  const osmoDims = kEng.getUvcResolutionDims('auto_canon', 'DJI Osmo Action 4');
+  assert.deepEqual({ ...osmoDims }, { width: 1280, height: 720, label: '720p' });
+
+  // Kiosk captureFrame uses >=1920px Full HD long edge & 0.94 JPEG quality
+  assert.match(kioskJs, /const hdLongEdge = Math\.max\(1920,/);
+  assert.match(kioskJs, /canvas\.toDataURL\('image\/jpeg', 0\.94\)/);
+
+  // 2. Mingle startWebcam picks FaceTime HD over EOS Webcam Utility virtual placeholder at 1920x1080
+  const trimmedMingle = mingleJs.replace(/\nwindow\.mingle\s*=\s*new MingleBoothEngine\(\);\s*$/, '\n');
+  let capturedConstraint = null;
+  const mockVideo = { srcObject: null, play: async () => {}, style: {}, videoWidth: 1920, videoHeight: 1080 };
+  const mCtx = vm.createContext({
+    URL, Promise, Math, Date, JSON, Set, Array, Number, String, Boolean,
+    window: { location: { origin: 'http://localhost', search: '' }, addEventListener: () => {} },
+    document: { body: { classList: { toggle() {} } }, getElementById: (id) => (id === 'mingleVideoFeed' ? mockVideo : null), querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: {
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0',
+      maxTouchPoints: 0,
+      onLine: true,
+      mediaDevices: {
+        enumerateDevices: async () => [
+          { kind: 'videoinput', deviceId: 'eos_virtual', label: 'EOS Webcam Utility' },
+          { kind: 'videoinput', deviceId: 'facetime_hd', label: 'Kamera HD FaceTime' }
+        ],
+        getUserMedia: async (opts) => {
+          capturedConstraint = opts.video;
+          return { getVideoTracks: () => [{ getSettings: () => ({ width: 1920, height: 1080 }), applyConstraints: async () => {} }] };
+        }
+      }
+    },
+    setTimeout, clearTimeout, setInterval, clearInterval, console
+  });
+  vm.runInContext(trimmedMingle, mCtx);
+  const mEng = vm.runInContext('Object.create(MingleBoothEngine.prototype)', mCtx);
+  mEng.applyMingleVideoTransform = () => {};
+  await mEng.startWebcam();
+  assert.equal(capturedConstraint.deviceId.exact, 'facetime_hd', 'Desktop Mingle should pick real FaceTime HD camera over EOS virtual placeholder');
+  assert.equal(capturedConstraint.width.ideal, 1920);
+  assert.equal(capturedConstraint.height.ideal, 1080);
+  assert.match(mingleJs, /c\.toDataURL\('image\/jpeg', 0\.94\)/);
 });
 
 
