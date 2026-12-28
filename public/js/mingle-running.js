@@ -121,7 +121,6 @@
         'btnMingleRunScanTop',
         'mingleRunStationWrapTop',
         'mingleRunStationWrapWelcome',
-        'mingleRunBorderlessCard',
         'mingleRunActiveOrderBar'
       ];
       ids.forEach((id) => {
@@ -199,8 +198,13 @@
       if (readySel) readySel.value = String(m.activeTargetShots);
 
       m.applyOrientationLayout(tpl.width, tpl.height);
-      m.updateReadyCaptureUI();
+      m.liveViewFullscreen = true;
+      try { localStorage.setItem('pb_mingle_live_fullscreen', 'true'); } catch (e) {}
       m.showScreen('screenMingleReady');
+      m.updateReadyCaptureUI();
+      if (typeof m.applyMingleVideoTransform === 'function') {
+        m.applyMingleVideoTransform();
+      }
       await m.armPhysicalCaptureBaseline();
       m.syncViewfinderForReadyScreen();
     },

@@ -629,9 +629,12 @@
     const natW = tImg.naturalWidth || tpl.width || 1200;
     const natH = tImg.naturalHeight || tpl.height || 1800;
 
-    // Cap dimensi kanvas maksimal 1800px agar hasil tetap tajam HD namun ringan di HP
-    const maxDim = 1800;
-    const dimScale = Math.min(1, maxDim / Math.max(natW, natH));
+    // Jamin kanvas hasil minimal 2100px sisi panjang (atau maksimal 2100px agar tajam saat di-zoom di HP namun tetap ringan)
+    const targetLong = (String(tpl.orientation || '').toLowerCase() === 'strip') ? 1800 : 2100;
+    const natLong = Math.max(natW, natH);
+    const dimScale = natLong > 0
+      ? (natLong < targetLong ? Math.min(2.0, targetLong / natLong) : (targetLong / natLong))
+      : 1;
     const tplWidth = Math.max(300, Math.round(natW * dimScale));
     const tplHeight = Math.max(300, Math.round(natH * dimScale));
 
@@ -656,6 +659,8 @@
     frameCanvas.width = tplWidth;
     frameCanvas.height = tplHeight;
     const fCtx = frameCanvas.getContext('2d');
+    fCtx.imageSmoothingEnabled = true;
+    fCtx.imageSmoothingQuality = 'high';
     fCtx.drawImage(tImg, 0, 0, tplWidth, tplHeight);
 
     const useChromaKey = Boolean(tpl.chromaKey || /\.svg(\?|$)/i.test(tpl.imageUrl || ''));
@@ -1015,7 +1020,7 @@
           if (window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.renderStyledCanvas === 'function') {
             const styled = window.MafazaPhotoFilters.renderStyledCanvas(pImg, activeFilterId, {
               intensity: 1.0,
-              maxDim: showSelectionOverlay ? 1080 : 1800,
+              maxDim: showSelectionOverlay ? 1080 : 2100,
               cacheKey: photoItem.src
             });
             if (styled) drawableImg = styled;
@@ -1035,6 +1040,8 @@
         const offsetX = (tr.mirror ? -1 : 1) * ((tr.panX || 0) / 100) * maxPanX;
         const offsetY = ((tr.panY || 0) / 100) * maxPanY;
 
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(drawableImg, -drawW / 2 + offsetX, -drawH / 2 + offsetY, drawW, drawH);
         ctx.restore();
       }

@@ -186,10 +186,12 @@ app.get('/operator', (req, res) => {
 });
 
 app.get('/kiosk', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.sendFile(path.join(publicDir, 'kiosk.html'));
 });
 
 app.get('/mingle', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.sendFile(path.join(publicDir, 'mingle.html'));
 });
 

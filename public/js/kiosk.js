@@ -54,7 +54,7 @@ class KioskEngine {
     this.cameraCaptureOrientation = ['auto', 'portrait', 'landscape'].includes(savedCamOrient) ? savedCamOrient : 'auto';
     const savedRot = parseInt(localStorage.getItem('pb_camera_rotation') || '0', 10);
     this.cameraRotation = [0, 90, 180, 270].includes(savedRot) ? savedRot : 0;
-    this.liveViewFullscreen = localStorage.getItem('pb_kiosk_live_fullscreen') === 'true';
+    this.liveViewFullscreen = localStorage.getItem('pb_kiosk_live_fullscreen') !== 'false';
     try {
       const savedUiZoom = parseFloat(localStorage.getItem('pb_kiosk_ui_zoom') || '1');
       this.uiZoom = (!isNaN(savedUiZoom) && savedUiZoom >= 0.6 && savedUiZoom <= 1.35) ? Math.round(savedUiZoom * 20) / 20 : 1.0;
@@ -1362,6 +1362,9 @@ class KioskEngine {
     }
     if (document.body && document.body.classList && typeof document.body.classList.toggle === 'function') {
       document.body.classList.toggle('kiosk-on-capture', screenId === 'screenCapture');
+      if (screenId !== 'screenCapture') {
+        document.body.classList.remove('kiosk-camera-drawer-open');
+      }
     }
     this.syncLiveViewFullscreenUI();
     if (screenId === 'screenCapture' || screenId === 'screenQR') {
@@ -2239,9 +2242,10 @@ class KioskEngine {
   handleCameraViewportClick(event) {
     if (event && event.target && event.target.closest && (
       event.target.closest('button') ||
-      event.target.closest('#liveFullscreenDoneBar')
+      event.target.closest('#liveFullscreenDoneBar') ||
+      event.target.closest('#liveFullscreenPhotoStrip')
     )) {
-      return; // Jangan override tombol kontrol, retake, minimize, atau lanjut di dalam overlay
+      return; // Jangan override tombol kontrol, strip foto kanan, retake, minimize, atau lanjut di dalam overlay
     }
     this.handleShutterClick();
   }
@@ -2321,21 +2325,100 @@ class KioskEngine {
 
   syncLiveFullscreenDoneBar() {
     const doneBar = document.getElementById('liveFullscreenDoneBar');
-    if (!doneBar) return;
     const isActive = Boolean(this.liveViewFullscreen && this.currentScreen === 'screenCapture');
     const filledCount = Array.isArray(this.posesCaptured) ? this.posesCaptured.filter(p => p !== null).length : 0;
     const allFilled = filledCount === this.totalPosesRequired && this.totalPosesRequired > 0;
     const holdOverlay = document.getElementById('postCapturePreviewOverlay');
     const holdVisible = Boolean(holdOverlay && holdOverlay.style && holdOverlay.style.display && holdOverlay.style.display !== 'none');
-    if (isActive && allFilled && !holdVisible) {
-      const textEl = document.getElementById('liveFullscreenDoneText');
-      if (textEl) {
-        textEl.innerText = `✅ ${filledCount}/${this.totalPosesRequired} Pose Selesai`;
+    if (doneBar) {
+      if (isActive && allFilled && !holdVisible) {
+        const textEl = document.getElementById('liveFullscreenDoneText');
+        if (textEl) {
+          textEl.innerText = `✅ ${filledCount}/${this.totalPosesRequired} Pose Selesai`;
+        }
+        doneBar.style.display = 'flex';
+      } else {
+        doneBar.style.display = 'none';
       }
-      doneBar.style.display = 'flex';
-    } else {
-      doneBar.style.display = 'none';
     }
+    this.renderLiveFullscreenPhotoStrip(holdVisible);
+  }
+
+  renderLiveFullscreenPhotoStrip(holdVisibleOverride = null) {
+    const strip = document.getElementById('liveFullscreenPhotoStrip');
+    if (!strip) return;
+    const isActive = Boolean(this.liveViewFullscreen && this.currentScreen === 'screenCapture');
+    let holdVisible = holdVisibleOverride;
+    if (holdVisible === null) {
+      const holdOverlay = document.getElementById('postCapturePreviewOverlay');
+      holdVisible = Boolean(holdOverlay && holdOverlay.style && holdOverlay.style.display && holdOverlay.style.display !== 'none');
+    }
+
+    if (!isActive || holdVisible || !this.totalPosesRequired) {
+      strip.style.display = 'none';
+      return;
+    }
+
+    const poses = Array.isArray(this.posesCaptured) ? this.posesCaptured : [];
+    const filledCount = poses.filter(p => p !== null).length;
+    const countEl = document.getElementById('liveFullscreenShotCount');
+    if (countEl) {
+      countEl.innerText = `${filledCount}/${this.totalPosesRequired}`;
+    }
+
+    const liveArt = (this.eventConfig && this.eventConfig.livePhotoFilter && this.activePhotoFilter !== 'normal' && typeof window !== 'undefined' && window.MafazaPhotoFilters)
+      ? window.MafazaPhotoFilters.getScaledCssFilter(this.activePhotoFilter, this.activePhotoFilterIntensity || 1.0)
+      : 'none';
+    const imgFilterAttr = (liveArt && liveArt !== 'none') ? ` style="filter: ${liveArt};"` : '';
+
+    const cardsWrap = document.getElementById('liveFullscreenPhotoCards');
+    if (cardsWrap) {
+      cardsWrap.innerHTML = '';
+      for (let i = 0; i < this.totalPosesRequired; i++) {
+        const photoSrc = poses[i] || null;
+        const card = document.createElement('div');
+        card.className = 'live-fs-slot-card';
+
+        if (photoSrc) {
+          card.classList.add('captured');
+          card.title = `Klik untuk lihat Foto Pose ${i + 1} penuh atau foto ulang`;
+          card.onclick = (e) => {
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            this.openPhotoModal(i);
+          };
+          card.innerHTML = `
+            <span class="live-fs-slot-num">${i + 1}</span>
+            <img src="${photoSrc}" alt="Pose ${i + 1}"${imgFilterAttr}>
+            <span class="live-fs-slot-zoom-hint">🔍 Lihat</span>
+          `;
+        } else if (i === this.activePoseIndex && this.isCountingDown) {
+          card.classList.add('active');
+          card.onclick = (e) => {
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+          };
+          card.innerHTML = `
+            <span class="live-fs-slot-num">${i + 1}</span>
+            <span style="font-size: 20px; line-height: 1;">📷</span>
+            <span style="font-size: 9.5px; font-weight: 800;">Siap...</span>
+          `;
+        } else {
+          card.classList.add('empty');
+          card.title = `Klik untuk mengambil Foto Pose ${i + 1}`;
+          card.onclick = (e) => {
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            this.retakeSinglePose(i);
+          };
+          card.innerHTML = `
+            <span class="live-fs-slot-num">${i + 1}</span>
+            <span style="font-size: 20px; font-weight: 800; line-height: 1; opacity: 0.55;">+</span>
+            <span style="font-size: 9.5px; font-weight: 800; opacity: 0.72;">Pose ${i + 1}</span>
+          `;
+        }
+        cardsWrap.appendChild(card);
+      }
+    }
+
+    strip.style.display = 'flex';
   }
 
   setupKeyboardRemoteListeners() {
@@ -2434,6 +2517,7 @@ class KioskEngine {
           t.closest('#kioskUiZoomControl') ||
           t.closest('#kioskOfflineBadge') ||
           t.closest('#filmstripDock') ||
+          t.closest('#liveFullscreenPhotoStrip') ||
           t.closest('.camera-retro-frame') // sudah ditangani oleh handleCameraViewportClick
         ) {
           return;
@@ -2693,12 +2777,34 @@ class KioskEngine {
     this.applyCameraImageAdjustToLiveVideo();
   }
 
+  syncCameraDrawerState() {
+    const zoomPanel = document.getElementById('cameraZoomControls');
+    const settingsDrawer = document.getElementById('kioskCameraSettingsDrawer');
+    const zoomOpen = Boolean(zoomPanel && zoomPanel.style && zoomPanel.style.display && zoomPanel.style.display !== 'none');
+    const settingsOpen = Boolean(settingsDrawer && settingsDrawer.style && settingsDrawer.style.display && settingsDrawer.style.display !== 'none');
+    const anyOpen = (zoomOpen || settingsOpen) && this.currentScreen === 'screenCapture';
+    if (document.body && document.body.classList && typeof document.body.classList.toggle === 'function') {
+      document.body.classList.toggle('kiosk-camera-drawer-open', anyOpen);
+    }
+    const btn = document.getElementById('btnToggleCameraControls');
+    if (btn && btn.style) {
+      btn.style.background = anyOpen ? 'var(--coral)' : 'rgba(255, 251, 245, 0.96)';
+      btn.style.color = anyOpen ? '#ffffff' : 'var(--caramel-brown)';
+      btn.style.borderColor = anyOpen ? 'var(--coral)' : 'var(--border-soft)';
+    }
+  }
+
   toggleCameraSettingsDrawer(forceState = null) {
     const drawer = document.getElementById('kioskCameraSettingsDrawer');
     if (!drawer) return;
     const isHidden = drawer.style.display === 'none' || !drawer.style.display;
     const nextShow = forceState !== null ? Boolean(forceState) : isHidden;
+    if (nextShow) {
+      const zoomPanel = document.getElementById('cameraZoomControls');
+      if (zoomPanel) zoomPanel.style.display = 'none';
+    }
     drawer.style.display = nextShow ? 'flex' : 'none';
+    this.syncCameraDrawerState();
     if (nextShow) {
       this.loadSavedCameraImageAdjust();
       this.refreshAudioFlashOutputDevices();
@@ -3901,8 +4007,30 @@ class KioskEngine {
     this.posesCaptured = new Array(this.totalPosesRequired).fill(null);
     this.activePoseIndex = 0;
     this.isCountingDown = false;
+    // Langsung masuk mode Full Layar Live setiap kali selesai pilih frame
+    this.liveViewFullscreen = true;
+    try {
+      localStorage.setItem('pb_kiosk_live_fullscreen', 'true');
+    } catch (e) {}
+    if (typeof this.toggleCameraZoomControls === 'function') {
+      this.toggleCameraZoomControls(false);
+    }
+    if (typeof this.toggleCameraSettingsDrawer === 'function') {
+      this.toggleCameraSettingsDrawer(false);
+    }
+    const countdownBox = document.getElementById('countdownBox');
+    if (countdownBox) countdownBox.style.display = 'none';
+    const holdOverlay = document.getElementById('postCapturePreviewOverlay');
+    if (holdOverlay) holdOverlay.style.display = 'none';
+
     this.showScreen('screenCapture');
     this.renderFilmstripDock();
+    if (typeof this.applyCameraTransform === 'function') {
+      this.applyCameraTransform();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => this.applyCameraTransform());
+      }
+    }
 
     const poseIndicatorText = document.getElementById('poseIndicatorText');
     const smileHintText = document.getElementById('smileHintText');
@@ -3913,12 +4041,7 @@ class KioskEngine {
       smileHintText.innerText = 'Sentuh kamera atau tombol merah untuk mulai foto Pose 1 😊';
     }
 
-    const countdownBox = document.getElementById('countdownBox');
-    if (countdownBox) countdownBox.style.display = 'none';
-    const holdOverlay = document.getElementById('postCapturePreviewOverlay');
-    if (holdOverlay) holdOverlay.style.display = 'none';
-
-    this.showToast('Kamera siap! Klik tombol merah atau layar kamera untuk mulai 😊', '📸', 2200);
+    this.showToast('Kamera siap! Sentuh layar atau tekan remote untuk mulai foto 😊', '📸', 2200);
     // TIDAK LANGSUNG MENGHITUNG OTOMATIS: Menunggu klik tombol merah atau layar live photo
   }
 
@@ -4488,16 +4611,23 @@ class KioskEngine {
 
   toggleCameraZoomControls(forceState = null) {
     const panel = document.getElementById('cameraZoomControls');
-    const btn = document.getElementById('btnToggleCameraControls');
+    const settingsDrawer = document.getElementById('kioskCameraSettingsDrawer');
     if (!panel) return;
+    const settingsOpen = Boolean(settingsDrawer && settingsDrawer.style && settingsDrawer.style.display && settingsDrawer.style.display !== 'none');
+    // Jika panel Setting Kamera sedang terbuka dan tombol "Atur Kamera" diklik, langsung tutup panel Setting agar tidak menumpuk
+    if (forceState === null && settingsOpen) {
+      settingsDrawer.style.display = 'none';
+      panel.style.display = 'none';
+      this.syncCameraDrawerState();
+      return;
+    }
     const isHidden = panel.style.display === 'none' || !panel.style.display;
     const nextShow = forceState !== null ? Boolean(forceState) : isHidden;
-    panel.style.display = nextShow ? 'flex' : 'none';
-    if (btn) {
-      btn.style.background = nextShow ? 'var(--coral)' : 'rgba(255, 251, 245, 0.96)';
-      btn.style.color = nextShow ? '#ffffff' : 'var(--caramel-brown)';
-      btn.style.borderColor = nextShow ? 'var(--coral)' : 'var(--border-soft)';
+    if (nextShow && settingsDrawer) {
+      settingsDrawer.style.display = 'none';
     }
+    panel.style.display = nextShow ? 'flex' : 'none';
+    this.syncCameraDrawerState();
   }
 
   captureFrame(poseIndex) {
@@ -4956,12 +5086,28 @@ class KioskEngine {
     const photoSrc = this.posesCaptured[poseIndex];
     if (!photoSrc) return;
 
+    // Jeda auto-advance saat tamu sedang melihat detail foto ukuran penuh agar tidak mendadak pindah ke preview
+    if (this.reviewAutoAdvanceTimerId) {
+      clearInterval(this.reviewAutoAdvanceTimerId);
+      this.reviewAutoAdvanceTimerId = null;
+    }
+
     const modal = document.getElementById('photoPreviewModal');
     const img = document.getElementById('photoModalImg');
     const title = document.getElementById('photoModalTitle');
 
     if (title) title.innerText = `Foto Pose ${poseIndex + 1} dari ${this.totalPosesRequired}`;
-    if (img) img.src = photoSrc;
+    if (img) {
+      const liveArt = (this.eventConfig && this.eventConfig.livePhotoFilter && this.activePhotoFilter !== 'normal' && typeof window !== 'undefined' && window.MafazaPhotoFilters)
+        ? window.MafazaPhotoFilters.getScaledCssFilter(this.activePhotoFilter, this.activePhotoFilterIntensity || 1.0)
+        : 'none';
+      if (liveArt && liveArt !== 'none') {
+        img.style.filter = liveArt;
+      } else if (img.style && typeof img.style.removeProperty === 'function') {
+        img.style.removeProperty('filter');
+      }
+      img.src = photoSrc;
+    }
     if (modal) modal.style.display = 'flex';
   }
 
@@ -5125,17 +5271,31 @@ class KioskEngine {
     });
 
     const finalCanvas = document.getElementById('finalCanvas');
-    const tplWidth = templateImg.naturalWidth || this.selectedTemplate.width || ((this.selectedMode === 'strip') ? 600 : 1200);
-    const tplHeight = templateImg.naturalHeight || this.selectedTemplate.height || 1800;
+    const natWidth = templateImg.naturalWidth || this.selectedTemplate._origWidth || this.selectedTemplate.width || ((this.selectedMode === 'strip') ? 600 : 1200);
+    const natHeight = templateImg.naturalHeight || this.selectedTemplate._origHeight || this.selectedTemplate.height || 1800;
+    const natLong = Math.max(natWidth, natHeight);
+    const minHdLong = (this.selectedTemplate.orientation === 'strip' || this.selectedMode === 'strip') ? 1800 : 2100;
+    const hdScale = (natLong > 0 && natLong < minHdLong) ? Math.min(2.0, minHdLong / natLong) : 1;
+    const outWidth = Math.round(natWidth * hdScale);
+    const outHeight = Math.round(natHeight * hdScale);
+    const tplWidth = natWidth;
+    const tplHeight = natHeight;
     if (finalCanvas) {
-      finalCanvas.width = tplWidth;
-      finalCanvas.height = tplHeight;
+      finalCanvas.width = outWidth;
+      finalCanvas.height = outHeight;
     }
-    this.applyPreviewOrientationLayout(tplWidth, tplHeight);
+    this.applyPreviewOrientationLayout(outWidth, outHeight);
 
-    const dbW = this.selectedTemplate.width || tplWidth;
-    const dbH = this.selectedTemplate.height || tplHeight;
-    const rawSlots = Array.isArray(this.selectedTemplate.slots) ? this.selectedTemplate.slots : [];
+    if (!this.selectedTemplate._rawSlots && Array.isArray(this.selectedTemplate.slots)) {
+      this.selectedTemplate._rawSlots = this.selectedTemplate.slots.map(s => ({ ...s }));
+      this.selectedTemplate._origWidth = this.selectedTemplate.width || tplWidth;
+      this.selectedTemplate._origHeight = this.selectedTemplate.height || tplHeight;
+    }
+    const dbW = this.selectedTemplate._origWidth || this.selectedTemplate.width || tplWidth;
+    const dbH = this.selectedTemplate._origHeight || this.selectedTemplate.height || tplHeight;
+    const rawSlots = Array.isArray(this.selectedTemplate._rawSlots)
+      ? this.selectedTemplate._rawSlots
+      : (Array.isArray(this.selectedTemplate.slots) ? this.selectedTemplate.slots : []);
     const isSvgTemplate = String(this.selectedTemplate.image_storage_key || '').toLowerCase().includes('.svg');
     const fitsNaturalImage = rawSlots.length > 0 && rawSlots.every(s =>
       (Number(s.x) || 0) >= -4 &&
@@ -5284,7 +5444,16 @@ class KioskEngine {
       console.warn('Frame chroma key processing error:', e);
     }
 
-    this.selectedTemplate.slots = slots;
+    const hdSlots = hdScale !== 1
+      ? slots.map(s => ({
+          ...s,
+          x: Math.round(s.x * hdScale),
+          y: Math.round(s.y * hdScale),
+          width: Math.round(s.width * hdScale),
+          height: Math.round(s.height * hdScale)
+        }))
+      : slots;
+    this.selectedTemplate.slots = hdSlots;
 
     const validPhotoIndices = this.posesCaptured
       .map((p, idx) => (p !== null ? idx : -1))
@@ -5469,7 +5638,9 @@ class KioskEngine {
     const tplWidth = finalCanvas.width;
     const tplHeight = finalCanvas.height;
 
-    // 1. Solid canvas background (clean white)
+    // 1. Solid canvas background (clean white) + high-quality image resampling
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, tplWidth, tplHeight);
 
@@ -6339,7 +6510,7 @@ class KioskEngine {
         console.warn('Error syncing session, saving offline:', e);
         this.saveOfflineSessionBackup(blob, offlineSnapOpts);
       }
-    }, 'image/jpeg', 0.88);
+    }, 'image/jpeg', 0.94);
   }
 
   /**
@@ -6937,7 +7108,7 @@ class KioskEngine {
           sessionSnap
         });
       }
-    }, 'image/jpeg', 0.88);
+    }, 'image/jpeg', 0.94);
   }
 
   drawQrCardAt(ctx, startX, startY, w, h, qrImg, targetSizePx) {

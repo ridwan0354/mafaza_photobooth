@@ -1635,7 +1635,7 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
 
     if (req.files && req.files['finalImage'] && req.files['finalImage'][0]) {
       const file = req.files['finalImage'][0];
-      const opt = optimizePhotoFile(file.path, { quality: 88, maxDimension: 1920 });
+      const opt = optimizePhotoFile(file.path, { quality: 92, maxDimension: 2400 });
       const finalFileName = opt ? path.basename(opt.path) : file.filename;
       const finalFileSize = opt ? opt.size : file.size;
       finalUrl = `/uploads/${finalFileName}`;
@@ -1682,7 +1682,7 @@ apiRouter.post('/kiosk/sessions/:id/complete', upload.fields([
       const startIdx = Math.max(0, parseInt((req.body && req.body.captureStartIndex) || '0', 10) || 0);
       req.files['captures'].forEach((captureFile, idx) => {
         const variantKey = `pose_${startIdx + idx + 1}`;
-        const opt = optimizePhotoFile(captureFile.path, { quality: 88, maxDimension: 1920 });
+        const opt = optimizePhotoFile(captureFile.path, { quality: 92, maxDimension: 2400 });
         const rawFileName = opt ? path.basename(opt.path) : captureFile.filename;
         const rawFileSize = opt ? opt.size : captureFile.size;
         const rawUrl = `/uploads/${rawFileName}`;
@@ -2553,7 +2553,7 @@ apiRouter.post('/photos/sessions/:sessionId/custom-print', authMiddleware(), upl
       return res.status(403).json({ error: 'Akses ditolak: sesi foto ini milik event lain.' });
     }
 
-    const opt = optimizePhotoFile(req.file.path, { quality: 90, maxDimension: 1920 });
+    const opt = optimizePhotoFile(req.file.path, { quality: 92, maxDimension: 2400 });
     const finalFileName = opt ? path.basename(opt.path) : req.file.filename;
     const finalFileSize = opt ? opt.size : req.file.size;
     const finalUrl = `/uploads/${finalFileName}`;
@@ -2792,7 +2792,7 @@ apiRouter.post('/photos/manual-session', authMiddleware(), upload.fields([
 
     // 1. Simpan seluruh foto pose mentah (raw_capture) agar bisa ganti-ganti frame kapan saja di Galeri Khusus
     captureFiles.forEach((file, idx) => {
-      const opt = optimizePhotoFile(file.path, { quality: 86, maxDimension: 1920 });
+      const opt = optimizePhotoFile(file.path, { quality: 90, maxDimension: 2400 });
       const actualPath = (opt && opt.path) ? opt.path : file.path;
       const actualName = path.basename(actualPath);
       const actualSize = (opt && Number.isFinite(opt.size)) ? opt.size : file.size;
@@ -2824,7 +2824,7 @@ apiRouter.post('/photos/manual-session', authMiddleware(), upload.fields([
     let finalFileSize = 0;
 
     if (finalFile) {
-      const opt = optimizePhotoFile(finalFile.path, { quality: 88, maxDimension: 1920 });
+      const opt = optimizePhotoFile(finalFile.path, { quality: 92, maxDimension: 2400 });
       finalDiskPath = (opt && opt.path) ? opt.path : finalFile.path;
       finalFileName = path.basename(finalDiskPath);
       finalFileSize = (opt && Number.isFinite(opt.size)) ? opt.size : finalFile.size;
@@ -4077,7 +4077,7 @@ apiRouter.post('/running/mingle/upload-item-image', upload.single('finalImage'),
       session.guest_pass_id = guestPassId;
     }
 
-    const opt = optimizePhotoFile(req.file.path, { quality: 88, maxDimension: 1920 });
+    const opt = optimizePhotoFile(req.file.path, { quality: 92, maxDimension: 2400 });
     const finalFileName = opt ? path.basename(opt.path) : req.file.filename;
     const finalFileSize = opt ? opt.size : req.file.size;
     const finalUrl = `/uploads/${finalFileName}`;

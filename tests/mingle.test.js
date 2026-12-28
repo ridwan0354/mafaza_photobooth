@@ -4441,7 +4441,7 @@ test('Special Gallery fast loading, 8GB RAM canvas hygiene, anti-hang Cetak Lang
   assert.match(adminJs, /function setSgCanvasLoading\(/);
   assert.match(adminJs, /async function sgCanvasToJpegBlob\(/);
   assert.match(adminJs, /getAdminPhotoThumbUrl\(tpl\.image_storage_key\)/);
-  assert.match(adminJs, /maxDim:\s*forExport\s*\?\s*1600\s*:\s*600/);
+  assert.match(adminJs, /maxDim:\s*forExport\s*\?\s*2000\s*:\s*600/);
   assert.match(adminJs, /cacheKey:\s*poses\[pIdx\]\.filePath\b/);
   assert.match(adminJs, /contentType\.startsWith\('image\/'\)/);
   assert.match(adminJs, /pbComposePrintableSheetDataUrl\(canvas,\s*paperSize,\s*null,\s*'image\/jpeg'/);
@@ -4519,6 +4519,410 @@ test('Per-event showServerPrint toggle persists in DB and hides server print but
     db.prepare('DELETE FROM events WHERE id IN (?, ?)').run(evA.id, evB.id);
   }
 });
+
+test('Framed photo HD sharpness: skips double-JPEG re-encode under 1.6MB/2400px, uses bilinear rescale, 2100px canvas floor & high smoothing', async () => {
+  const os = await import('node:os');
+  const jpeg = (await import('jpeg-js')).default;
+  const { optimizePhotoFile } = await import('../src/services/imageOptimizer.js');
+  const { decodeImage } = await import('../src/services/sheet.js');
+  const root = process.cwd();
+
+  // 1. Clean 2100x1400 HD JPEG (~600KB-1.6MB, simulating detailed browser framed photo >500KB) MUST NOT be double-compressed by jpeg-js!
+  const w = 2100, h = 1400;
+  const px = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const tex = Math.round((Math.sin(x * 0.37 + y * 0.13) + Math.cos(y * 0.41 - x * 0.19)) * 42);
+      px[i] = Math.max(0, Math.min(255, Math.floor((x * 180) / w) + 40 + tex));
+      px[i + 1] = Math.max(0, Math.min(255, Math.floor((y * 180) / h) + 40 - tex));
+      px[i + 2] = Math.max(0, Math.min(255, Math.floor(((x + y) * 90) / (w + h)) + 50 + (tex >> 1)));
+      px[i + 3] = 255;
+    }
+  }
+  const hdJpg = jpeg.encode({ width: w, height: h, data: px }, 94).data;
+  assert.ok(hdJpg.length > 500 * 1024 && hdJpg.length < 2200 * 1024, `Expected realistic framed JPEG between 500KB and 2.2MB, got ${hdJpg.length}`);
+  const tmpHd = path.join(os.tmpdir(), `test_hd_framed_${Date.now()}.jpg`);
+  fs.writeFileSync(tmpHd, hdJpg);
+  try {
+    const res = optimizePhotoFile(tmpHd, { quality: 92, maxDimension: 2400 });
+    assert.equal(res.wasCompressed, false, 'Already-clean <=2400px <2.2MB JPEG must NOT suffer double JPEG re-encoding');
+    assert.equal(res.size, hdJpg.length, 'Original browser JPEG bytes must stay 100% intact');
+  } finally {
+    try { fs.unlinkSync(tmpHd); } catch (_) {}
+  }
+
+  // 2. Oversized 3000x2000 JPEG is cleanly rescaled to 2400x1600 with bilinear interpolation
+  const bw = 3000, bh = 2000;
+  const bigPx = Buffer.alloc(bw * bh * 4);
+  for (let i = 0; i < bigPx.length; i += 4) {
+    bigPx[i] = 180; bigPx[i + 1] = 120; bigPx[i + 2] = 90; bigPx[i + 3] = 255;
+  }
+  const bigJpg = jpeg.encode({ width: bw, height: bh, data: bigPx }, 90).data;
+  const tmpBig = path.join(os.tmpdir(), `test_big_dslr_${Date.now()}.jpg`);
+  fs.writeFileSync(tmpBig, bigJpg);
+  try {
+    const res = optimizePhotoFile(tmpBig, { quality: 92, maxDimension: 2400 });
+    assert.equal(res.wasCompressed, true, 'Oversized 3000x2000 JPEG should be rescaled to maxDimension 2400');
+    const dec = decodeImage(fs.readFileSync(res.path));
+    assert.equal(dec.width, 2400);
+    assert.equal(dec.height, 1600);
+  } finally {
+    try { fs.unlinkSync(tmpBig); } catch (_) {}
+  }
+
+  // 3. All compositors enforce >= 2100px HD floor, imageSmoothingQuality = 'high', and 0.94 JPEG export
+  for (const rel of ['public/js/mingle.js', 'public/js/kiosk.js', 'public/js/admin.js', 'public/js/gallery-frame-editor.js', 'public/js/admin-manual-upload.js']) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.match(src, /imageSmoothingQuality\s*=\s*'high'/, `${rel} must set high-quality canvas smoothing`);
+    assert.match(src, /2100/, `${rel} must enforce 2100px HD canvas floor`);
+  }
+});
+
+test('Kiosk auto-enters Full Layar Live after choosing frame, shows lower-right photo strip, and opens full-screen photo preview with retake', async () => {
+  const vm = await import('node:vm');
+  const kioskHtml = fs.readFileSync(path.join(process.cwd(), 'public/kiosk.html'), 'utf8');
+  const stylesCss = fs.readFileSync(path.join(process.cwd(), 'public/css/styles.css'), 'utf8');
+  const kioskJs = fs.readFileSync(path.join(process.cwd(), 'public/js/kiosk.js'), 'utf8');
+
+  // 1. HTML & CSS structure assertions
+  assert.match(kioskHtml, /id="cameraRetroFrame"[\s\S]*id="liveFullscreenPhotoStrip"[\s\S]*id="liveFullscreenShotCount"[\s\S]*id="liveFullscreenPhotoCards"/);
+  assert.match(kioskHtml, /id="photoPreviewModal"[^>]*class="photo-modal-overlay photo-modal-fullscreen"/);
+  assert.match(kioskHtml, /id="photoPreviewModal"[\s\S]*retakePoseFromModal\(\)[\s\S]*closePhotoModal\(\)/);
+  assert.match(stylesCss, /\.live-fs-photo-strip\s*\{[\s\S]*position:\s*fixed;[\s\S]*right:\s*max\(18px, env\(safe-area-inset-right\)\);[\s\S]*bottom:\s*calc\(max\(16px, env\(safe-area-inset-bottom\)\) \+ 64px\);/);
+  assert.match(stylesCss, /\.photo-modal-overlay\.photo-modal-fullscreen\s*\{[\s\S]*z-index:\s*99999;/);
+  assert.match(stylesCss, /\.photo-modal-fs-img\s*\{[\s\S]*max-width:\s*100vw;[\s\S]*max-height:\s*100dvh;[\s\S]*object-fit:\s*contain;/);
+
+  // 2. VM runtime assertions
+  const trimmed = kioskJs.replace(/\n\/\/ Global kiosk instance[\s\S]*$/, '\n');
+  const lsStore = new Map();
+  const bodyClasses = new Set();
+  const makeEl = (id) => {
+    const el = {
+      id,
+      className: '',
+      children: [],
+      style: { removeProperty: () => {} },
+      innerText: '',
+      _innerHTML: '',
+      get innerHTML() { return this._innerHTML; },
+      set innerHTML(v) { this._innerHTML = String(v || ''); if (this._innerHTML === '') this.children = []; },
+      src: '',
+      title: '',
+      onclick: null,
+      clientWidth: 1280,
+      clientHeight: 720,
+      appendChild: (child) => { el.children.push(child); },
+      classList: {
+        _set: new Set(),
+        toggle: (cls, force) => {
+          if (id === 'body') {
+            if (force === true) bodyClasses.add(cls);
+            else if (force === false) bodyClasses.delete(cls);
+          } else if (force) el.classList._set.add(cls);
+          else el.classList._set.delete(cls);
+        },
+        add: (cls) => {
+          if (id === 'body') bodyClasses.add(cls);
+          el.classList._set.add(cls);
+        },
+        remove: (cls) => {
+          if (id === 'body') bodyClasses.delete(cls);
+          el.classList._set.delete(cls);
+        },
+        contains: (cls) => (id === 'body' ? bodyClasses.has(cls) : el.classList._set.has(cls))
+      },
+      closest: (sel) => (sel === '#liveFullscreenPhotoStrip' && id === 'liveFullscreenPhotoStrip' ? el : null)
+    };
+    return el;
+  };
+
+  const ids = [
+    'cameraRetroFrame', 'videoFeed', 'btnLiveFullscreenExpand', 'btnLiveFullscreenMinimize',
+    'liveFullscreenDoneBar', 'liveFullscreenDoneText', 'liveFullscreenPhotoStrip',
+    'liveFullscreenShotBadge', 'liveFullscreenShotCount', 'liveFullscreenPhotoCards',
+    'postCapturePreviewOverlay', 'countdownBox', 'poseIndicatorText', 'smileHintText',
+    'cameraZoomControls', 'btnToggleCameraControls', 'kioskCameraSettingsDrawer',
+    'poseThumbnails', 'capturedCountText', 'btnProceedToPreview', 'btnRetakeAll',
+    'photoPreviewModal', 'photoModalImg', 'photoModalTitle',
+    'screenCapture', 'screenTemplate'
+  ];
+  const dom = new Map(ids.map((id) => [id, makeEl(id)]));
+  const ctx = vm.createContext({
+    URL, URLSearchParams, AbortController, Promise, Math, Date, JSON, Set, Array, Number, String, Boolean,
+    window: { __pbNotifyInitialized: true, location: { origin: 'http://localhost', search: '' }, addEventListener: () => {} },
+    document: {
+      body: makeEl('body'),
+      head: { appendChild: () => {} },
+      getElementById: (id) => dom.get(id) || null,
+      querySelectorAll: () => [],
+      createElement: () => makeEl('dyn')
+    },
+    localStorage: {
+      getItem: (k) => lsStore.get(k) ?? null,
+      setItem: (k, v) => lsStore.set(k, String(v))
+    },
+    navigator: { onLine: true, mediaDevices: null },
+    requestAnimationFrame: (fn) => fn(),
+    setInterval: () => 1, clearInterval: () => {}, setTimeout, clearTimeout, console
+  });
+  vm.runInContext(trimmed, ctx);
+
+  const eng = vm.runInContext('Object.create(KioskEngine.prototype)', ctx);
+  let shutterCalled = 0;
+  Object.assign(eng, {
+    currentScreen: 'screenTemplate',
+    liveViewFullscreen: false, // Even if previously minimized, selecting frame enters Full Layar Live!
+    selectedTemplate: { id: 'tpl_3', slots: [{ pose_index: 1 }, { pose_index: 2 }, { pose_index: 3 }] },
+    cameraZoom: 1.0,
+    cameraPanX: 0,
+    cameraPanY: 0,
+    cameraFitMode: 'cover',
+    cameraAspectRatio: '16/9',
+    cameraRotation: 0,
+    posesCaptured: [],
+    liveClips: [],
+    totalPosesRequired: 3,
+    renderStepProgressBars: () => {},
+    wakeUpVideoFeedOnVisibleScreen: () => {},
+    resolveTemplatePosesCount: () => 3,
+    applyCameraOrientationForTemplate: () => {},
+    getLiveViewfinderCssFilterString: () => '',
+    updateCameraFitButtonsUI: () => {},
+    updateCameraAspectRatioButtonsUI: () => {},
+    updateCameraCaptureOrientationUI: () => {},
+    updateCameraRotationButtonsUI: () => {},
+    showToast: () => {},
+    handleShutterClick: () => { shutterCalled++; }
+  });
+
+  // Step 1: Selecting a frame & starting capture auto-enters Full Layar Live and renders right photo strip
+  await eng.startCountdownSequence();
+  assert.equal(eng.currentScreen, 'screenCapture');
+  assert.equal(eng.liveViewFullscreen, true);
+  assert.equal(bodyClasses.has('kiosk-live-fullscreen'), true);
+  assert.equal(dom.get('liveFullscreenPhotoStrip').style.display, 'flex');
+  assert.equal(dom.get('liveFullscreenShotCount').innerText, '0/3');
+  assert.equal(dom.get('liveFullscreenPhotoCards').children.length, 3);
+  assert.equal(dom.get('liveFullscreenPhotoCards').children[0].classList.contains('empty'), true);
+
+  // Step 2: Capturing 2 poses populates thumbnails + updates counter to 2/3
+  eng.posesCaptured = ['data:image/jpeg;base64,POSE1', 'data:image/jpeg;base64,POSE2', null];
+  dom.get('liveFullscreenPhotoCards').children = [];
+  eng.renderFilmstripDock();
+  assert.equal(dom.get('liveFullscreenShotCount').innerText, '2/3');
+  assert.equal(dom.get('liveFullscreenPhotoCards').children[0].classList.contains('captured'), true);
+  assert.equal(dom.get('liveFullscreenPhotoCards').children[1].classList.contains('captured'), true);
+  assert.equal(dom.get('liveFullscreenPhotoCards').children[2].classList.contains('empty'), true);
+
+  // Step 3: Tapping right photo strip never triggers camera shutter
+  eng.handleCameraViewportClick({ target: dom.get('liveFullscreenPhotoStrip') });
+  assert.equal(shutterCalled, 0);
+
+  // Step 4: Clicking captured thumbnail opens full-screen photo preview modal
+  eng.reviewAutoAdvanceTimerId = 999;
+  dom.get('liveFullscreenPhotoCards').children[0].onclick({ stopPropagation: () => {} });
+  assert.equal(dom.get('photoPreviewModal').style.display, 'flex');
+  assert.equal(dom.get('photoModalImg').src, 'data:image/jpeg;base64,POSE1');
+  assert.equal(dom.get('photoModalTitle').innerText, 'Foto Pose 1 dari 3');
+  assert.equal(eng.reviewAutoAdvanceTimerId, null);
+
+  // Step 5: Clicking "Foto Ulang Pose Ini" closes modal, clears Pose 1, updates strip to 1/3, stays in Full Live
+  dom.get('liveFullscreenPhotoCards').children = [];
+  eng.retakePoseFromModal();
+  assert.equal(dom.get('photoPreviewModal').style.display, 'none');
+  assert.equal(eng.posesCaptured[0], null);
+  assert.equal(eng.liveViewFullscreen, true);
+  assert.equal(dom.get('liveFullscreenShotCount').innerText, '1/3');
+  assert.equal(dom.get('liveFullscreenPhotoCards').children[0].classList.contains('empty'), true);
+
+  // Step 6: Post-capture hold overlay temporarily hides right photo strip; closing hold reveals it again
+  dom.get('postCapturePreviewOverlay').style.display = 'flex';
+  eng.syncLiveFullscreenDoneBar();
+  assert.equal(dom.get('liveFullscreenPhotoStrip').style.display, 'none');
+  dom.get('postCapturePreviewOverlay').style.display = 'none';
+  eng.syncLiveFullscreenDoneBar();
+  assert.equal(dom.get('liveFullscreenPhotoStrip').style.display, 'flex');
+
+  // Step 7: Minimize hides right photo strip cleanly
+  eng.toggleLiveViewFullscreen(false);
+  assert.equal(dom.get('liveFullscreenPhotoStrip').style.display, 'none');
+
+  // Step 8: Opening camera drawers hides overlapping global controls cleanly & keeps zoom/settings mutually exclusive
+  eng.loadSavedCameraImageAdjust = () => {};
+  eng.refreshAudioFlashOutputDevices = () => {};
+  eng.checkCanonUsbBridgeStatus = async () => null;
+  eng.toggleCameraZoomControls(true);
+  assert.equal(dom.get('cameraZoomControls').style.display, 'flex');
+  assert.equal(bodyClasses.has('kiosk-camera-drawer-open'), true);
+  eng.toggleCameraSettingsDrawer(true);
+  assert.equal(dom.get('kioskCameraSettingsDrawer').style.display, 'flex');
+  assert.equal(dom.get('cameraZoomControls').style.display, 'none');
+  assert.equal(bodyClasses.has('kiosk-camera-drawer-open'), true);
+  eng.toggleCameraZoomControls(); // Clicking Atur Kamera closes open Settings drawer cleanly
+  assert.equal(dom.get('kioskCameraSettingsDrawer').style.display, 'none');
+  assert.equal(dom.get('cameraZoomControls').style.display, 'none');
+  assert.equal(bodyClasses.has('kiosk-camera-drawer-open'), false);
+});
+
+test('Mingle frame selection screen removes cluttered promo banners and uses tidy 2-tier topbar + unified toolbar', () => {
+  const mingleHtml = fs.readFileSync(path.join(process.cwd(), 'public/mingle.html'), 'utf8');
+  const runJs = fs.readFileSync(path.join(process.cwd(), 'public/js/mingle-running.js'), 'utf8');
+
+  assert.doesNotMatch(mingleHtml, /id="mingleRunBorderlessCard"/, 'Running borderless promo banner must be removed from Mingle select screen');
+  assert.doesNotMatch(mingleHtml, /<div class="mingle-files-mode-card"/, 'Large files-mode promo banner must be removed from Mingle select screen');
+  assert.doesNotMatch(runJs, /mingleRunBorderlessCard/, 'mingle-running.js should not reference removed borderless banner');
+  assert.match(mingleHtml, /<header class="mingle-topbar">[\s\S]*class="mingle-topbar-head"[\s\S]*class="mingle-topbar-head-right"[\s\S]*class="mingle-topbar-actions"/);
+  assert.match(mingleHtml, /id="screenMingleSelect"[\s\S]*<h2[^>]*>Pilih Bingkai Foto<\/h2>[\s\S]*class="mingle-select-subbar"[\s\S]*id="mingleCameraOrientRow"/);
+});
+
+test('Mingle selectFrame auto-enters Full Layar Live, shows lower-right photo strip, full-screen photo preview with retake, and Lanjut ke Hasil', async () => {
+  const vm = await import('node:vm');
+  const mingleHtml = fs.readFileSync(path.join(process.cwd(), 'public/mingle.html'), 'utf8');
+  const mingleJs = fs.readFileSync(path.join(process.cwd(), 'public/js/mingle.js'), 'utf8');
+
+  // 1. Markup & CSS assertions
+  assert.match(mingleHtml, /id="mingleViewfinder"[\s\S]*id="mingleLiveFsActionBar"[\s\S]*id="btnMingleLiveFsFinish"[\s\S]*id="mingleLiveFsPhotoStrip"[\s\S]*id="mingleLiveFsShotCount"[\s\S]*id="mingleLiveFsPhotoCards"/);
+  assert.match(mingleHtml, /\.mingle-live-fs-photo-strip\s*\{[\s\S]*position:\s*fixed;[\s\S]*right:\s*max\(18px, env\(safe-area-inset-right\)\);[\s\S]*bottom:\s*calc\(max\(16px, env\(safe-area-inset-bottom\)\) \+ 64px\);/);
+  assert.match(mingleHtml, /id="minglePhotoZoomModal"[\s\S]*100vw[\s\S]*100dvh[\s\S]*retakePreviewedPhoto\(\)/);
+
+  // 2. VM runtime assertions
+  const trimmed = mingleJs.replace(/\nwindow\.mingle\s*=\s*new MingleBoothEngine\(\);\s*$/, '\n');
+  const lsStore = new Map();
+  const bodyClasses = new Set();
+  const makeEl = (id, extra = {}) => {
+    const el = {
+      id,
+      className: '',
+      children: [],
+      style: {},
+      innerText: '',
+      _innerHTML: '',
+      get innerHTML() { return this._innerHTML; },
+      set innerHTML(v) { this._innerHTML = String(v || ''); if (this._innerHTML === '') this.children = []; },
+      src: '',
+      value: '',
+      title: '',
+      onclick: null,
+      clientWidth: 1280,
+      clientHeight: 800,
+      appendChild: (c) => { el.children.push(c); },
+      classList: {
+        _set: new Set(),
+        toggle: (cls, force) => {
+          if (id === 'body') {
+            if (force === true) bodyClasses.add(cls);
+            else if (force === false) bodyClasses.delete(cls);
+          } else if (force) el.classList._set.add(cls);
+          else el.classList._set.delete(cls);
+        },
+        add: (cls) => {
+          if (id === 'body') bodyClasses.add(cls);
+          el.classList._set.add(cls);
+        },
+        remove: (cls) => {
+          if (id === 'body') bodyClasses.delete(cls);
+          el.classList._set.delete(cls);
+        },
+        contains: (cls) => (id === 'body' ? bodyClasses.has(cls) : el.classList._set.has(cls))
+      },
+      ...extra
+    };
+    return el;
+  };
+
+  const ids = [
+    'mingleVideoFeed', 'mingleLiveCanvas', 'mingleViewfinder',
+    'btnMingleLiveFullscreenExpand', 'btnMingleLiveFullscreenMinimize',
+    'mingleLiveFsActionBar', 'btnMingleLiveFsFinish', 'btnMingleFinishSession',
+    'mingleLiveFsPhotoStrip', 'mingleLiveFsShotBadge', 'mingleLiveFsShotCount', 'mingleLiveFsPhotoCards',
+    'mingleSelectedThumb', 'mingleSelectedName', 'mingleSelectedFormatBadge', 'mingleReadyShotsSelect',
+    'minglePhotoZoomModal', 'minglePhotoZoomImg', 'minglePhotoZoomTitle', 'minglePhotoZoomPrevBtn', 'minglePhotoZoomNextBtn',
+    'screenMingleSelect', 'screenMingleReady', 'screenMingleResult'
+  ];
+  const dom = new Map(ids.map((id) => [id, makeEl(id)]));
+  const ctx = vm.createContext({
+    URL, Promise, Math, Date, JSON, Set, Array, Number, String, Boolean,
+    window: { location: { origin: 'http://localhost', search: '' }, addEventListener: () => {} },
+    document: {
+      body: makeEl('body'),
+      getElementById: (id) => dom.get(id) || null,
+      querySelectorAll: () => [],
+      createElement: () => makeEl('dyn')
+    },
+    localStorage: {
+      getItem: (k) => lsStore.get(k) ?? null,
+      setItem: (k, v) => lsStore.set(k, String(v))
+    },
+    navigator: { onLine: true, mediaDevices: {} },
+    requestAnimationFrame: (fn) => fn(),
+    fetch: async () => ({ ok: true, json: async () => ({}) }),
+    setTimeout, clearTimeout, setInterval, clearInterval, console
+  });
+  vm.runInContext(trimmed, ctx);
+
+  const eng = vm.runInContext('Object.create(MingleBoothEngine.prototype)', ctx);
+  Object.assign(eng, {
+    currentScreen: 'screenMingleSelect',
+    liveViewFullscreen: false, // Even if previously minimized, selecting frame enters Full Layar Live!
+    templates: [{ id: 'tpl_run_1', name: '01', width: 1800, height: 1200, orientation: 'landscape', shots_mode: '3' }],
+    allTemplates: [],
+    cameraRotation: 0,
+    liveMirror: false,
+    eventConfig: {},
+    activeFilter: 'normal',
+    capturedPhotos: [],
+    activeTargetShots: 3,
+    resolveTemplateShotsTarget: () => 3,
+    getTemplateFormatLabel: () => '4R Lanskap',
+    isTemplateLandscape: () => true,
+    applyOrientationLayout: () => {},
+    resetSessionCaptureState: () => { eng.capturedPhotos = []; },
+    armPhysicalCaptureBaseline: async () => {},
+    syncViewfinderForReadyScreen: () => {},
+    showToast: () => {},
+    getFilterCss: () => 'none'
+  });
+
+  // Step 1: Selecting a frame auto-enters Full Layar Live & displays lower-right photo strip
+  await eng.selectFrame('tpl_run_1');
+  assert.equal(eng.currentScreen, 'screenMingleReady');
+  assert.equal(eng.liveViewFullscreen, true);
+  assert.equal(bodyClasses.has('mingle-live-fullscreen'), true);
+  assert.equal(dom.get('mingleLiveFsPhotoStrip').style.display, 'flex');
+  assert.equal(dom.get('mingleLiveFsShotCount').innerText, '0/3');
+  assert.equal(dom.get('mingleLiveFsPhotoCards').children.length, 3);
+  assert.equal(dom.get('btnMingleLiveFsFinish').style.display, 'none');
+
+  // Step 2: Capturing 2 photos populates strip & reveals "Lanjut ke Hasil (2/3)" button
+  eng.capturedPhotos = ['data:image/jpeg;base64,M1', 'data:image/jpeg;base64,M2'];
+  eng.updateReadyCaptureUI();
+  assert.equal(dom.get('mingleLiveFsShotCount').innerText, '2/3');
+  assert.equal(dom.get('mingleLiveFsPhotoCards').children[0].classList.contains('captured'), true);
+  assert.equal(dom.get('mingleLiveFsPhotoCards').children[1].classList.contains('captured'), true);
+  assert.equal(dom.get('mingleLiveFsPhotoCards').children[2].classList.contains('empty'), true);
+  assert.equal(dom.get('btnMingleLiveFsFinish').style.display, 'inline-flex');
+  assert.match(dom.get('btnMingleLiveFsFinish').innerText, /Lanjut ke Hasil \(2\/3\)/);
+
+  // Step 3: Clicking captured thumbnail opens full-screen photo preview modal
+  dom.get('mingleLiveFsPhotoCards').children[0].onclick({ stopPropagation: () => {} });
+  assert.equal(dom.get('minglePhotoZoomModal').style.display, 'flex');
+  assert.equal(dom.get('minglePhotoZoomImg').src, 'data:image/jpeg;base64,M1');
+
+  // Step 4: Clicking "Foto Ulang" closes modal, removes photo #1, updates SHOT to 1/3, stays in Full Live
+  eng.retakePreviewedPhoto();
+  assert.equal(dom.get('minglePhotoZoomModal').style.display, 'none');
+  assert.equal(eng.capturedPhotos.length, 1);
+  assert.equal(eng.liveViewFullscreen, true);
+  assert.equal(dom.get('mingleLiveFsShotCount').innerText, '1/3');
+
+  // Step 5: Moving to Result screen (Gambar 2) exits Full Layar Live & hides photo strip cleanly
+  eng.showScreen('screenMingleResult');
+  assert.equal(bodyClasses.has('mingle-live-fullscreen'), false);
+  assert.equal(dom.get('mingleLiveFsPhotoStrip').style.display, 'none');
+});
+
+
 
 
 

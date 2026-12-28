@@ -571,7 +571,7 @@
       }
     },
 
-    async _compressImageBlobForUpload(blob, { maxBytes = 700 * 1024, maxDim = 1600, quality = 0.83 } = {}) {
+    async _compressImageBlobForUpload(blob, { maxBytes = 1500 * 1024, maxDim = 2400, quality = 0.93 } = {}) {
       if (!blob || blob.size <= maxBytes) return blob;
       if (typeof document === 'undefined' || typeof Image === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
         return blob;
@@ -596,6 +596,8 @@
         c.height = Math.max(1, Math.round(ih * scale));
         const ctx = c.getContext('2d');
         if (!ctx) return blob;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, c.width, c.height);
         const compressed = await new Promise((res) => c.toBlob(res, 'image/jpeg', quality));
         c.width = 0; c.height = 0;
@@ -628,7 +630,7 @@
       const totalCaps = caps.length;
       const batchSize = 2;
       const rawFinalBlob = dataUrlToBlob(session.finalImage);
-      const finalBlob = await this._compressImageBlobForUpload(rawFinalBlob, { maxBytes: 750 * 1024, maxDim: 1800, quality: 0.86 });
+      const finalBlob = await this._compressImageBlobForUpload(rawFinalBlob, { maxBytes: 1500 * 1024, maxDim: 2400, quality: 0.93 });
       const url = `/api/kiosk/sessions/${encodeURIComponent(session.id)}/complete`;
 
       const postFormWithRetry = async (buildFormData, timeoutMs = 55000, maxAttempts = 2) => {
@@ -710,7 +712,7 @@
         const c = caps[i];
         const rawBlob = c ? dataUrlToBlob(c.dataUrl) : null;
         const smallBlob = rawBlob
-          ? await this._compressImageBlobForUpload(rawBlob, { maxBytes: 750 * 1024, maxDim: 1920, quality: 0.86 })
+          ? await this._compressImageBlobForUpload(rawBlob, { maxBytes: 1500 * 1024, maxDim: 2400, quality: 0.93 })
           : null;
         preparedCaps.push({ c, blob: smallBlob });
       }

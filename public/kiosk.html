@@ -11,7 +11,7 @@
   <link rel="icon" href="/assets/logo-mafaza.jpg" type="image/jpeg">
   <link rel="apple-touch-icon" href="/assets/logo-mafaza.jpg">
   <title>Mafaza — Photobooth Kiosk</title>
-  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v5.3">
+  <link rel="stylesheet" href="/css/styles.css?v=warm-retro-v5.5">
   <style>
     /* Specific overrides for Konsep C: Warm Playful Retro */
     .template-retro-card {
@@ -459,7 +459,7 @@
     </div>
 
     <!-- Persistent Global Controls (Selalu Tampil di Pojok Kanan Atas Semua Layar Kiosk) -->
-    <div id="kioskGlobalControls" style="position: absolute; top: 80px; right: 28px; z-index: 1000; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+    <div id="kioskGlobalControls" style="position: absolute; top: 16px; right: 18px; z-index: 1000; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
       <button id="btnKioskDeviceEventLock" type="button" onclick="kiosk.openDeviceEventLockModal()" title="Pilih / Kunci Event khusus perangkat ini" style="background: var(--cream-card); padding: 8px 14px; border-radius: var(--radius-pill); border: 2px solid #D4A754; font-size: 13px; font-weight: 800; color: #7B482E; cursor: pointer; box-shadow: 0 4px 12px rgba(123,72,46,0.06);">
         🎪 Event
       </button>
@@ -498,7 +498,7 @@
     <!-- 1. SCREEN: WELCOME (Halaman Utama Konsep C) -->
     <div id="screenWelcome" class="kiosk-screen active">
       <!-- Top Small Brand & Language Pill -->
-      <div style="position: absolute; top: 80px; left: 28px; display: flex; align-items: center; z-index: 20;">
+      <div style="position: absolute; top: 16px; left: 20px; display: flex; align-items: center; z-index: 20;">
         <div style="display: flex; align-items: center; gap: 8px; background: var(--cream-card); padding: 8px 18px; border-radius: var(--radius-pill); border: 2px solid var(--border-soft); box-shadow: 0 4px 12px rgba(123,72,46,0.06);">
           <span style="font-size: 18px;">📷</span>
           <span id="kioskBrandTitle" style="font-family: var(--font-heading); font-size: 16px; font-weight: 700; color: var(--caramel-brown); letter-spacing: 0.8px;">MAFAZA</span>
@@ -506,7 +506,7 @@
       </div>
 
       <!-- Offline Mode Status Badge (Kanan Atas di bawah Global Controls) -->
-      <div id="kioskOfflineBadge" style="display: none; position: absolute; top: 128px; right: 28px; z-index: 50; align-items: center; gap: 8px; background: rgba(230, 120, 107, 0.16); border: 2px solid var(--coral); color: var(--coral); padding: 8px 18px; border-radius: var(--radius-pill); font-size: 13px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,0.08); cursor: pointer;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(kiosk.eventId, kiosk.eventData && kiosk.eventData.name)" title="Klik untuk melihat foto lokal & mengirim antrean offline">
+      <div id="kioskOfflineBadge" style="display: none; position: absolute; top: 68px; right: 20px; z-index: 50; align-items: center; gap: 8px; background: rgba(230, 120, 107, 0.16); border: 2px solid var(--coral); color: var(--coral); padding: 8px 18px; border-radius: var(--radius-pill); font-size: 13px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,0.08); cursor: pointer;" onclick="window.pbOfflineStore && window.pbOfflineStore.openLocalGallery(kiosk.eventId, kiosk.eventData && kiosk.eventData.name)" title="Klik untuk melihat foto lokal & mengirim antrean offline">
         <span>⚡</span> <span id="kioskOfflineBadgeText">Mode Offline</span>
       </div>
 
@@ -527,7 +527,7 @@
 
     <!-- 2. SCREEN: QR SCAN / GUEST CHECK -->
     <div id="screenQR" class="kiosk-screen">
-      <div style="position: absolute; top: 80px; left: 28px; z-index: 25;">
+      <div style="position: absolute; top: 16px; left: 20px; z-index: 25;">
         <button class="btn btn-secondary" style="padding: 8px 18px; font-size: 13.5px;" onclick="kiosk.stopQrScannerLoop(); kiosk.showScreen('screenWelcome')">
           ❮ Kembali
         </button>
@@ -598,7 +598,7 @@
 
     <!-- 3. SCREEN: PILIH TEMPLATE FAVORITMU -->
     <div id="screenTemplate" class="kiosk-screen">
-      <div style="position: absolute; top: 80px; left: 28px; z-index: 25;">
+      <div style="position: absolute; top: 16px; left: 20px; z-index: 25;">
         <button class="btn btn-secondary" style="padding: 8px 18px; font-size: 13.5px;" onclick="kiosk.goBackFromTemplate()">
           ❮ Kembali
         </button>
@@ -743,6 +743,17 @@
           <button type="button" class="live-fs-done-btn primary" onclick="event.stopPropagation(); kiosk.proceedToPreviewScreen();">✨ Lanjut ke Preview ➔</button>
         </div>
 
+        <!-- Panel Foto Terambil Mengambang di Sisi Kanan (Agak ke Bawah, Bukan Pojok Kanan Atas) saat Mode Full Layar Live -->
+        <div id="liveFullscreenPhotoStrip" class="live-fs-photo-strip" onclick="event.stopPropagation()" style="display: none;">
+          <div id="liveFullscreenShotBadge" class="live-fs-shot-badge">
+            <span class="live-fs-shot-label">SHOT</span>
+            <strong id="liveFullscreenShotCount" class="live-fs-shot-count">0/3</strong>
+          </div>
+          <div id="liveFullscreenPhotoCards" class="live-fs-photo-cards">
+            <!-- Populated dynamically via kiosk.renderLiveFullscreenPhotoStrip() -->
+          </div>
+        </div>
+
         <!-- Big Centered Countdown Overlay (Animasi Melingkar) -->
         <div id="countdownBox" class="countdown-big-overlay" style="display: none;">
           <div class="countdown-ring-wrap">
@@ -824,7 +835,7 @@
       </button>
 
       <!-- Floating Zoom, Pan, Aspect Ratio & Fit Mode Popup Drawer (Mepet ke bawah di atas tombol) -->
-      <div id="cameraZoomControls" onclick="event.stopPropagation()" style="display: none; position: absolute; bottom: 56px; right: 20px; width: 285px; max-height: calc(100vh - 75px); overflow-y: auto; z-index: 65; background: rgba(255, 251, 245, 0.98); backdrop-filter: blur(12px); padding: 11px 13px; border-radius: 20px; border: 2px solid var(--coral); box-shadow: 0 12px 36px rgba(56, 30, 17, 0.26); flex-direction: column; gap: 7px;">
+      <div id="cameraZoomControls" class="kiosk-camera-floating-drawer" onclick="event.stopPropagation()" style="display: none; position: absolute; bottom: 58px; right: 18px; width: min(300px, calc(100vw - 32px)); max-height: calc(100dvh - 76px); overflow-y: auto; z-index: 1250; background: rgba(255, 251, 245, 0.98); backdrop-filter: blur(12px); padding: 12px 14px; border-radius: 20px; border: 2px solid var(--coral); box-shadow: 0 14px 40px rgba(38, 21, 14, 0.34); flex-direction: column; gap: 7px;">
         <!-- Header Popup -->
         <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px dashed var(--border-soft); padding-bottom: 5px;">
           <span style="font-size: 12px; font-weight: 800; color: var(--caramel-brown); display: flex; align-items: center; gap: 5px;">
@@ -914,12 +925,15 @@
       </div>
 
       <!-- Floating Panel Pengaturan ISO, Fokus, Shutter, Aperture, WB & Cahaya Kamera -->
-      <div id="kioskCameraSettingsDrawer" onclick="event.stopPropagation()" style="display: none; position: absolute; bottom: 56px; right: 20px; width: 310px; max-height: calc(100vh - 75px); overflow-y: auto; z-index: 75; background: rgba(255, 251, 245, 0.98); backdrop-filter: blur(12px); padding: 13px 14px; border-radius: 20px; border: 2px solid var(--coral); box-shadow: 0 14px 36px rgba(38, 21, 14, 0.28); flex-direction: column; gap: 9px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px dashed var(--border-soft); padding-bottom: 7px;">
+      <div id="kioskCameraSettingsDrawer" class="kiosk-camera-floating-drawer" onclick="event.stopPropagation()" style="display: none; position: absolute; bottom: 58px; right: 18px; width: min(320px, calc(100vw - 32px)); max-height: calc(100dvh - 76px); overflow-y: auto; z-index: 1260; background: rgba(255, 251, 245, 0.98); backdrop-filter: blur(12px); padding: 13px 14px; border-radius: 20px; border: 2px solid var(--coral); box-shadow: 0 16px 42px rgba(38, 21, 14, 0.36); flex-direction: column; gap: 9px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1.5px dashed var(--border-soft); padding-bottom: 7px;">
           <div style="font-size: 13px; font-weight: 800; color: var(--caramel-brown); display: flex; align-items: center; gap: 6px;">
             <span>📷 Pengaturan Kamera &amp; Flash</span>
           </div>
-          <button type="button" onclick="kiosk.toggleCameraSettingsDrawer(false)" style="border: none; background: rgba(123,72,46,0.1); color: var(--caramel-brown); width: 24px; height: 24px; border-radius: 50%; font-size: 12px; font-weight: 800; cursor: pointer;">✕</button>
+          <div style="display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;">
+            <button type="button" onclick="kiosk.toggleCameraSettingsDrawer(false); kiosk.toggleCameraZoomControls(true);" style="border: 1.5px solid var(--border-soft); background: #fff; color: var(--caramel-brown); padding: 3px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800; cursor: pointer;" title="Kembali ke Kontrol Zoom & Rasio">← Zoom</button>
+            <button type="button" onclick="kiosk.toggleCameraSettingsDrawer(false)" style="border: none; background: rgba(123,72,46,0.12); color: var(--caramel-brown); width: 24px; height: 24px; border-radius: 50%; font-size: 12px; font-weight: 800; cursor: pointer;">✕</button>
+          </div>
         </div>
 
         <!-- 0. TRIGGER FLASH GODOX CT-16 (VIA AUDIO HEADSET JACK / USB / HOTSHOE) -->
@@ -1090,7 +1104,7 @@
     </div>
 
     <!-- 6. SCREEN: FINAL PREVIEW & PRINT -->
-    <div id="screenPreview" class="kiosk-screen" style="padding: 18px 24px; justify-content: center; overflow-y: auto;">
+    <div id="screenPreview" class="kiosk-screen" style="padding: 72px 24px 20px; justify-content: safe center; overflow-y: auto;">
       <!-- Step progress: Selesai ACTIVE -->
       <div class="step-progress-retro compact" data-step-screen="screenPreview" style="margin-bottom: 10px;">
         <div class="step-item completed">
@@ -1444,25 +1458,28 @@
     </div>
   </div>
 
-  <!-- Photo Detail Modal (Lihat / Foto Ulang / Hapus) -->
-  <div id="photoPreviewModal" class="photo-modal-overlay" style="display: none;" onclick="kiosk.closePhotoModal(event)">
-    <div class="photo-modal-card" onclick="event.stopPropagation()">
-      <div class="photo-modal-header">
-        <h3 id="photoModalTitle" style="font-size: 20px; font-weight: 700; color: var(--caramel-brown);">Foto Pose 1</h3>
-        <button class="photo-modal-close" onclick="kiosk.closePhotoModal()">✕</button>
+  <!-- Photo Detail Modal Full-Screen (Lihat Penuh / Foto Ulang / Hapus) -->
+  <div id="photoPreviewModal" class="photo-modal-overlay photo-modal-fullscreen" style="display: none;" onclick="kiosk.closePhotoModal(event)">
+    <div class="photo-modal-fs-shell" onclick="event.stopPropagation()">
+      <div class="photo-modal-fs-topbar">
+        <div class="photo-modal-fs-pill">
+          <span>📸</span>
+          <h3 id="photoModalTitle" style="font-size: 15px; font-weight: 800; color: #FFFBF5; margin: 0;">Foto Pose 1</h3>
+        </div>
+        <button type="button" class="photo-modal-fs-close" onclick="kiosk.closePhotoModal()" title="Tutup Preview Foto">✕</button>
       </div>
-      <div class="photo-modal-body">
-        <img id="photoModalImg" src="" alt="Detail Foto" style="max-height: 52vh; max-width: 100%; border-radius: 16px; object-fit: contain; box-shadow: var(--shadow-warm); border: 3px solid #fff;">
+      <div class="photo-modal-fs-stage" onclick="kiosk.closePhotoModal()">
+        <img id="photoModalImg" src="" alt="Detail Foto" class="photo-modal-fs-img" onclick="event.stopPropagation()">
       </div>
-      <div class="photo-modal-actions">
-        <button class="btn btn-secondary" onclick="kiosk.deletePoseFromModal()" style="color: #c53030; border-color: #feb2b2;">
+      <div class="photo-modal-fs-bottombar">
+        <button type="button" class="photo-modal-fs-btn danger" onclick="kiosk.deletePoseFromModal()">
           🗑️ Hapus Foto
         </button>
-        <button class="btn btn-coral" onclick="kiosk.retakePoseFromModal()">
+        <button type="button" class="photo-modal-fs-btn retake" onclick="kiosk.retakePoseFromModal()">
           🔄 Foto Ulang Pose Ini
         </button>
-        <button class="btn btn-brown" onclick="kiosk.closePhotoModal()">
-          ✓ Simpan &amp; Lanjut
+        <button type="button" class="photo-modal-fs-btn close-ok" onclick="kiosk.closePhotoModal()">
+          ✓ Tutup &amp; Lanjut
         </button>
       </div>
     </div>
@@ -1552,11 +1569,11 @@
   </div>
 
   <script src="/js/notify.js?v=warm-retro-v3.6"></script>
-  <script src="/js/offline-store.js?v=2.0"></script>
+  <script src="/js/offline-store.js?v=2.2"></script>
   <script src="/js/event-gallery-viewer.js?v=1.4"></script>
-  <script src="/js/print-client.js?v=2.0"></script>
-  <script src="/js/photo-filters.js?v=1.0"></script>
+  <script src="/js/print-client.js?v=2.1"></script>
+  <script src="/js/photo-filters.js?v=1.5"></script>
   <script src="/js/ar-living-print.js?v=ar-v2.1"></script>
-  <script src="/js/kiosk.js?v=warm-retro-v9.39"></script>
+  <script src="/js/kiosk.js?v=warm-retro-v9.42"></script>
 </body>
 </html>

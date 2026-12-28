@@ -620,6 +620,8 @@
     canvas.height = outH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return img;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     const preset = getPreset(key);
     const useNativeCtxFilter = !hasManualAdj && !hasSpots && supportsCanvasFilter();
@@ -703,6 +705,8 @@
     if (!ctx || !img) return;
     const styled = renderStyledCanvas(img, filterKey, options);
     if (!styled) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(styled, dx, dy, dw, dh);
     if (options && options.skipCache && styled !== img) {
       releaseCanvasMemory(styled);

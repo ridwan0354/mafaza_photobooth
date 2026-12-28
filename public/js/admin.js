@@ -9561,7 +9561,22 @@ async function prepareSpecialGalleryFrame(tpl) {
     console.warn('Chroma-key preview warning:', e);
   }
 
-  const res = { frameCanvas, slots, tplW, tplH };
+  const natLong = Math.max(tplW, tplH);
+  const minHdLong = (String(tpl.orientation || '').toLowerCase() === 'strip' || String(tpl.paper_size || '').toLowerCase() === '2x6') ? 1800 : 2100;
+  const hdScale = (natLong > 0 && natLong < minHdLong) ? Math.min(2.0, minHdLong / natLong) : 1;
+  const outW = Math.round(tplW * hdScale);
+  const outH = Math.round(tplH * hdScale);
+  const hdSlots = hdScale !== 1
+    ? slots.map(s => ({
+        ...s,
+        x: Math.round(s.x * hdScale),
+        y: Math.round(s.y * hdScale),
+        width: Math.round(s.width * hdScale),
+        height: Math.round(s.height * hdScale)
+      }))
+    : slots;
+
+  const res = { frameCanvas, slots: hdSlots, tplW: outW, tplH: outH };
   sgState.frameCache.set(cacheKey, res);
   cleanupSpecialGalleryCaches(false);
   return res;
@@ -9680,6 +9695,8 @@ async function renderSpecialGalleryCanvas(forExport = false) {
 
   canvas.width = tplW;
   canvas.height = tplH;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.clearRect(0, 0, tplW, tplH);
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, tplW, tplH);
@@ -9726,12 +9743,12 @@ async function renderSpecialGalleryCanvas(forExport = false) {
 
     if (needsGrading && window.MafazaPhotoFilters && typeof window.MafazaPhotoFilters.drawFilteredImage === 'function') {
       // Gunakan cacheKey berbasis pose (tanpa _s${i}) agar slot kembar 2-up (mis. 6-slot) hanya diproses 1x per pose unik (50% lebih cepat!).
-      // Batasi resolusi olah warna: 600px untuk preview super lancar, 1600px untuk cetak HD (>300 DPI, hemat RAM 4-6x di laptop 8GB!)
+      // Batasi resolusi olah warna: 600px untuk preview super lancar, 2000px untuk cetak HD tajam (bebas langsung setelah ekspor agar RAM 8GB tetap lega!)
       window.MafazaPhotoFilters.drawFilteredImage(ctx, pImg, dx, dy, dw, dh, activeFilterKey, {
         intensity: 1.0,
         adjust: slotAdjust,
         spotPoints: slotSpots,
-        maxDim: forExport ? 1600 : 600,
+        maxDim: forExport ? 2000 : 600,
         skipCache: false,
         cacheKey: poses[pIdx].filePath
       });
@@ -10214,7 +10231,7 @@ async function executeSpecialGalleryPrint(printMode = 'server') {
     const canvas = await renderSpecialGalleryCanvas(true);
     if (!canvas) throw new Error('Kanvas foto belum siap — pastikan foto sudah selesai dimuat.');
 
-    const blob = await sgCanvasToJpegBlob(canvas, 0.92);
+    const blob = await sgCanvasToJpegBlob(canvas, 0.94);
     if (!blob) throw new Error('Gagal merender gambar frame baru (RAM browser penuh). Coba tutup tab lain lalu klik lagi.');
 
     const form = new FormData();

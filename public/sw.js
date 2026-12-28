@@ -6,7 +6,7 @@
  * dan tetap bisa dibuka kembali saat di-refresh (F5 / reload).
  */
 
-const CACHE_NAME = 'mafaza-offline-v4.78';
+const CACHE_NAME = 'mafaza-offline-v4.84';
 
 // Circuit breaker in-memory: begitu server terdeteksi down/5xx/timeout, SW langsung melayani dari cache (0ms)
 // tanpa membuat setiap file JS/CSS/API menunggu timeout berulang kali.
@@ -200,7 +200,7 @@ self.addEventListener('fetch', (event) => {
             const navTimeoutMs = isAdminNav ? 5000 : 2200;
             const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), navTimeoutMs));
             const netRes = await Promise.race([
-              isAdminNav ? fetch(req, { cache: 'no-store' }) : fetch(req),
+              fetch(req, { cache: 'no-store' }),
               timeoutPromise
             ]);
             if (netRes && netRes.ok) {

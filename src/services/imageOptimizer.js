@@ -4,25 +4,63 @@ import jpeg from 'jpeg-js';
 import { decodeImage } from './sheet.js';
 
 /**
- * Optimasi dan kompresi file foto (foto dengan frame maupun foto tanpa frame)
- * Target ukuran: ~350KB - 600KB (dari asalnya 3MB+) dengan kualitas visual tetap prima dan tajam.
- * Mendukung input PNG dan JPEG, mereduksi ke JPEG Quality 88 (sweet spot 300 DPI print & download cepat).
- * 
+ * Baca dimensi JPEG langsung dari header SOF (0ms, tanpa decode piksel ke RAM).
+ */
+function readJpegDimensions(buf) {
+  if (!buf || buf.length < 4 || buf[0] !== 0xFF || buf[1] !== 0xD8) return null;
+  let offset = 2;
+  while (offset + 8 < buf.length) {
+    if (buf[offset] !== 0xFF) { offset++; continue; }
+    while (offset < buf.length && buf[offset] === 0xFF) offset++;
+    if (offset >= buf.length) break;
+    const marker = buf[offset++];
+    if (marker === 0xD9 || marker === 0xDA) break; // EOI / SOS
+    if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+    if (offset + 2 > buf.length) break;
+    const segLen = buf.readUInt16BE(offset);
+    if (segLen < 2 || offset + segLen > buf.length) break;
+    // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+    const isSof = (marker >= 0xC0 && marker <= 0xC3) ||
+      (marker >= 0xC5 && marker <= 0xC7) ||
+      (marker >= 0xC9 && marker <= 0xCB) ||
+      (marker >= 0xCD && marker <= 0xCF);
+    if (isSof && segLen >= 7) {
+      const height = buf.readUInt16BE(offset + 3);
+      const width = buf.readUInt16BE(offset + 5);
+      if (width > 0 && height > 0) return { width, height };
+    }
+    offset += segLen;
+  }
+  return null;
+}
+
+/**
+ * Optimasi dan kompresi file foto (foto dengan frame maupun foto tanpa frame).
+ * - Jika file sudah JPEG HD (<= maxDimension & < 1.6MB), lewati kompresi ulang agar tidak terjadi double-JPEG blur!
+ * - Jika perlu rescale (DSLR 24MP / PNG besar), gunakan bilinear interpolation halus agar detail wajah tetap tajam.
+ *
  * @param {string} absFilePath Path absolut file di disk
- * @param {object} options { quality = 88, maxDimension = 1920 }
+ * @param {object} options { quality = 92, maxDimension = 2400 }
  * @returns {object} { path: string, size: number, wasCompressed: boolean }
  */
 export function optimizePhotoFile(absFilePath, options = {}) {
-  const quality = options.quality || 88;
-  const maxDim = options.maxDimension || 1920;
+  const quality = options.quality || 92;
+  const maxDim = options.maxDimension || 2400;
+  const maxSkipJpegBytes = options.maxSkipJpegBytes || (2200 * 1024);
 
   if (!absFilePath || !fs.existsSync(absFilePath)) return null;
 
   try {
     const stats = fs.statSync(absFilePath);
-    // Jika file sudah kecil (< 500KB) dan sudah berupa JPEG, lewati kompresi ulang
-    if (stats.size < 500 * 1024 && /\.jpe?g$/i.test(absFilePath)) {
-      return { path: absFilePath, size: stats.size, wasCompressed: false };
+    const isJpegExt = /\.jpe?g$/i.test(absFilePath);
+    // Jika file sudah JPEG bersih dari browser/kamera, dimensi <= maxDim, dan ukuran < 2.2MB,
+    // JANGAN di-encode ulang dengan jpeg-js (menghindari kompresi ganda yang membuat wajah buram saat di-zoom!).
+    if (isJpegExt && stats.size < maxSkipJpegBytes) {
+      const headerBuf = fs.readFileSync(absFilePath);
+      const dims = readJpegDimensions(headerBuf);
+      if ((dims && dims.width <= maxDim && dims.height <= maxDim) || (!dims && stats.size < 500 * 1024)) {
+        return { path: absFilePath, size: stats.size, wasCompressed: false };
+      }
     }
 
     const buf = fs.readFileSync(absFilePath);
@@ -38,37 +76,74 @@ export function optimizePhotoFile(absFilePath, options = {}) {
     let targetH = height;
     if (width > maxDim || height > maxDim) {
       const ratio = Math.min(maxDim / width, maxDim / height);
-      targetW = Math.round(width * ratio);
-      targetH = Math.round(height * ratio);
+      targetW = Math.max(1, Math.round(width * ratio));
+      targetH = Math.max(1, Math.round(height * ratio));
     }
 
     let rgbaData;
     if (targetW !== width || targetH !== height) {
+      // Bilinear interpolation (jauh lebih tajam & halus daripada nearest-neighbor!)
       rgbaData = Buffer.alloc(targetW * targetH * 4);
-      for (let y = 0; y < targetH; y++) {
-        const sy = Math.floor((y / targetH) * height);
-        const rowSrc = sy * width * channels;
-        const rowDst = y * targetW * 4;
-        for (let x = 0; x < targetW; x++) {
-          const sx = Math.floor((x / targetW) * width);
-          const srcIdx = rowSrc + sx * channels;
-          const dstIdx = rowDst + x * 4;
+      const xRatio = width / targetW;
+      const yRatio = height / targetH;
+      const maxSrcX = width - 1;
+      const maxSrcY = height - 1;
 
-          const a = channels === 4 ? data[srcIdx + 3] : 255;
-          if (a === 255) {
-            rgbaData[dstIdx] = data[srcIdx];
-            rgbaData[dstIdx + 1] = data[srcIdx + 1];
-            rgbaData[dstIdx + 2] = data[srcIdx + 2];
-          } else if (a === 0) {
-            rgbaData[dstIdx] = 255;
-            rgbaData[dstIdx + 1] = 255;
-            rgbaData[dstIdx + 2] = 255;
+      for (let y = 0; y < targetH; y++) {
+        const fy = (y + 0.5) * yRatio - 0.5;
+        const y0 = fy <= 0 ? 0 : (fy >= maxSrcY ? maxSrcY : Math.floor(fy));
+        const y1 = y0 < maxSrcY ? y0 + 1 : maxSrcY;
+        const wy = fy <= 0 ? 0 : (fy >= maxSrcY ? 0 : (fy - y0));
+        const wy0 = 1 - wy;
+        const row0 = y0 * width * channels;
+        const row1 = y1 * width * channels;
+        const rowDst = y * targetW * 4;
+
+        for (let x = 0; x < targetW; x++) {
+          const fx = (x + 0.5) * xRatio - 0.5;
+          const x0 = fx <= 0 ? 0 : (fx >= maxSrcX ? maxSrcX : Math.floor(fx));
+          const x1 = x0 < maxSrcX ? x0 + 1 : maxSrcX;
+          const wx = fx <= 0 ? 0 : (fx >= maxSrcX ? 0 : (fx - x0));
+          const wx0 = 1 - wx;
+
+          const w00 = wx0 * wy0;
+          const w10 = wx * wy0;
+          const w01 = wx0 * wy;
+          const w11 = wx * wy;
+
+          const i00 = row0 + x0 * channels;
+          const i10 = row0 + x1 * channels;
+          const i01 = row1 + x0 * channels;
+          const i11 = row1 + x1 * channels;
+
+          let r, g, b;
+          if (channels === 4) {
+            const a00 = data[i00 + 3] / 255;
+            const a10 = data[i10 + 3] / 255;
+            const a01 = data[i01 + 3] / 255;
+            const a11 = data[i11 + 3] / 255;
+            r = (data[i00] * a00 + 255 * (1 - a00)) * w00 +
+                (data[i10] * a10 + 255 * (1 - a10)) * w10 +
+                (data[i01] * a01 + 255 * (1 - a01)) * w01 +
+                (data[i11] * a11 + 255 * (1 - a11)) * w11;
+            g = (data[i00 + 1] * a00 + 255 * (1 - a00)) * w00 +
+                (data[i10 + 1] * a10 + 255 * (1 - a10)) * w10 +
+                (data[i01 + 1] * a01 + 255 * (1 - a01)) * w01 +
+                (data[i11 + 1] * a11 + 255 * (1 - a11)) * w11;
+            b = (data[i00 + 2] * a00 + 255 * (1 - a00)) * w00 +
+                (data[i10 + 2] * a10 + 255 * (1 - a10)) * w10 +
+                (data[i01 + 2] * a01 + 255 * (1 - a01)) * w01 +
+                (data[i11 + 2] * a11 + 255 * (1 - a11)) * w11;
           } else {
-            const invA = 255 - a;
-            rgbaData[dstIdx] = Math.round((data[srcIdx] * a + 255 * invA) / 255);
-            rgbaData[dstIdx + 1] = Math.round((data[srcIdx + 1] * a + 255 * invA) / 255);
-            rgbaData[dstIdx + 2] = Math.round((data[srcIdx + 2] * a + 255 * invA) / 255);
+            r = data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11;
+            g = data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11;
+            b = data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11;
           }
+
+          const dstIdx = rowDst + x * 4;
+          rgbaData[dstIdx] = Math.round(r);
+          rgbaData[dstIdx + 1] = Math.round(g);
+          rgbaData[dstIdx + 2] = Math.round(b);
           rgbaData[dstIdx + 3] = 255;
         }
       }

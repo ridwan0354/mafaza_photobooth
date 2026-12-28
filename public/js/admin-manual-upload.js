@@ -328,10 +328,17 @@
     const outCanvas = forExport ? document.createElement('canvas') : canvas;
     if (!outCanvas) return null;
 
-    // Jika dimensi bingkai sangat besar saat export, tetap jaga maksimal 1920px agar file hasil tetap ringan
+    // Jaga dimensi kanvas hasil minimal 2100px sisi panjang agar frame 1536x1024 tetap tajam saat di-zoom, maksimal 2400px
     let outW = tplW;
     let outH = tplH;
-    const presetMax = forExport ? Math.max(1920, getPreset().maxDim) : 1920;
+    const natLong = Math.max(tplW, tplH);
+    const minHdLong = (String(tpl.orientation || '').toLowerCase() === 'strip' || String(tpl.paper_size || '').toLowerCase() === '2x6') ? 1800 : 2100;
+    if (forExport && natLong > 0 && natLong < minHdLong) {
+      const upR = Math.min(2.0, minHdLong / natLong);
+      outW = Math.round(tplW * upR);
+      outH = Math.round(tplH * upR);
+    }
+    const presetMax = forExport ? Math.max(2100, getPreset().maxDim) : 1920;
     if (forExport && (outW > presetMax || outH > presetMax)) {
       const r = Math.min(presetMax / outW, presetMax / outH);
       outW = Math.round(outW * r);
@@ -343,6 +350,8 @@
     const scaleRatioX = outW / tplW;
     const scaleRatioY = outH / tplH;
     const ctx = outCanvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, outW, outH);
 
@@ -763,7 +772,7 @@
         form.append('templateId', tpl.id);
         const framedCanvas = await renderPreviewCanvas(true);
         if (framedCanvas) {
-          const framedBlob = await new Promise((resolve) => framedCanvas.toBlob(resolve, 'image/jpeg', 0.88));
+          const framedBlob = await new Promise((resolve) => framedCanvas.toBlob(resolve, 'image/jpeg', 0.94));
           if (framedBlob) {
             form.append('finalImage', framedBlob, `manual_framed_${Date.now()}.jpg`);
           }
