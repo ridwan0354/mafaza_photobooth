@@ -238,6 +238,14 @@ function runMigrations() {
   // ID nota bersama agar 1 pembeli bisa membeli beberapa produk sekaligus dalam 1 transaksi
   ensureColumn('sales_transactions', 'receipt_id', 'TEXT');
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_sales_tx_receipt ON sales_transactions(receipt_id)'); } catch (e) {}
+  // Katalog produk terpisah per event (NULL = Katalog Umum / Semua Event sebagai fallback)
+  ensureColumn('sales_products', 'event_id', 'TEXT');
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_sales_products_event ON sales_products(tenant_id, event_id)'); } catch (e) {}
+  // Relasi transaksi penjualan ke sesi foto / media asset (untuk Konfirmasi Pembayaran di Menu Foto)
+  ensureColumn('sales_transactions', 'photo_session_id', 'TEXT');
+  ensureColumn('sales_transactions', 'media_asset_id', 'TEXT');
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_sales_tx_session ON sales_transactions(tenant_id, photo_session_id)'); } catch (e) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_sales_tx_asset ON sales_transactions(tenant_id, media_asset_id)'); } catch (e) {}
   // Kode rahasia akses khusus per event (untuk login Admin khusus 1 event & kunci perangkat Kiosk/Mingle)
   ensureColumn('events', 'access_code', 'TEXT');
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_events_access_code ON events(tenant_id, access_code)'); } catch (e) {}

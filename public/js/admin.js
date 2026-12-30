@@ -4994,7 +4994,11 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
 
     // 2. Render Full Gallery Grid (Foto Tab — gunakan thumbnail 360px + lazy loading + skip repaint bila data identik)
     if (galleryGrid) {
-      const nextGallerySig = `${normalizedEventId}|p${pagination.page}|` + cachedRecentPhotos.map(p => `${p.asset_id}|${p.file_path}|${p.print_job_id || ''}|${p.print_copies || ''}|${p.requested_print_copies || 0}|${p.requested_print_paper || ''}|${p.running_order_code || ''}|${p.running_runner_name || ''}|${p.running_bib_number || ''}`).join(';');
+      const nextGallerySig = `${normalizedEventId}|p${pagination.page}|` + cachedRecentPhotos.map(p => {
+        const pay = p.payment_summary;
+        const paySig = pay && pay.paid ? `${pay.totalAmount}:${pay.totalItems}:${(pay.paymentMethods || []).join(',')}:${pay.itemsSummary || ''}` : '';
+        return `${p.asset_id}|${p.file_path}|${p.print_job_id || ''}|${p.print_copies || ''}|${p.requested_print_copies || 0}|${p.requested_print_paper || ''}|${p.running_order_code || ''}|${p.running_runner_name || ''}|${p.running_bib_number || ''}|${paySig}`;
+      }).join(';');
       if (cachedRecentPhotos.length === 0) {
         if (galleryRenderedSignature !== `empty:${normalizedEventId}`) {
           galleryRenderedSignature = `empty:${normalizedEventId}`;
@@ -5014,6 +5018,7 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
           const timeStr = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '-';
           const isPrinted = !!photo.print_job_id;
           const reqOrder = getPhotoRequestedPrintOrder(photo);
+          const pay = photo.payment_summary && photo.payment_summary.paid ? photo.payment_summary : null;
           const runCode = photo.running_order_code || '';
           const runName = photo.running_runner_name || '';
           const runBib = photo.running_bib_number || '';
@@ -5035,12 +5040,27 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
                 <span>${escapeHtml(reqOrder.paperLabel)} · ${reqOrder.copies}×</span>
               </div>`
             : '';
-          const cardHighlightStyle = (!isPrinted && reqOrder)
-            ? 'border: 2px solid #D4A754; background: #FFFDF7;'
-            : 'background: #fff;';
-          const printBtnLabel = (!isPrinted && reqOrder)
-            ? `🖨️ Cetak ${escapeHtml(reqOrder.paperLabel)} (${reqOrder.copies}×)`
-            : '🖨️ Cetak';
+          const paySummaryHtml = pay
+            ? `<div style="background: #ECFDF5; border: 1.5px solid #6EE7B7; border-radius: 10px; padding: 5px 8px; display: flex; flex-direction: column; gap: 2px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap;">
+                  <span style="font-size: 10.5px; font-weight: 900; color: #047857;">✅ Lunas · ${escapeHtml((pay.paymentMethods || []).join('/'))}</span>
+                  <span style="font-size: 11px; font-weight: 900; color: #065F46;">${formatRupiah(pay.totalAmount)}</span>
+                </div>
+                <div style="font-size: 10.5px; font-weight: 700; color: #065F46; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(pay.itemsSummary || '')}">
+                  🧾 ${escapeHtml(pay.itemsSummary || `${pay.totalItems} item`)}
+                </div>
+              </div>`
+            : '';
+          const cardHighlightStyle = pay
+            ? 'border: 2px solid #6EE7B7; background: #FAFFFC;'
+            : ((!isPrinted && reqOrder) ? 'border: 2px solid #D4A754; background: #FFFDF7;' : 'background: #fff;');
+          const payBtnHtml = pay
+            ? `<button type="button" class="btn btn-teal" style="flex: 1; padding: 7px 10px; font-size: 12px; font-weight: 800; white-space: nowrap; justify-content: center;" onclick="openPhotoPaymentModal(${idx})" title="Sudah tercatat lunas — klik untuk lihat rincian atau tambah item">
+                ✅ Lunas
+              </button>`
+            : `<button type="button" class="btn btn-coral" style="flex: 1; padding: 7px 10px; font-size: 12px; font-weight: 800; white-space: nowrap; justify-content: center;" onclick="openPhotoPaymentModal(${idx})" title="Konfirmasi pembayaran sesi foto ini agar masuk Laporan Penjualan">
+                💳 Bayar
+              </button>`;
 
           return `
             <div class="card-pop" style="padding: 12px; ${cardHighlightStyle} border-radius: 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 4px 14px rgba(123, 72, 46, 0.06);">
@@ -5062,14 +5082,13 @@ async function loadRecentPhotos(filterEventId = null, page = null) {
               </div>
 
               ${orderNoticeHtml}
+              ${paySummaryHtml}
 
               <div style="display: flex; gap: 8px; margin-top: auto;">
-                <button class="btn btn-secondary" style="flex: 1; padding: 7px 10px; font-size: 12.5px; font-weight: 700; background: #fff;" onclick="openPhotoPreviewByIndex(${idx})">
+                <button class="btn btn-secondary" style="flex: 1; padding: 7px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #fff; justify-content: center;" onclick="openPhotoPreviewByIndex(${idx})">
                   👁️ Lihat
                 </button>
-                <button class="btn btn-coral" style="flex: 1; padding: 7px 10px; font-size: 12px; font-weight: 700;" onclick="promptQuickPrint(${idx})">
-                  ${printBtnLabel}
-                </button>
+                ${payBtnHtml}
               </div>
               ${photo.session_id ? `
                 <button type="button" class="btn btn-secondary" style="width: 100%; padding: 6px 10px; font-size: 11.5px; font-weight: 800; background: #FFF8E6; border: 1.5px solid #D4A754; color: #7A4B0E; border-radius: 10px;" onclick="openSpecialGalleryModal('${escapeHtml(photo.session_id)}', '${escapeHtml(photo.event_id || '')}')">
@@ -7295,6 +7314,8 @@ async function populateSalesEventSelectors() {
 
   const filterSel = document.getElementById('salesFilterEvent');
   const txSel = document.getElementById('salesTxEventId');
+  const catalogFilterSel = document.getElementById('salesCatalogEventFilter');
+  const prodEventSel = document.getElementById('salesProdEventId');
   if (filterSel) {
     const prev = filterSel.value || (isLockedEventAdmin ? adminScopedEventId : 'all');
     if (isLockedEventAdmin) {
@@ -7328,6 +7349,49 @@ async function populateSalesEventSelectors() {
         salesDefaultEventApplied = true;
       } else if (prevTx && Array.from(txSel.options).some(o => o.value === prevTx)) {
         txSel.value = prevTx;
+      }
+    }
+  }
+  if (catalogFilterSel) {
+    const prevCat = catalogFilterSel.value;
+    if (isLockedEventAdmin) {
+      catalogFilterSel.innerHTML = sourceEvents.length > 0
+        ? sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">🎪 ${escapeHtml(ev.name)}</option>`).join('')
+        : `<option value="${escapeHtml(adminScopedEventId)}">🎪 ${escapeHtml(adminScopedEventName || 'Event Ini')}</option>`;
+      catalogFilterSel.value = adminScopedEventId;
+      catalogFilterSel.disabled = true;
+    } else {
+      catalogFilterSel.innerHTML =
+        '<option value="all">📋 Semua Katalog</option>' +
+        '<option value="global">🌐 Katalog Umum (Semua Event)</option>' +
+        sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">🎪 ${escapeHtml(ev.name)}</option>`).join('');
+      catalogFilterSel.disabled = false;
+      if (prevCat && Array.from(catalogFilterSel.options).some(o => o.value === prevCat)) {
+        catalogFilterSel.value = prevCat;
+      } else {
+        catalogFilterSel.value = 'all';
+      }
+    }
+  }
+  if (prodEventSel) {
+    const prevProdEv = prodEventSel.value;
+    if (isLockedEventAdmin) {
+      prodEventSel.innerHTML = sourceEvents.length > 0
+        ? sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">🎪 Khusus Event: ${escapeHtml(ev.name)}</option>`).join('')
+        : `<option value="${escapeHtml(adminScopedEventId)}">🎪 Khusus Event: ${escapeHtml(adminScopedEventName || 'Event Ini')}</option>`;
+      prodEventSel.value = adminScopedEventId;
+      prodEventSel.disabled = true;
+    } else {
+      prodEventSel.innerHTML =
+        '<option value="">🌐 Berlaku untuk Semua Event (Katalog Umum)</option>' +
+        sourceEvents.map(ev => `<option value="${escapeHtml(ev.id)}">🎪 Khusus Event: ${escapeHtml(ev.name)}</option>`).join('');
+      prodEventSel.disabled = false;
+      if (prevProdEv && Array.from(prodEventSel.options).some(o => o.value === prevProdEv)) {
+        prodEventSel.value = prevProdEv;
+      } else if (catalogFilterSel && catalogFilterSel.value && catalogFilterSel.value !== 'all' && catalogFilterSel.value !== 'global') {
+        prodEventSel.value = catalogFilterSel.value;
+      } else {
+        prodEventSel.value = '';
       }
     }
   }
@@ -7389,27 +7453,117 @@ async function loadSalesDashboard() {
 }
 window.loadSalesDashboard = loadSalesDashboard;
 
+let salesCatalogFilterInitialized = false;
+
 async function loadSalesProducts() {
   try {
     const res = await fetch('/api/sales/products');
     if (!res.ok) return;
     salesProductsCache = await res.json();
+    if (!salesCatalogFilterInitialized && adminIsMaster) {
+      salesCatalogFilterInitialized = true;
+      const catSel = document.getElementById('salesCatalogEventFilter');
+      const prodEvSel = document.getElementById('salesProdEventId');
+      const hasActiveEventCatalog = activeKioskEventId && salesProductsCache.some(p => p.event_id === activeKioskEventId);
+      if (catSel && hasActiveEventCatalog && Array.from(catSel.options).some(o => o.value === activeKioskEventId)) {
+        catSel.value = activeKioskEventId;
+        if (prodEvSel) prodEvSel.value = activeKioskEventId;
+      }
+    }
     renderSalesProducts();
   } catch (e) {
     console.error('Failed to load sales products:', e);
   }
 }
 
+function resolveCatalogProductsForEvent(eventId) {
+  const cleanEv = String(eventId || '').trim();
+  const globals = salesProductsCache.filter(p => !p.event_id);
+  if (!cleanEv) {
+    return {
+      products: globals.length > 0 ? globals : salesProductsCache,
+      scope: 'global',
+      label: 'Katalog Umum (Semua Event)'
+    };
+  }
+  const eventProducts = salesProductsCache.filter(p => p.event_id === cleanEv);
+  const evObj = (eventsList || []).find(ev => ev.id === cleanEv);
+  const evName = evObj ? evObj.name : (eventProducts[0]?.event_name || 'Event Terpilih');
+  if (eventProducts.length > 0) {
+    return { products: eventProducts, scope: 'event', label: `Katalog Khusus: ${evName}` };
+  }
+  return {
+    products: globals.length > 0 ? globals : salesProductsCache,
+    scope: 'global_fallback',
+    label: `Katalog Umum (${evName} belum punya katalog khusus)`
+  };
+}
+
+function onSalesTxEventChange() {
+  renderSalesProducts();
+}
+window.onSalesTxEventChange = onSalesTxEventChange;
+
+function onSalesCatalogEventFilterChange() {
+  const catFilter = document.getElementById('salesCatalogEventFilter')?.value || 'all';
+  const prodEvSel = document.getElementById('salesProdEventId');
+  const editId = document.getElementById('salesProdEditId')?.value || '';
+  if (prodEvSel && !editId && !prodEvSel.disabled) {
+    if (catFilter === 'all' || catFilter === 'global') {
+      prodEvSel.value = '';
+    } else if (Array.from(prodEvSel.options).some(o => o.value === catFilter)) {
+      prodEvSel.value = catFilter;
+    }
+  }
+  renderSalesProducts();
+}
+window.onSalesCatalogEventFilterChange = onSalesCatalogEventFilterChange;
+
+async function copyGlobalCatalogToSelectedEvent() {
+  const catFilter = document.getElementById('salesCatalogEventFilter')?.value || '';
+  if (!catFilter || catFilter === 'all' || catFilter === 'global') {
+    salesNotify('Pilih event spesifik terlebih dahulu pada dropdown Lihat Katalog.', 'error');
+    return;
+  }
+  try {
+    const res = await fetch('/api/sales/products/copy-global', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventId: catFilter })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Gagal menyalin katalog umum');
+    await loadSalesProducts();
+    if (data.copiedCount > 0) {
+      salesNotify(`${data.copiedCount} produk dari Katalog Umum berhasil disalin ke event ini! Silakan klik ✏️ untuk sesuaikan harganya.`);
+    } else {
+      salesNotify('Semua produk dari Katalog Umum sudah ada di katalog event ini.', 'info');
+    }
+  } catch (err) {
+    salesNotify(err.message, 'error');
+  }
+}
+window.copyGlobalCatalogToSelectedEvent = copyGlobalCatalogToSelectedEvent;
+
 function renderSalesProducts() {
   const chipsEl = document.getElementById('salesQuickProductChips');
+  const chipsHintEl = document.getElementById('salesQuickCatalogHint');
   const listEl = document.getElementById('salesProductsList');
   const badgeEl = document.getElementById('salesCatalogCountBadge');
+  const copyBtnEl = document.getElementById('btnCopyGlobalCatalogToEvent');
   const selectedId = document.getElementById('salesTxProductId')?.value || '';
+  const txEventId = document.getElementById('salesTxEventId')?.value || '';
+  const catalogFilter = document.getElementById('salesCatalogEventFilter')?.value || 'all';
 
-  if (badgeEl) badgeEl.textContent = `${salesProductsCache.length} Produk`;
-
+  // 1. Kiri (Catat Penjualan): Tampilkan chip sesuai event yang dipilih
+  const txCatalog = resolveCatalogProductsForEvent(txEventId);
+  if (chipsHintEl) {
+    chipsHintEl.textContent = txCatalog.scope === 'event'
+      ? `🎪 ${txCatalog.label}`
+      : `🌐 ${txCatalog.label}`;
+  }
   if (chipsEl) {
-    const chipsHtml = salesProductsCache.map(p => {
+    const chipsHtml = txCatalog.products.map(p => {
       const active = selectedId === p.id;
       const border = active ? '2px solid var(--coral)' : '1.5px solid var(--border-soft)';
       const bg = active ? 'rgba(230,120,107,0.12)' : '#fff';
@@ -7422,25 +7576,57 @@ function renderSalesProducts() {
     chipsEl.innerHTML = chipsHtml + customBtn;
   }
 
+  // 2. Kanan (Katalog Produk): Filter sesuai dropdown event katalog
+  let filteredProducts = salesProductsCache;
+  if (catalogFilter === 'global') {
+    filteredProducts = salesProductsCache.filter(p => !p.event_id);
+  } else if (catalogFilter && catalogFilter !== 'all') {
+    filteredProducts = salesProductsCache.filter(p => p.event_id === catalogFilter);
+  }
+
+  const hasGlobalProducts = salesProductsCache.some(p => !p.event_id);
+  const isSpecificEventFilter = Boolean(catalogFilter && catalogFilter !== 'all' && catalogFilter !== 'global');
+  if (copyBtnEl) {
+    copyBtnEl.style.display = (isSpecificEventFilter && hasGlobalProducts) ? 'inline-flex' : 'none';
+  }
+  if (badgeEl) badgeEl.textContent = `${filteredProducts.length} Produk`;
+
   if (listEl) {
-    if (salesProductsCache.length === 0) {
-      listEl.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 24px; font-size: 13px;">Belum ada produk di katalog. Tambahkan produk pertama di form di atas!</div>';
+    if (filteredProducts.length === 0) {
+      if (isSpecificEventFilter) {
+        const evObj = (eventsList || []).find(ev => ev.id === catalogFilter);
+        const evName = evObj ? evObj.name : 'event ini';
+        listEl.innerHTML = `
+          <div style="text-align: center; color: var(--text-muted); padding: 18px 14px; font-size: 12.5px; background: #FFFDF8; border: 1.5px dashed #D4A754; border-radius: 12px; line-height: 1.5;">
+            <div style="font-weight: 800; color: #7A4B0E; margin-bottom: 4px;">Belum ada katalog harga khusus untuk "${escapeHtml(evName)}"</div>
+            <div style="margin-bottom: 10px;">Saat ini event ini otomatis memakai <strong>Katalog Umum</strong>. Tambah produk di form atas atau salin Katalog Umum lalu edit harganya:</div>
+            ${hasGlobalProducts ? `<button type="button" class="btn btn-coral" onclick="copyGlobalCatalogToSelectedEvent()" style="padding: 8px 14px; font-size: 12px; font-weight: 800;">📋 Salin Katalog Umum ke Event Ini</button>` : ''}
+          </div>
+        `;
+      } else {
+        listEl.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 24px; font-size: 13px;">Belum ada produk di katalog. Tambahkan produk pertama di form di atas!</div>';
+      }
       return;
     }
-    listEl.innerHTML = salesProductsCache.map(p => `
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; background: #fff; border: 1.5px solid var(--border-soft); border-radius: 12px;">
-        <div style="min-width: 0; flex: 1;">
-          <div style="font-size: 13.5px; font-weight: 800; color: var(--charcoal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(p.name)}</div>
-          <div style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">
-            ${escapeHtml(p.category)} • <strong>${formatRupiah(p.price)}</strong> / ${escapeHtml(p.unit)}
+    listEl.innerHTML = filteredProducts.map(p => {
+      const evPill = p.event_id
+        ? `<span style="display: inline-block; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 99px; background: #FFF4D6; color: #7A4B0E; border: 1px solid #E5B95C; margin-left: 6px; vertical-align: middle;">🎪 ${escapeHtml(p.event_name || 'Event')}</span>`
+        : `<span style="display: inline-block; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 99px; background: rgba(95,143,138,0.12); color: var(--dusty-teal); border: 1px solid rgba(95,143,138,0.25); margin-left: 6px; vertical-align: middle;">🌐 Umum</span>`;
+      return `
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; background: #fff; border: 1.5px solid var(--border-soft); border-radius: 12px;">
+          <div style="min-width: 0; flex: 1;">
+            <div style="font-size: 13.5px; font-weight: 800; color: var(--charcoal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(p.name)}${evPill}</div>
+            <div style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">
+              ${escapeHtml(p.category)} • <strong>${formatRupiah(p.price)}</strong> / ${escapeHtml(p.unit)}
+            </div>
+          </div>
+          <div style="display: flex; gap: 6px; flex-shrink: 0;">
+            <button type="button" class="btn btn-secondary" style="padding: 6px 10px; font-size: 11.5px; background: var(--cream-bg);" onclick="editSalesProduct('${escapeHtml(p.id)}')" title="Edit Produk">✏️</button>
+            <button type="button" class="btn btn-secondary" style="padding: 6px 10px; font-size: 11.5px; background: #fff; color: #B3402F; border-color: rgba(179,64,47,0.3);" onclick="deleteSalesProduct('${escapeHtml(p.id)}')" title="Hapus Produk">🗑️</button>
           </div>
         </div>
-        <div style="display: flex; gap: 6px; flex-shrink: 0;">
-          <button type="button" class="btn btn-secondary" style="padding: 6px 10px; font-size: 11.5px; background: var(--cream-bg);" onclick="editSalesProduct('${escapeHtml(p.id)}')" title="Edit Produk">✏️</button>
-          <button type="button" class="btn btn-secondary" style="padding: 6px 10px; font-size: 11.5px; background: #fff; color: #B3402F; border-color: rgba(179,64,47,0.3);" onclick="deleteSalesProduct('${escapeHtml(p.id)}')" title="Hapus Produk">🗑️</button>
-        </div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
   }
 }
 
@@ -7648,8 +7834,10 @@ async function submitSalesProduct(e) {
     openSalesPinModal('edit_product', editId);
     return;
   }
+  const prodEventVal = document.getElementById('salesProdEventId')?.value || '';
   const payload = {
     ...(editId ? { pin: salesProductEditPin } : {}),
+    eventId: prodEventVal || null,
     name: document.getElementById('salesProdName')?.value.trim(),
     category: document.getElementById('salesProdCategory')?.value.trim() || 'Umum',
     price: parseInt(document.getElementById('salesProdPrice')?.value || '0', 10),
@@ -7688,6 +7876,10 @@ function applyVerifiedEditSalesProduct(prod, pin) {
   document.getElementById('salesProdCategory').value = prod.category || 'Umum';
   document.getElementById('salesProdPrice').value = prod.price;
   document.getElementById('salesProdUnit').value = prod.unit || 'pcs';
+  const prodEvSel = document.getElementById('salesProdEventId');
+  if (prodEvSel && !prodEvSel.disabled) {
+    prodEvSel.value = prod.event_id || '';
+  }
   const btn = document.getElementById('salesProdSubmitBtn');
   const cancelBtn = document.getElementById('salesProdCancelBtn');
   if (btn) btn.textContent = '💾 Simpan';
@@ -7701,12 +7893,491 @@ function resetSalesProductForm() {
   document.getElementById('salesProdName').value = '';
   document.getElementById('salesProdPrice').value = '';
   document.getElementById('salesProdUnit').value = 'pcs';
+  const catFilter = document.getElementById('salesCatalogEventFilter')?.value || 'all';
+  const prodEvSel = document.getElementById('salesProdEventId');
+  if (prodEvSel && !prodEvSel.disabled) {
+    prodEvSel.value = (catFilter && catFilter !== 'all' && catFilter !== 'global') ? catFilter : '';
+  }
   const btn = document.getElementById('salesProdSubmitBtn');
   const cancelBtn = document.getElementById('salesProdCancelBtn');
   if (btn) btn.textContent = '+ Tambah Produk';
   if (cancelBtn) cancelBtn.style.display = 'none';
 }
 window.resetSalesProductForm = resetSalesProductForm;
+
+// =========================================================================
+// KONFIRMASI PEMBAYARAN SESI FOTO (MENU FOTO -> MASUK LAPORAN PENJUALAN)
+// =========================================================================
+let photoPayModalState = {
+  photoIndex: -1,
+  photo: null,
+  catalogProducts: [],
+  catalogScope: 'global',
+  quantities: {},
+  customItems: [],
+  paymentMethod: 'Tunai',
+  submitting: false,
+  autoPrefilledNote: ''
+};
+
+function findMatchingPaperCatalogProduct(products, paperLabel) {
+  if (!Array.isArray(products) || products.length === 0 || !paperLabel) return null;
+  const normalized = String(paperLabel).trim().toLowerCase();
+  const re = new RegExp(`\\b${normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+  const matches = products.filter(p => re.test(String(p.name || '')));
+  if (matches.length === 0) return null;
+  // Prioritaskan produk cetak standar (tanpa kata frame / paket / +) lalu nama terpendek
+  const plainMatches = matches.filter(p => !/(frame|paket|\+|magnet)/i.test(String(p.name || '')));
+  const pool = plainMatches.length > 0 ? plainMatches : matches;
+  pool.sort((a, b) => String(a.name || '').length - String(b.name || '').length);
+  return pool[0] || null;
+}
+
+async function openPhotoPaymentModal(idx) {
+  const photo = cachedRecentPhotos[idx];
+  if (!photo) {
+    salesNotify('Data foto tidak ditemukan. Coba segarkan galeri.', 'error');
+    return;
+  }
+
+  const modal = document.getElementById('photoPaymentConfirmModal');
+  if (!modal) return;
+
+  photoPayModalState = {
+    photoIndex: idx,
+    photo,
+    catalogProducts: [],
+    catalogScope: 'global',
+    quantities: {},
+    customItems: [],
+    paymentMethod: 'Tunai',
+    submitting: false,
+    autoPrefilledNote: ''
+  };
+
+  // Isi header modal
+  const thumbEl = document.getElementById('photoPayThumb');
+  const eventBadgeEl = document.getElementById('photoPayEventBadge');
+  const printBadgeEl = document.getElementById('photoPayPrintBadge');
+  const timeEl = document.getElementById('photoPayTimeLabel');
+  const runEl = document.getElementById('photoPayRunBadge');
+  const notesEl = document.getElementById('photoPayNotes');
+  const customWrap = document.getElementById('photoPayCustomWrap');
+  const catalogListEl = document.getElementById('photoPayCatalogList');
+  const autoNoteEl = document.getElementById('photoPayAutoPrefillNote');
+
+  if (thumbEl) thumbEl.src = getAdminPhotoThumbUrl(photo.file_path || '', photo.thumb_url);
+  if (eventBadgeEl) eventBadgeEl.textContent = `🎪 ${photo.event_name || 'Event'}`;
+  if (timeEl) timeEl.textContent = photo.created_at ? formatAdminDateTime(photo.created_at, photo.event_timezone || photo.event_id) : '';
+
+  const isPrinted = !!photo.print_job_id;
+  const reqOrder = getPhotoRequestedPrintOrder(photo);
+  if (printBadgeEl) {
+    if (isPrinted) {
+      printBadgeEl.textContent = `🟢 Dicetak (${photo.print_copies || 1}×)`;
+      printBadgeEl.style.background = 'rgba(39, 174, 96, 0.14)';
+      printBadgeEl.style.color = '#1E8449';
+    } else if (reqOrder) {
+      printBadgeEl.textContent = `📝 Pesanan ${reqOrder.paperLabel} · ${reqOrder.copies}×`;
+      printBadgeEl.style.background = '#FFF4D6';
+      printBadgeEl.style.color = '#7A4B0E';
+    } else {
+      printBadgeEl.textContent = '⚪ Belum Cetak';
+      printBadgeEl.style.background = 'rgba(120, 120, 120, 0.12)';
+      printBadgeEl.style.color = 'var(--text-muted)';
+    }
+  }
+
+  if (runEl) {
+    if (photo.running_order_code || photo.running_runner_name) {
+      const parts = [photo.running_order_code, photo.running_runner_name, photo.running_bib_number ? `BIB ${photo.running_bib_number}` : ''].filter(Boolean);
+      runEl.textContent = `🏃 ${parts.join(' • ')}`;
+      runEl.style.display = 'block';
+    } else {
+      runEl.style.display = 'none';
+      runEl.textContent = '';
+    }
+  }
+
+  if (notesEl) {
+    const defaultNote = [photo.running_order_code, photo.running_runner_name].filter(Boolean).join(' • ');
+    notesEl.value = defaultNote;
+  }
+  if (customWrap) customWrap.style.display = 'none';
+  if (autoNoteEl) autoNoteEl.style.display = 'none';
+
+  // Tampilkan riwayat pembayaran sesi ini jika sudah ada
+  const historyBox = document.getElementById('photoPayHistoryBox');
+  const historyList = document.getElementById('photoPayHistoryList');
+  const existingPay = photo.payment_summary && photo.payment_summary.paid ? photo.payment_summary : null;
+  if (historyBox && historyList) {
+    if (existingPay) {
+      historyBox.style.display = 'block';
+      const rowsHtml = (existingPay.transactions || []).map(tx => `
+        <div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+          <span>• <strong>${escapeHtml(tx.product_name)}</strong> (${tx.quantity}×) — ${escapeHtml(tx.payment_method || 'Tunai')}</span>
+          <strong>${formatRupiah(tx.total_amount)}</strong>
+        </div>
+      `).join('');
+      historyList.innerHTML = rowsHtml + `
+        <div style="border-top: 1px dashed #6EE7B7; margin-top: 4px; padding-top: 4px; display: flex; justify-content: space-between; font-weight: 900;">
+          <span>Total Sudah Dibayar (${existingPay.totalItems} item)</span>
+          <span>${formatRupiah(existingPay.totalAmount)}</span>
+        </div>
+      `;
+    } else {
+      historyBox.style.display = 'none';
+      historyList.innerHTML = '';
+    }
+  }
+
+  selectPhotoPayMethod('Tunai');
+  if (catalogListEl) {
+    catalogListEl.innerHTML = '<div style="text-align: center; padding: 18px; color: var(--text-muted); font-size: 13px;">Memuat katalog event...</div>';
+  }
+  renderPhotoPayCustomAddedList();
+  renderPhotoPayFooter();
+  modal.style.display = 'flex';
+
+  try {
+    const qs = new URLSearchParams({ forCheckout: '1' });
+    if (photo.event_id) qs.set('eventId', photo.event_id);
+    const res = await fetch(`/api/sales/products?${qs.toString()}`);
+    if (!res.ok) throw new Error('Gagal memuat katalog event.');
+    const products = await res.json();
+    photoPayModalState.catalogProducts = Array.isArray(products) ? products : [];
+    const hasEventOwn = photoPayModalState.catalogProducts.some(p => p.catalog_scope === 'event' || (photo.event_id && p.event_id === photo.event_id));
+    photoPayModalState.catalogScope = hasEventOwn ? 'event' : 'global_fallback';
+
+    const catBadgeEl = document.getElementById('photoPayCatalogBadge');
+    if (catBadgeEl) {
+      catBadgeEl.textContent = hasEventOwn
+        ? `Katalog Khusus: ${photo.event_name || 'Event'}`
+        : `Katalog Umum (fallback)`;
+    }
+
+    // Auto-prefill cerdas jika sesi belum dibayar sama sekali
+    if (!existingPay && photoPayModalState.catalogProducts.length > 0) {
+      const prefilledNames = [];
+      const paperHint = (reqOrder && reqOrder.paperLabel)
+        || (isPrinted ? (String(photo.template_paper_size || '4R').toUpperCase()) : '');
+      const copiesHint = (reqOrder && reqOrder.copies)
+        || (isPrinted ? Math.max(1, parseInt(photo.print_copies, 10) || 1) : 0);
+
+      if (paperHint && copiesHint > 0) {
+        const matchedProd = findMatchingPaperCatalogProduct(photoPayModalState.catalogProducts, paperHint);
+        if (matchedProd) {
+          photoPayModalState.quantities[matchedProd.id] = copiesHint;
+          prefilledNames.push(`${copiesHint}× ${matchedProd.name}`);
+        }
+      }
+      if ((Number(photo.running_qty_magnet) || 0) > 0) {
+        const magnetProd = photoPayModalState.catalogProducts.find(p => /magnet/i.test(String(p.name || '')));
+        if (magnetProd) {
+          photoPayModalState.quantities[magnetProd.id] = Number(photo.running_qty_magnet);
+          prefilledNames.push(`${photo.running_qty_magnet}× ${magnetProd.name}`);
+        }
+      }
+      if (prefilledNames.length > 0) {
+        photoPayModalState.autoPrefilledNote = `✨ Otomatis dipilih sesuai cetakan sesi ini (${prefilledNames.join(', ')}) — bebas disesuaikan.`;
+      }
+    }
+
+    renderPhotoPayCatalog();
+    renderPhotoPayFooter();
+  } catch (err) {
+    if (catalogListEl) {
+      catalogListEl.innerHTML = `<div style="text-align: center; padding: 16px; color: #B3402F; font-size: 13px; font-weight: 700;">${escapeHtml(err.message)}</div>`;
+    }
+  }
+}
+window.openPhotoPaymentModal = openPhotoPaymentModal;
+
+function closePhotoPaymentModal() {
+  const modal = document.getElementById('photoPaymentConfirmModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closePhotoPaymentModal = closePhotoPaymentModal;
+
+function renderPhotoPayCatalog() {
+  const listEl = document.getElementById('photoPayCatalogList');
+  const autoNoteEl = document.getElementById('photoPayAutoPrefillNote');
+  if (autoNoteEl) {
+    if (photoPayModalState.autoPrefilledNote) {
+      autoNoteEl.textContent = photoPayModalState.autoPrefilledNote;
+      autoNoteEl.style.display = 'block';
+    } else {
+      autoNoteEl.style.display = 'none';
+    }
+  }
+  if (!listEl) return;
+
+  const products = photoPayModalState.catalogProducts || [];
+  if (products.length === 0) {
+    listEl.innerHTML = `
+      <div style="text-align: center; padding: 18px; background: var(--cream-bg); border-radius: 12px; border: 1.5px dashed var(--border-soft); font-size: 12.5px; color: var(--text-muted);">
+        Belum ada produk pada katalog event ini. Klik <strong>"🏷️ Atur Katalog Event"</strong> atau tambahkan item custom di bawah.
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = products.map(p => {
+    const qty = Math.max(0, parseInt(photoPayModalState.quantities[p.id], 10) || 0);
+    const subtotal = qty * (Number(p.price) || 0);
+    const activeCls = qty > 0 ? ' active' : '';
+    return `
+      <div class="photo-pay-item-row${activeCls}">
+        <div style="min-width: 0; flex: 1; cursor: pointer;" onclick="adjustPhotoPayItemQty('${escapeHtml(p.id)}', 1)">
+          <div style="font-size: 13.5px; font-weight: 800; color: var(--charcoal);">${escapeHtml(p.name)}</div>
+          <div style="font-size: 11.5px; color: var(--text-muted); font-weight: 700;">
+            ${escapeHtml(p.category || 'Umum')} • <span style="color: var(--coral); font-weight: 800;">${formatRupiah(p.price)}</span> / ${escapeHtml(p.unit || 'pcs')}
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px; flex-shrink: 0;">
+          <div style="min-width: 76px; text-align: right; font-size: 13px; font-weight: 900; color: ${qty > 0 ? 'var(--coral)' : 'var(--text-muted)'};">
+            ${qty > 0 ? formatRupiah(subtotal) : 'Rp 0'}
+          </div>
+          <div class="photo-pay-stepper">
+            <button type="button" onclick="adjustPhotoPayItemQty('${escapeHtml(p.id)}', -1)" aria-label="Kurangi">−</button>
+            <span class="qty-val">${qty}</span>
+            <button type="button" class="plus-btn" onclick="adjustPhotoPayItemQty('${escapeHtml(p.id)}', 1)" aria-label="Tambah">+</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function adjustPhotoPayItemQty(productId, delta) {
+  const cur = Math.max(0, parseInt(photoPayModalState.quantities[productId], 10) || 0);
+  const next = Math.max(0, Math.min(999, cur + delta));
+  if (next === 0) {
+    delete photoPayModalState.quantities[productId];
+  } else {
+    photoPayModalState.quantities[productId] = next;
+  }
+  renderPhotoPayCatalog();
+  renderPhotoPayFooter();
+}
+window.adjustPhotoPayItemQty = adjustPhotoPayItemQty;
+
+function togglePhotoPayCustomForm() {
+  const wrap = document.getElementById('photoPayCustomWrap');
+  if (!wrap) return;
+  const open = wrap.style.display === 'none' || !wrap.style.display;
+  wrap.style.display = open ? 'block' : 'none';
+  if (open) {
+    setTimeout(() => document.getElementById('photoPayCustomName')?.focus(), 40);
+  }
+}
+window.togglePhotoPayCustomForm = togglePhotoPayCustomForm;
+
+function addCustomPhotoPayItem() {
+  const nameEl = document.getElementById('photoPayCustomName');
+  const priceEl = document.getElementById('photoPayCustomPrice');
+  const qtyEl = document.getElementById('photoPayCustomQty');
+  const saveEl = document.getElementById('photoPayCustomSaveCatalog');
+
+  const productName = (nameEl?.value || '').trim();
+  const unitPrice = parseInt(priceEl?.value || '', 10);
+  const quantity = Math.max(1, parseInt(qtyEl?.value || '1', 10) || 1);
+  const saveToCatalog = Boolean(saveEl?.checked);
+
+  if (!productName) {
+    salesNotify('Ketik nama item custom terlebih dahulu.', 'error');
+    nameEl?.focus();
+    return;
+  }
+  if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+    salesNotify('Masukkan harga item yang valid.', 'error');
+    priceEl?.focus();
+    return;
+  }
+
+  photoPayModalState.customItems.push({
+    productName,
+    category: 'Tambahan',
+    unit: 'pcs',
+    unitPrice,
+    quantity,
+    saveToCatalog
+  });
+
+  if (nameEl) nameEl.value = '';
+  if (priceEl) priceEl.value = '';
+  if (qtyEl) qtyEl.value = '1';
+  if (saveEl) saveEl.checked = false;
+
+  renderPhotoPayCustomAddedList();
+  renderPhotoPayFooter();
+}
+window.addCustomPhotoPayItem = addCustomPhotoPayItem;
+
+function removeCustomPhotoPayItem(idx) {
+  photoPayModalState.customItems.splice(idx, 1);
+  renderPhotoPayCustomAddedList();
+  renderPhotoPayFooter();
+}
+window.removeCustomPhotoPayItem = removeCustomPhotoPayItem;
+
+function renderPhotoPayCustomAddedList() {
+  const el = document.getElementById('photoPayCustomAddedList');
+  if (!el) return;
+  const items = photoPayModalState.customItems || [];
+  if (items.length === 0) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  el.style.display = 'flex';
+  el.innerHTML = items.map((it, idx) => `
+    <div class="photo-pay-item-row active" style="padding: 8px 12px;">
+      <div style="min-width: 0; flex: 1;">
+        <div style="font-size: 13px; font-weight: 800; color: var(--charcoal);">✨ ${escapeHtml(it.productName)} ${it.saveToCatalog ? '<span style="font-size:10px;color:var(--dusty-teal);">(simpan ke katalog)</span>' : ''}</div>
+        <div style="font-size: 11px; color: var(--text-muted); font-weight: 700;">${it.quantity}× ${formatRupiah(it.unitPrice)}</div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <strong style="font-size: 13px; color: var(--coral);">${formatRupiah(it.quantity * it.unitPrice)}</strong>
+        <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px; color: #B3402F; background: #fff;" onclick="removeCustomPhotoPayItem(${idx})">✕</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function selectPhotoPayMethod(method) {
+  photoPayModalState.paymentMethod = method || 'Tunai';
+  document.querySelectorAll('#photoPayMethodGrid .photo-pay-method-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.method === photoPayModalState.paymentMethod);
+  });
+  renderPhotoPayFooter();
+}
+window.selectPhotoPayMethod = selectPhotoPayMethod;
+
+function collectPhotoPaySelectedItems() {
+  const items = [];
+  for (const prod of (photoPayModalState.catalogProducts || [])) {
+    const qty = Math.max(0, parseInt(photoPayModalState.quantities[prod.id], 10) || 0);
+    if (qty > 0) {
+      items.push({
+        productId: prod.id,
+        productName: prod.name,
+        category: prod.category || 'Umum',
+        unit: prod.unit || 'pcs',
+        unitPrice: Number(prod.price) || 0,
+        quantity: qty
+      });
+    }
+  }
+  for (const c of (photoPayModalState.customItems || [])) {
+    items.push({ ...c });
+  }
+  return items;
+}
+
+function renderPhotoPayFooter() {
+  const summaryEl = document.getElementById('photoPaySelectedSummary');
+  const totalEl = document.getElementById('photoPayTotalAmount');
+  const submitBtn = document.getElementById('btnSubmitPhotoPayment');
+  const items = collectPhotoPaySelectedItems();
+  const totalAmount = items.reduce((sum, it) => sum + (it.quantity * it.unitPrice), 0);
+
+  if (totalEl) totalEl.textContent = formatRupiah(totalAmount);
+  if (summaryEl) {
+    if (items.length === 0) {
+      summaryEl.textContent = `Pilih minimal 1 item • Metode: ${photoPayModalState.paymentMethod}`;
+    } else {
+      const desc = items.map(it => `${it.quantity}× ${it.productName}`).join(', ');
+      summaryEl.textContent = `${desc} • ${photoPayModalState.paymentMethod}`;
+    }
+  }
+  if (submitBtn) {
+    submitBtn.disabled = photoPayModalState.submitting || items.length === 0;
+    submitBtn.style.opacity = submitBtn.disabled ? '0.6' : '1';
+  }
+}
+
+async function submitPhotoPaymentConfirm() {
+  if (photoPayModalState.submitting) return;
+  const photo = photoPayModalState.photo;
+  if (!photo) return;
+  const items = collectPhotoPaySelectedItems();
+  if (items.length === 0) {
+    salesNotify('Pilih minimal 1 item cetakan atau aksesoris terlebih dahulu.', 'error');
+    return;
+  }
+
+  photoPayModalState.submitting = true;
+  const submitBtn = document.getElementById('btnSubmitPhotoPayment');
+  const prevLabel = submitBtn ? submitBtn.textContent : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = '⏳ Menyimpan...';
+  }
+
+  const notesVal = (document.getElementById('photoPayNotes')?.value || '').trim();
+  const payload = {
+    eventId: photo.event_id || null,
+    photoSessionId: photo.session_id || null,
+    mediaAssetId: photo.asset_id || null,
+    paymentMethod: photoPayModalState.paymentMethod || 'Tunai',
+    customerName: photo.running_runner_name || '',
+    notes: notesVal,
+    items
+  };
+
+  try {
+    const res = await fetch('/api/sales/transactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Gagal mencatat pembayaran.');
+
+    closePhotoPaymentModal();
+    galleryRenderedSignature = '';
+    await loadRecentPhotos(false);
+    if (items.some(it => it.saveToCatalog) && typeof loadSalesProducts === 'function') {
+      loadSalesProducts().catch(() => {});
+    }
+    if (salesLastReport && typeof loadSalesReport === 'function') {
+      loadSalesReport().catch(() => {});
+    }
+
+    const totalFmt = formatRupiah(data.totalAmount || items.reduce((s, it) => s + it.quantity * it.unitPrice, 0));
+    salesNotify(`✅ Pembayaran ${totalFmt} (${payload.paymentMethod}) dikonfirmasi & masuk Laporan Penjualan!`);
+  } catch (err) {
+    salesNotify(err.message, 'error');
+  } finally {
+    photoPayModalState.submitting = false;
+    if (submitBtn) {
+      submitBtn.textContent = prevLabel || '✅ Konfirmasi Bayar';
+      renderPhotoPayFooter();
+    }
+  }
+}
+window.submitPhotoPaymentConfirm = submitPhotoPaymentConfirm;
+
+async function openEventCatalogFromPhotoPayment() {
+  const targetEventId = photoPayModalState.photo?.event_id || '';
+  closePhotoPaymentModal();
+  const navBtn = document.getElementById('navBtnSales');
+  switchTab('sales', navBtn);
+  await populateSalesEventSelectors();
+  const catSel = document.getElementById('salesCatalogEventFilter');
+  const prodEvSel = document.getElementById('salesProdEventId');
+  if (targetEventId && catSel && Array.from(catSel.options).some(o => o.value === targetEventId)) {
+    catSel.value = targetEventId;
+    if (prodEvSel && !prodEvSel.disabled) prodEvSel.value = targetEventId;
+    salesCatalogFilterInitialized = true;
+  }
+  await loadSalesProducts();
+  setTimeout(() => {
+    document.getElementById('salesCatalogCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 150);
+}
+window.openEventCatalogFromPhotoPayment = openEventCatalogFromPhotoPayment;
 
 async function deleteSalesProduct(productId) {
   const prod = salesProductsCache.find(p => p.id === productId);

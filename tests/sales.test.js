@@ -374,3 +374,199 @@ test('Sales Catalog, Ad-hoc Products, Daily Reports, CSV Export, and Tenant Isol
     srv.close();
   }
 });
+
+test('Per-Event Sales Catalog & Photo Session Payment Confirmation flow into Sales Report & Gallery', async () => {
+  const root = process.cwd();
+  const adminHtml = fs.readFileSync(path.join(root, 'public/admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
+
+  assert.match(adminHtml, /id="salesCatalogEventFilter"/);
+  assert.match(adminHtml, /id="salesProdEventId"/);
+  assert.match(adminHtml, /id="photoPaymentConfirmModal"/);
+  assert.match(adminHtml, /id="photoPayCatalogList"/);
+  assert.match(adminHtml, /id="btnSubmitPhotoPayment"/);
+  assert.match(adminJs, /function openPhotoPaymentModal\(/);
+  assert.match(adminJs, /function submitPhotoPaymentConfirm\(/);
+  assert.match(adminJs, /function copyGlobalCatalogToSelectedEvent\(/);
+  assert.match(adminJs, /onclick="openPhotoPaymentModal\(\$\{idx\}\)"/);
+
+  const app = express();
+  app.use((req, res, next) => { req.cookies = {}; next(); });
+  app.use(express.json());
+  app.use('/api', apiRouter);
+  const srv = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+
+  const suffix = Date.now();
+  const tenantId = `tenant_evcat_${suffix}`;
+  const evA = `ev_cat_a_${suffix}`;
+  const evB = `ev_cat_b_${suffix}`;
+  const evFallback = `ev_cat_fb_${suffix}`;
+  const sessionId = `sess_pay_${suffix}`;
+  const assetId = `asset_pay_${suffix}`;
+
+  try {
+    db.prepare('INSERT INTO tenants (id, name, slug, status) VALUES (?, ?, ?, ?)')
+      .run(tenantId, 'Studio Event Catalog', `studio-evcat-${suffix}`, 'active');
+    db.prepare("INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone) VALUES (?, ?, ?, '2026-12-30T00:00:00Z', '2026-12-31T23:59:59Z', 'active', 'Asia/Makassar')")
+      .run(evA, tenantId, 'GlowPark Fest');
+    db.prepare("INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone) VALUES (?, ?, ?, '2026-12-30T00:00:00Z', '2026-12-31T23:59:59Z', 'active', 'Asia/Makassar')")
+      .run(evB, tenantId, 'Lombok Run 10K');
+    db.prepare("INSERT INTO events (id, tenant_id, name, starts_at, ends_at, status, timezone) VALUES (?, ?, ?, '2026-12-30T00:00:00Z', '2026-12-31T23:59:59Z', 'active', 'Asia/Makassar')")
+      .run(evFallback, tenantId, 'Wedding Classic');
+
+    db.prepare(`
+      INSERT INTO photo_sessions (id, tenant_id, event_id, mode, status, requested_print_paper, requested_print_copies)
+      VALUES (?, ?, ?, 'mingle', 'completed', '4R', 2)
+    `).run(sessionId, tenantId, evB);
+    db.prepare(`
+      INSERT INTO media_assets (id, tenant_id, event_id, photo_session_id, type, variant, file_path, status)
+      VALUES (?, ?, ?, ?, 'final_photo', 'print_hires', '/uploads/test_ev_pay.jpg', 'ready')
+    `).run(assetId, tenantId, evB, sessionId);
+
+    const masterToken = createToken({ userId: 'u_master', tenantId, role: 'business_admin', email: 'owner@mafaza.id' });
+    const scopedEvAToken = createToken({ userId: 'u_ev_a', tenantId, role: 'event_admin', scopedEventId: evA, email: 'crewA@mafaza.id' });
+    const masterHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${masterToken}` };
+    const scopedAHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${scopedEvAToken}` };
+
+    // 1. Create global product + different prices for Event A vs Event B
+    const pGlobal = await (await fetch(`${baseUrl}/api/sales/products`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({ name: 'Cetak Foto 4R', category: 'Cetak', price: 15000, unit: 'lembar' })
+    })).json();
+    assert.equal(pGlobal.event_id, null);
+
+    const pEvA = await (await fetch(`${baseUrl}/api/sales/products`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({ eventId: evA, name: 'Cetak Foto 4R', category: 'Cetak', price: 20000, unit: 'lembar' })
+    })).json();
+    assert.equal(pEvA.event_id, evA);
+    assert.equal(pEvA.event_name, 'GlowPark Fest');
+
+    const pEvB4R = await (await fetch(`${baseUrl}/api/sales/products`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({ eventId: evB, name: 'Cetak Foto 4R', category: 'Cetak', price: 25000, unit: 'lembar' })
+    })).json();
+    const pEvBMagnet = await (await fetch(`${baseUrl}/api/sales/products`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({ eventId: evB, name: 'Magnet Kulkas', category: 'Aksesoris', price: 5000, unit: 'pcs' })
+    })).json();
+
+    // 2. Checkout catalog isolation: Event A gets 20k, Event B gets 25k + Magnet, Event Fallback gets Global 15k
+    const checkoutA = await (await fetch(`${baseUrl}/api/sales/products?eventId=${evA}&forCheckout=1`, { headers: masterHeaders })).json();
+    assert.equal(checkoutA.length, 1);
+    assert.equal(checkoutA[0].price, 20000);
+    assert.equal(checkoutA[0].catalog_scope, 'event');
+
+    const checkoutB = await (await fetch(`${baseUrl}/api/sales/products?eventId=${evB}&forCheckout=1`, { headers: masterHeaders })).json();
+    assert.equal(checkoutB.length, 2);
+    assert.ok(checkoutB.some(p => p.name === 'Cetak Foto 4R' && p.price === 25000));
+    assert.ok(checkoutB.some(p => p.name === 'Magnet Kulkas' && p.price === 5000));
+
+    const checkoutFb = await (await fetch(`${baseUrl}/api/sales/products?eventId=${evFallback}&forCheckout=1`, { headers: masterHeaders })).json();
+    assert.equal(checkoutFb.length, 1);
+    assert.equal(checkoutFb[0].price, 15000);
+    assert.equal(checkoutFb[0].catalog_scope, 'global_fallback');
+
+    // 3. Copy global catalog into Event Fallback cleanly
+    const copyRes = await fetch(`${baseUrl}/api/sales/products/copy-global`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({ eventId: evFallback })
+    });
+    assert.equal(copyRes.status, 201);
+    const copyData = await copyRes.json();
+    assert.equal(copyData.copiedCount, 1);
+    assert.equal(copyData.products.length, 1);
+    assert.equal(copyData.products[0].event_id, evFallback);
+
+    // 4. Scoped Event A admin cannot edit/delete Event B product or global product
+    const scopedEditB = await fetch(`${baseUrl}/api/sales/products/${pEvB4R.id}`, {
+      method: 'PATCH',
+      headers: scopedAHeaders,
+      body: JSON.stringify({ pin: '1318', price: 1000 })
+    });
+    assert.equal(scopedEditB.status, 403);
+
+    const scopedDelGlobal = await fetch(`${baseUrl}/api/sales/products/${pGlobal.id}`, {
+      method: 'DELETE',
+      headers: scopedAHeaders,
+      body: JSON.stringify({ pin: '1318' })
+    });
+    assert.equal(scopedDelGlobal.status, 403);
+
+    // 5. Confirm payment for the photo session (2x 4R @25k + 1x Magnet @5k = 55k via QRIS)
+    const payRes = await fetch(`${baseUrl}/api/sales/transactions`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        eventId: evB,
+        photoSessionId: sessionId,
+        mediaAssetId: assetId,
+        paymentMethod: 'QRIS',
+        notes: 'Pelari Budi #104',
+        soldDate: '2026-12-30',
+        soldTime: '08:15',
+        items: [
+          { productId: pEvB4R.id, quantity: 2 },
+          { productId: pEvBMagnet.id, quantity: 1 }
+        ]
+      })
+    });
+    assert.equal(payRes.status, 201);
+    const payData = await payRes.json();
+    assert.equal(payData.totalAmount, 55000);
+    assert.equal(payData.totalQuantity, 3);
+    assert.ok(payData.items.every(it => it.photo_session_id === sessionId && it.media_asset_id === assetId));
+
+    // 6. Verify immediate inclusion in Sales Report for Event B
+    const reportB = await (await fetch(`${baseUrl}/api/sales/report?eventId=${evB}&date=2026-12-30`, { headers: masterHeaders })).json();
+    assert.equal(reportB.summary.totalRevenue, 55000);
+    assert.equal(reportB.summary.totalItemsSold, 3);
+    assert.equal(reportB.summary.totalTransactions, 1);
+    assert.equal(reportB.summary.byPaymentMethod.QRIS.totalRevenue, 55000);
+
+    // 7. Verify Admin Menu Foto (/api/photos/recent) attaches payment_summary for that photo session
+    const recentPhotos = await (await fetch(`${baseUrl}/api/photos/recent?eventId=${evB}`, { headers: masterHeaders })).json();
+    assert.equal(recentPhotos.length, 1);
+    const photoRow = recentPhotos[0];
+    assert.ok(photoRow.payment_summary, 'photo row includes payment_summary');
+    assert.equal(photoRow.payment_summary.paid, true);
+    assert.equal(photoRow.payment_summary.totalAmount, 55000);
+    assert.equal(photoRow.payment_summary.totalItems, 3);
+    assert.deepEqual(photoRow.payment_summary.paymentMethods, ['QRIS']);
+    assert.match(photoRow.payment_summary.itemsSummary, /Cetak Foto 4R \(2×\)/);
+    assert.match(photoRow.payment_summary.itemsSummary, /Magnet Kulkas \(1×\)/);
+
+    // 8. Verify top-up payment on the same photo session aggregates cleanly
+    const topupRes = await fetch(`${baseUrl}/api/sales/transactions`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        eventId: evB,
+        photoSessionId: sessionId,
+        mediaAssetId: assetId,
+        paymentMethod: 'Tunai',
+        soldDate: '2026-12-30',
+        soldTime: '08:20',
+        items: [{ productId: pEvBMagnet.id, quantity: 2 }]
+      })
+    });
+    assert.equal(topupRes.status, 201);
+    const recentAfterTopup = await (await fetch(`${baseUrl}/api/photos/recent?eventId=${evB}`, { headers: masterHeaders })).json();
+    const ps2 = recentAfterTopup[0].payment_summary;
+    assert.equal(ps2.totalAmount, 65000);
+    assert.equal(ps2.totalItems, 5);
+    assert.equal(ps2.transactionCount, 2);
+    assert.ok(ps2.paymentMethods.includes('QRIS') && ps2.paymentMethods.includes('Tunai'));
+    assert.match(ps2.itemsSummary, /Magnet Kulkas \(3×\)/);
+  } finally {
+    db.prepare('DELETE FROM tenants WHERE id = ?').run(tenantId);
+    srv.closeAllConnections?.();
+    srv.close();
+  }
+});

@@ -99,7 +99,7 @@ function scheduleUploadThumbnailPrewarm(fileName) {
   });
 }
 
-function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
+function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true, tenantId = null) {
   if (!Array.isArray(rows) || rows.length === 0) return rows || [];
   const assetIds = Array.from(new Set(rows.map(r => r.asset_id).filter(Boolean)));
   const sessionIds = Array.from(new Set(rows.map(r => r.session_id).filter(Boolean)));
@@ -183,6 +183,16 @@ function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
     }
   } catch (e) {}
 
+  let paymentBySession = new Map();
+  let paymentByAsset = new Map();
+  if (tenantId) {
+    try {
+      const payMap = salesService.getSessionPaymentSummaries(tenantId, { sessionIds, assetIds });
+      paymentBySession = payMap.bySession;
+      paymentByAsset = payMap.byAsset;
+    } catch (e) {}
+  }
+
   return rows.map((row) => {
     const aJob = row.asset_id ? jobByAsset.get(row.asset_id) : null;
     const sJob = row.session_id ? jobBySession.get(row.session_id) : null;
@@ -194,6 +204,9 @@ function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
       || (row.guest_pass_id && runByPass.get(row.guest_pass_id))
       || (row.session_id && runBySession.get(row.session_id))
       || null;
+    const paymentSummary = tenantId
+      ? ((row.session_id && paymentBySession.get(row.session_id)) || (row.asset_id && paymentByAsset.get(row.asset_id)) || null)
+      : null;
     const base = {
       ...row,
       thumb_url: buildThumbUrl(row.file_path),
@@ -203,7 +216,8 @@ function attachLatestPrintJobsAndThumbs(rows, includeFullPrintFields = true) {
       running_runner_name: runMeta ? (runMeta.runner_name || null) : null,
       running_bib_number: runMeta ? (runMeta.bib_number || null) : null,
       running_payment_status: runMeta ? (runMeta.payment_status || null) : null,
-      running_qty_magnet: runMeta ? (Number(runMeta.qty_magnet) || 0) : 0
+      running_qty_magnet: runMeta ? (Number(runMeta.qty_magnet) || 0) : 0,
+      payment_summary: paymentSummary
     };
     if (includeFullPrintFields) {
       base.print_state = chosen ? chosen.state : null;
@@ -2934,7 +2948,7 @@ apiRouter.get('/photos/manual-sessions', authMiddleware(), (req, res) => {
     sql += ' ORDER BY COALESCE(ps.ended_at, ps.started_at) DESC LIMIT 24';
 
     const rows = db.prepare(sql).all(...params);
-    res.json(attachLatestPrintJobsAndThumbs(rows, true));
+    res.json(attachLatestPrintJobsAndThumbs(rows, true, tenantId));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3035,7 +3049,7 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
         ${eventFilterSql}
         ORDER BY ma.created_at DESC LIMIT ?
       `).all(...params, limit);
-      return res.json(attachLatestPrintJobsAndThumbs(rawPhotos, true));
+      return res.json(attachLatestPrintJobsAndThumbs(rawPhotos, true, tenantId));
     }
 
     const stats = db.prepare(`
@@ -3059,7 +3073,7 @@ apiRouter.get('/photos/recent', authMiddleware(), (req, res) => {
       ${eventFilterSql}
       ORDER BY ma.created_at DESC LIMIT ? OFFSET ?
     `).all(...params, limit, offset);
-    const photos = attachLatestPrintJobsAndThumbs(rawPhotos, true);
+    const photos = attachLatestPrintJobsAndThumbs(rawPhotos, true, tenantId);
 
     return res.json({
       photos,
@@ -3663,8 +3677,18 @@ apiRouter.post('/camera/trigger-capture', async (req, res) => {
 apiRouter.get('/sales/products', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
     const includeInactive = req.query.includeInactive === 'true';
-    res.json(salesService.listProducts(tenantId, { includeInactive }));
+    const forCheckout = req.query.forCheckout === '1' || req.query.forCheckout === 'true';
+    const strictEvent = req.query.strictEvent === '1' || req.query.strictEvent === 'true';
+    const queryEventId = req.query.eventId !== undefined ? String(req.query.eventId).trim() : null;
+    const effectiveEventId = scopedEventId || queryEventId;
+    const mode = forCheckout ? 'checkout' : (strictEvent ? 'event_only' : 'all');
+    res.json(salesService.listProducts(tenantId, {
+      includeInactive,
+      eventId: effectiveEventId,
+      mode
+    }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3673,8 +3697,22 @@ apiRouter.get('/sales/products', authMiddleware(), (req, res) => {
 apiRouter.post('/sales/products', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
-    const product = salesService.createProduct(tenantId, req.body || {});
+    const scopedEventId = getScopedEventId(req);
+    const body = scopedEventId ? { ...(req.body || {}), eventId: scopedEventId } : (req.body || {});
+    const product = salesService.createProduct(tenantId, body);
     res.status(201).json(product);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+apiRouter.post('/sales/products/copy-global', authMiddleware(), (req, res) => {
+  try {
+    const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
+    const targetEventId = scopedEventId || req.body?.eventId;
+    const result = salesService.copyGlobalProductsToEvent(tenantId, targetEventId);
+    res.status(201).json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -3683,8 +3721,16 @@ apiRouter.post('/sales/products', authMiddleware(), (req, res) => {
 apiRouter.patch('/sales/products/:id', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const existing = db.prepare('SELECT event_id FROM sales_products WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId);
+      if (!existing || existing.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: produk katalog ini bukan milik event Anda.' });
+      }
+    }
     salesService.verifySalesActionPin(req.body?.pin ?? req.headers['x-sales-pin']);
-    const updated = salesService.updateProduct(tenantId, req.params.id, req.body || {});
+    const payload = scopedEventId ? { ...(req.body || {}), eventId: scopedEventId } : (req.body || {});
+    const updated = salesService.updateProduct(tenantId, req.params.id, payload);
     res.json(updated);
   } catch (err) {
     const code = err.statusCode || (/tidak ditemukan/i.test(err.message) ? 404 : 400);
@@ -3695,6 +3741,13 @@ apiRouter.patch('/sales/products/:id', authMiddleware(), (req, res) => {
 apiRouter.delete('/sales/products/:id', authMiddleware(), (req, res) => {
   try {
     const tenantId = req.user.tenantId || 'tenant_studiokeren_01';
+    const scopedEventId = getScopedEventId(req);
+    if (scopedEventId) {
+      const existing = db.prepare('SELECT event_id FROM sales_products WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId);
+      if (!existing || existing.event_id !== scopedEventId) {
+        return res.status(403).json({ error: 'Akses ditolak: produk katalog ini bukan milik event Anda.' });
+      }
+    }
     salesService.verifySalesActionPin(req.body?.pin ?? req.headers['x-sales-pin']);
     res.json(salesService.deleteProduct(tenantId, req.params.id));
   } catch (err) {

@@ -56,13 +56,78 @@ export function getTenantLocalDateInfo(tenantId, eventId = null, now = new Date(
   }
 }
 
-export function listProducts(tenantId, { includeInactive = false } = {}) {
-  const where = includeInactive ? 'WHERE tenant_id = ?' : 'WHERE tenant_id = ? AND active = 1';
+function resolveProductEventId(tenantId, rawEventId) {
+  if (rawEventId === undefined || rawEventId === null) return null;
+  const trimmed = String(rawEventId).trim();
+  if (!trimmed || trimmed === 'all' || trimmed === 'global') return null;
+  const ev = db.prepare('SELECT id FROM events WHERE id = ? AND tenant_id = ?').get(trimmed, tenantId);
+  if (!ev) throw new Error('Event tidak ditemukan.');
+  return ev.id;
+}
+
+export function listProducts(tenantId, { includeInactive = false, eventId = null, mode = 'all' } = {}) {
+  const activeClause = includeInactive ? '' : 'AND p.active = 1';
+  const rawEv = eventId === null || eventId === undefined ? '' : String(eventId).trim();
+
+  const selectPrefix = `
+    SELECT p.id, p.tenant_id, p.event_id, e.name as event_name,
+           p.name, p.category, p.price, p.unit, p.active, p.created_at, p.updated_at
+    FROM sales_products p
+    LEFT JOIN events e ON e.id = p.event_id
+  `;
+  const orderClause = `ORDER BY p.active DESC, CASE WHEN p.event_id IS NULL THEN 1 ELSE 0 END ASC, COALESCE(e.name, '') ASC, p.category ASC, p.name ASC`;
+
+  if (mode === 'checkout' && rawEv && rawEv !== 'all' && rawEv !== 'global') {
+    const eventRows = db.prepare(`
+      ${selectPrefix}
+      WHERE p.tenant_id = ? ${activeClause} AND p.event_id = ?
+      ${orderClause}
+    `).all(tenantId, rawEv);
+    if (eventRows.length > 0) {
+      return eventRows.map((row) => ({ ...row, catalog_scope: 'event' }));
+    }
+    const fallbackRows = db.prepare(`
+      ${selectPrefix}
+      WHERE p.tenant_id = ? ${activeClause} AND p.event_id IS NULL
+      ${orderClause}
+    `).all(tenantId);
+    return fallbackRows.map((row) => ({ ...row, catalog_scope: 'global_fallback' }));
+  }
+
+  if (mode === 'event_only') {
+    if (!rawEv || rawEv === 'global') {
+      return db.prepare(`
+        ${selectPrefix}
+        WHERE p.tenant_id = ? ${activeClause} AND p.event_id IS NULL
+        ${orderClause}
+      `).all(tenantId);
+    }
+    return db.prepare(`
+      ${selectPrefix}
+      WHERE p.tenant_id = ? ${activeClause} AND p.event_id = ?
+      ${orderClause}
+    `).all(tenantId, rawEv);
+  }
+
+  if (rawEv === 'global') {
+    return db.prepare(`
+      ${selectPrefix}
+      WHERE p.tenant_id = ? ${activeClause} AND p.event_id IS NULL
+      ${orderClause}
+    `).all(tenantId);
+  }
+  if (rawEv && rawEv !== 'all') {
+    return db.prepare(`
+      ${selectPrefix}
+      WHERE p.tenant_id = ? ${activeClause} AND p.event_id = ?
+      ${orderClause}
+    `).all(tenantId, rawEv);
+  }
+
   return db.prepare(`
-    SELECT id, tenant_id, name, category, price, unit, active, created_at, updated_at
-    FROM sales_products
-    ${where}
-    ORDER BY active DESC, category ASC, name ASC
+    ${selectPrefix}
+    WHERE p.tenant_id = ? ${activeClause}
+    ${orderClause}
   `).all(tenantId);
 }
 
@@ -79,14 +144,61 @@ export function createProduct(tenantId, data = {}) {
   }
   const price = Math.round(rawPrice);
   const active = data.active === false || data.active === 0 ? 0 : 1;
+  const eventId = resolveProductEventId(tenantId, data.eventId);
   const id = 'prod_' + crypto.randomBytes(6).toString('hex');
 
   db.prepare(`
-    INSERT INTO sales_products (id, tenant_id, name, category, price, unit, active)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(id, tenantId, name, category, price, unit, active);
+    INSERT INTO sales_products (id, tenant_id, event_id, name, category, price, unit, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, tenantId, eventId, name, category, price, unit, active);
 
-  return db.prepare('SELECT * FROM sales_products WHERE id = ? AND tenant_id = ?').get(id, tenantId);
+  return db.prepare(`
+    SELECT p.*, e.name as event_name
+    FROM sales_products p
+    LEFT JOIN events e ON e.id = p.event_id
+    WHERE p.id = ? AND p.tenant_id = ?
+  `).get(id, tenantId);
+}
+
+export function copyGlobalProductsToEvent(tenantId, targetEventId) {
+  const eventId = resolveProductEventId(tenantId, targetEventId);
+  if (!eventId) {
+    throw new Error('Pilih event tujuan untuk menyalin katalog produk.');
+  }
+  const globals = db.prepare(`
+    SELECT name, category, price, unit
+    FROM sales_products
+    WHERE tenant_id = ? AND event_id IS NULL AND active = 1
+    ORDER BY category ASC, name ASC
+  `).all(tenantId);
+  const existingNames = new Set(
+    db.prepare(`
+      SELECT LOWER(TRIM(name)) as lname
+      FROM sales_products
+      WHERE tenant_id = ? AND event_id = ? AND active = 1
+    `).all(tenantId, eventId).map((r) => r.lname)
+  );
+
+  let copiedCount = 0;
+  runInTransaction(() => {
+    const insertStmt = db.prepare(`
+      INSERT INTO sales_products (id, tenant_id, event_id, name, category, price, unit, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    `);
+    for (const g of globals) {
+      const key = String(g.name || '').trim().toLowerCase();
+      if (!key || existingNames.has(key)) continue;
+      const id = 'prod_' + crypto.randomBytes(6).toString('hex');
+      insertStmt.run(id, tenantId, eventId, g.name, g.category || 'Umum', Math.round(Number(g.price) || 0), g.unit || 'pcs');
+      existingNames.add(key);
+      copiedCount += 1;
+    }
+  });
+
+  return {
+    copiedCount,
+    products: listProducts(tenantId, { eventId, mode: 'event_only' })
+  };
 }
 
 export function updateProduct(tenantId, productId, data = {}) {
@@ -106,14 +218,20 @@ export function updateProduct(tenantId, productId, data = {}) {
     price = Math.round(parsed);
   }
   const active = data.active !== undefined ? (data.active ? 1 : 0) : current.active;
+  const eventId = data.eventId !== undefined ? resolveProductEventId(tenantId, data.eventId) : (current.event_id || null);
 
   db.prepare(`
     UPDATE sales_products
-    SET name = ?, category = ?, price = ?, unit = ?, active = ?, updated_at = CURRENT_TIMESTAMP
+    SET event_id = ?, name = ?, category = ?, price = ?, unit = ?, active = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ? AND tenant_id = ?
-  `).run(name, category, price, unit, active, productId, tenantId);
+  `).run(eventId, name, category, price, unit, active, productId, tenantId);
 
-  return db.prepare('SELECT * FROM sales_products WHERE id = ? AND tenant_id = ?').get(productId, tenantId);
+  return db.prepare(`
+    SELECT p.*, e.name as event_name
+    FROM sales_products p
+    LEFT JOIN events e ON e.id = p.event_id
+    WHERE p.id = ? AND p.tenant_id = ?
+  `).get(productId, tenantId);
 }
 
 export function deleteProduct(tenantId, productId) {
@@ -188,6 +306,7 @@ function insertNormalizedSaleRow(tenantId, normalizedItem, sharedMeta) {
   let savedProductId = normalizedItem.product ? normalizedItem.product.id : null;
   if (normalizedItem.saveToCatalog) {
     const created = createProduct(tenantId, {
+      eventId: sharedMeta.eventId,
       name: normalizedItem.productName,
       category: normalizedItem.category,
       price: normalizedItem.unitPrice,
@@ -199,12 +318,15 @@ function insertNormalizedSaleRow(tenantId, normalizedItem, sharedMeta) {
   const id = 'sale_' + crypto.randomBytes(6).toString('hex');
   db.prepare(`
     INSERT INTO sales_transactions (
-      id, tenant_id, receipt_id, event_id, product_id, product_name, category, unit,
+      id, tenant_id, receipt_id, event_id, photo_session_id, media_asset_id,
+      product_id, product_name, category, unit,
       unit_price, quantity, total_amount, payment_method, customer_name, notes,
       sold_date, sold_time, created_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    id, tenantId, sharedMeta.receiptId, sharedMeta.eventId, savedProductId,
+    id, tenantId, sharedMeta.receiptId, sharedMeta.eventId,
+    sharedMeta.photoSessionId, sharedMeta.mediaAssetId,
+    savedProductId,
     normalizedItem.productName, normalizedItem.category, normalizedItem.unit,
     normalizedItem.unitPrice, normalizedItem.quantity, normalizedItem.totalAmount,
     sharedMeta.paymentMethod, sharedMeta.customerName, sharedMeta.notes,
@@ -224,10 +346,14 @@ function resolveSharedReceiptMeta(tenantId, data = {}, actorName = 'Admin') {
   const soldTime = normalizeTimeString(data.soldTime) || localNow.time;
   const rawReceipt = String(data.receiptId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
   const receiptId = rawReceipt || ('rcp_' + crypto.randomBytes(6).toString('hex'));
+  const rawSessionId = String(data.photoSessionId || '').trim().slice(0, 120);
+  const rawAssetId = String(data.mediaAssetId || '').trim().slice(0, 120);
 
   return {
     receiptId,
     eventId,
+    photoSessionId: rawSessionId || null,
+    mediaAssetId: rawAssetId || null,
     paymentMethod,
     customerName,
     notes,
@@ -569,4 +695,128 @@ export function buildSalesCsv(report) {
     ].map(escapeCsvCell).join(','));
   }
   return '\uFEFF' + lines.join('\r\n');
+}
+
+function buildPaymentSummaryFromRows(txRows) {
+  if (!Array.isArray(txRows) || txRows.length === 0) return null;
+  const seenIds = new Set();
+  const uniqueRows = [];
+  for (const r of txRows) {
+    if (!r || !r.id || seenIds.has(r.id)) continue;
+    seenIds.add(r.id);
+    uniqueRows.push(r);
+  }
+  if (uniqueRows.length === 0) return null;
+
+  let totalAmount = 0;
+  let totalItems = 0;
+  const methodsSet = new Set();
+  const receiptIds = new Set();
+  const itemAgg = new Map();
+
+  for (const r of uniqueRows) {
+    const qty = Number(r.quantity) || 0;
+    const amt = Number(r.total_amount) || 0;
+    totalAmount += amt;
+    totalItems += qty;
+    if (r.payment_method) methodsSet.add(r.payment_method);
+    receiptIds.add(r.receipt_id || r.id);
+
+    const key = `${String(r.product_name || '').trim().toLowerCase()}|${Number(r.unit_price) || 0}`;
+    if (!itemAgg.has(key)) {
+      itemAgg.set(key, {
+        productName: r.product_name || 'Produk',
+        quantity: 0,
+        unitPrice: Number(r.unit_price) || 0,
+        totalAmount: 0,
+        unit: r.unit || 'pcs'
+      });
+    }
+    const bucket = itemAgg.get(key);
+    bucket.quantity += qty;
+    bucket.totalAmount += amt;
+  }
+
+  const items = Array.from(itemAgg.values());
+  const itemsSummary = items.map((it) => `${it.productName} (${it.quantity}×)`).join(', ');
+  const paymentMethods = Array.from(methodsSet);
+
+  return {
+    paid: true,
+    totalAmount,
+    totalItems,
+    transactionCount: receiptIds.size,
+    paymentMethods,
+    itemsSummary,
+    items,
+    transactions: uniqueRows.map((r) => ({
+      id: r.id,
+      receipt_id: r.receipt_id || r.id,
+      product_name: r.product_name,
+      category: r.category,
+      unit: r.unit,
+      quantity: Number(r.quantity) || 0,
+      unit_price: Number(r.unit_price) || 0,
+      total_amount: Number(r.total_amount) || 0,
+      payment_method: r.payment_method || 'Tunai',
+      customer_name: r.customer_name || '',
+      notes: r.notes || '',
+      sold_date: r.sold_date,
+      sold_time: r.sold_time
+    }))
+  };
+}
+
+export function getSessionPaymentSummaries(tenantId, { sessionIds = [], assetIds = [] } = {}) {
+  const cleanSessionIds = Array.from(new Set((sessionIds || []).map((v) => String(v || '').trim()).filter(Boolean)));
+  const cleanAssetIds = Array.from(new Set((assetIds || []).map((v) => String(v || '').trim()).filter(Boolean)));
+  const bySession = new Map();
+  const byAsset = new Map();
+  if (!tenantId || (cleanSessionIds.length === 0 && cleanAssetIds.length === 0)) {
+    return { bySession, byAsset };
+  }
+
+  const clauses = [];
+  const params = [tenantId];
+  if (cleanSessionIds.length > 0) {
+    clauses.push(`photo_session_id IN (${cleanSessionIds.map(() => '?').join(',')})`);
+    params.push(...cleanSessionIds);
+  }
+  if (cleanAssetIds.length > 0) {
+    clauses.push(`media_asset_id IN (${cleanAssetIds.map(() => '?').join(',')})`);
+    params.push(...cleanAssetIds);
+  }
+
+  const rows = db.prepare(`
+    SELECT id, receipt_id, photo_session_id, media_asset_id, product_name, category, unit,
+           unit_price, quantity, total_amount, payment_method, customer_name, notes,
+           sold_date, sold_time, created_at
+    FROM sales_transactions
+    WHERE tenant_id = ? AND (${clauses.join(' OR ')})
+    ORDER BY created_at DESC, id DESC
+  `).all(...params);
+
+  const sessionGroups = new Map();
+  const assetGroups = new Map();
+  for (const r of rows) {
+    if (r.photo_session_id) {
+      if (!sessionGroups.has(r.photo_session_id)) sessionGroups.set(r.photo_session_id, []);
+      sessionGroups.get(r.photo_session_id).push(r);
+    }
+    if (r.media_asset_id) {
+      if (!assetGroups.has(r.media_asset_id)) assetGroups.set(r.media_asset_id, []);
+      assetGroups.get(r.media_asset_id).push(r);
+    }
+  }
+
+  for (const [sid, list] of sessionGroups.entries()) {
+    const summary = buildPaymentSummaryFromRows(list);
+    if (summary) bySession.set(sid, summary);
+  }
+  for (const [aid, list] of assetGroups.entries()) {
+    const summary = buildPaymentSummaryFromRows(list);
+    if (summary) byAsset.set(aid, summary);
+  }
+
+  return { bySession, byAsset };
 }
