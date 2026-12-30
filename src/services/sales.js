@@ -508,8 +508,15 @@ export function deleteSale(tenantId, saleId) {
 export function getSalesReport(tenantId, filters = {}) {
   const localNow = getTenantLocalDateInfo(tenantId, filters.eventId || null);
   const rawDate = String(filters.date || '').trim();
-  const startDate = normalizeDateString(filters.startDate);
-  const endDate = normalizeDateString(filters.endDate);
+  let startDate = normalizeDateString(filters.startDate);
+  let endDate = normalizeDateString(filters.endDate);
+  if (startDate && !endDate) endDate = localNow.date;
+  if (!startDate && endDate) startDate = endDate;
+  if (startDate && endDate && startDate > endDate) {
+    const tmp = startDate;
+    startDate = endDate;
+    endDate = tmp;
+  }
   const eventId = filters.eventId && filters.eventId !== 'all' ? String(filters.eventId).trim() : null;
 
   const whereParts = ['s.tenant_id = ?'];
@@ -519,7 +526,9 @@ export function getSalesReport(tenantId, filters = {}) {
   if (startDate && endDate) {
     whereParts.push('s.sold_date >= ? AND s.sold_date <= ?');
     params.push(startDate, endDate);
-    appliedRange = { mode: 'range', date: null, startDate, endDate };
+    appliedRange = startDate === endDate
+      ? { mode: 'day', date: startDate, startDate, endDate }
+      : { mode: 'range', date: null, startDate, endDate };
   } else if (rawDate === 'all') {
     appliedRange = { mode: 'all', date: 'all', startDate: null, endDate: null };
   } else {

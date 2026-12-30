@@ -7397,10 +7397,31 @@ async function populateSalesEventSelectors() {
   }
 }
 
+function syncSalesFilterDateInputsForMode(mode) {
+  const startEl = document.getElementById('salesFilterStartDate');
+  const endEl = document.getElementById('salesFilterEndDate');
+  if (!startEl || !endEl) return;
+  const today = getLocalTodayIso();
+  if (mode === 'today') {
+    startEl.value = today;
+    endEl.value = today;
+  } else if (mode === '7days') {
+    startEl.value = shiftIsoDate(today, -6);
+    endEl.value = today;
+  } else if (mode === 'month') {
+    startEl.value = today.slice(0, 8) + '01';
+    endEl.value = today;
+  } else if (mode === 'all') {
+    startEl.value = '';
+    endEl.value = '';
+  }
+}
+
 function buildSalesQueryString() {
   const params = new URLSearchParams();
   const today = getLocalTodayIso();
-  const dateInput = document.getElementById('salesFilterDate');
+  const startInput = document.getElementById('salesFilterStartDate');
+  const endInput = document.getElementById('salesFilterEndDate');
   const eventFilter = document.getElementById('salesFilterEvent')?.value || 'all';
   if (eventFilter && eventFilter !== 'all') {
     params.set('eventId', eventFilter);
@@ -7408,8 +7429,26 @@ function buildSalesQueryString() {
 
   if (salesPeriodMode === 'today') {
     params.set('date', today);
-  } else if (salesPeriodMode === 'custom_day' && dateInput && dateInput.value) {
-    params.set('date', dateInput.value);
+  } else if (salesPeriodMode === 'custom_range' || salesPeriodMode === 'custom_day') {
+    let startVal = (startInput && startInput.value) ? startInput.value : '';
+    let endVal = (endInput && endInput.value) ? endInput.value : '';
+    if (startVal && !endVal) endVal = startVal;
+    if (!startVal && endVal) startVal = endVal;
+    if (startVal && endVal) {
+      if (startVal > endVal) {
+        const tmp = startVal;
+        startVal = endVal;
+        endVal = tmp;
+      }
+      if (startVal === endVal) {
+        params.set('date', startVal);
+      } else {
+        params.set('startDate', startVal);
+        params.set('endDate', endVal);
+      }
+    } else {
+      params.set('date', 'all');
+    }
   } else if (salesPeriodMode === '7days') {
     params.set('startDate', shiftIsoDate(today, -6));
     params.set('endDate', today);
@@ -7442,11 +7481,16 @@ async function loadSalesDashboard() {
   await populateSalesEventSelectors();
   const txDateEl = document.getElementById('salesTxDate');
   const txTimeEl = document.getElementById('salesTxTime');
-  const filterDateEl = document.getElementById('salesFilterDate');
+  const startDateEl = document.getElementById('salesFilterStartDate');
+  const endDateEl = document.getElementById('salesFilterEndDate');
   const today = getLocalTodayIso();
   if (txDateEl && !txDateEl.value) txDateEl.value = today;
   if (txTimeEl && !txTimeEl.value) txTimeEl.value = getLocalTimeHm();
-  if (filterDateEl && !filterDateEl.value) filterDateEl.value = today;
+  if (salesPeriodMode !== 'custom_range' && salesPeriodMode !== 'all') {
+    if (startDateEl && !startDateEl.value && endDateEl && !endDateEl.value) {
+      syncSalesFilterDateInputsForMode(salesPeriodMode);
+    }
+  }
   syncSalesPeriodButtons();
   updateSalesTxTotalPreview();
   await Promise.all([loadSalesProducts(), loadSalesReport()]);
@@ -8671,24 +8715,48 @@ window.deleteSalesTransaction = deleteSalesTransaction;
 
 function setSalesReportPeriod(mode) {
   salesPeriodMode = mode;
-  const dateInput = document.getElementById('salesFilterDate');
-  if (mode === 'today' && dateInput) dateInput.value = getLocalTodayIso();
+  syncSalesFilterDateInputsForMode(mode);
   syncSalesPeriodButtons();
   loadSalesReport();
 }
 window.setSalesReportPeriod = setSalesReportPeriod;
 
-function onSalesSpecificDateChange() {
-  salesPeriodMode = 'custom_day';
+function onSalesDateRangeChange(changedField) {
+  const startEl = document.getElementById('salesFilterStartDate');
+  const endEl = document.getElementById('salesFilterEndDate');
+  const startVal = startEl ? startEl.value : '';
+  const endVal = endEl ? endEl.value : '';
+
+  if (!startVal && !endVal) {
+    salesPeriodMode = 'all';
+    syncSalesPeriodButtons();
+    loadSalesReport();
+    return;
+  }
+
+  if (changedField === 'start' && startVal) {
+    if (endEl && (!endVal || endVal < startVal)) {
+      endEl.value = startVal;
+    }
+  } else if (changedField === 'end' && endVal) {
+    if (startEl && (!startVal || startVal > endVal)) {
+      startEl.value = endVal;
+    }
+  }
+
+  salesPeriodMode = 'custom_range';
   syncSalesPeriodButtons();
   loadSalesReport();
 }
-window.onSalesSpecificDateChange = onSalesSpecificDateChange;
+window.onSalesDateRangeChange = onSalesDateRangeChange;
+window.onSalesSpecificDateChange = () => onSalesDateRangeChange('start');
 
 function viewSalesDayDetail(dateStr) {
-  const dateInput = document.getElementById('salesFilterDate');
-  if (dateInput) dateInput.value = dateStr;
-  salesPeriodMode = dateStr === getLocalTodayIso() ? 'today' : 'custom_day';
+  const startEl = document.getElementById('salesFilterStartDate');
+  const endEl = document.getElementById('salesFilterEndDate');
+  if (startEl) startEl.value = dateStr;
+  if (endEl) endEl.value = dateStr;
+  salesPeriodMode = dateStr === getLocalTodayIso() ? 'today' : 'custom_range';
   syncSalesPeriodButtons();
   loadSalesReport();
 }
@@ -8703,9 +8771,13 @@ async function loadSalesReport() {
     salesLastReport = report;
 
     const txDateEl = document.getElementById('salesTxDate');
-    const filterDateEl = document.getElementById('salesFilterDate');
+    const startDateEl = document.getElementById('salesFilterStartDate');
+    const endDateEl = document.getElementById('salesFilterEndDate');
     if (txDateEl && !txDateEl.value && report.todayDate) txDateEl.value = report.todayDate;
-    if (filterDateEl && !filterDateEl.value && report.todayDate) filterDateEl.value = report.todayDate;
+    if (salesPeriodMode === 'today' && report.todayDate) {
+      if (startDateEl && !startDateEl.value) startDateEl.value = report.todayDate;
+      if (endDateEl && !endDateEl.value) endDateEl.value = report.todayDate;
+    }
 
     const summary = report.summary || { totalRevenue: 0, totalItemsSold: 0, totalTransactions: 0, byPaymentMethod: {} };
     document.getElementById('salesStatRevenue').textContent = formatRupiah(summary.totalRevenue);

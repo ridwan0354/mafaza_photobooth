@@ -380,11 +380,14 @@ test('Per-Event Sales Catalog & Photo Session Payment Confirmation flow into Sal
   const adminHtml = fs.readFileSync(path.join(root, 'public/admin.html'), 'utf8');
   const adminJs = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
 
+  assert.match(adminHtml, /id="salesFilterStartDate"/);
+  assert.match(adminHtml, /id="salesFilterEndDate"/);
   assert.match(adminHtml, /id="salesCatalogEventFilter"/);
   assert.match(adminHtml, /id="salesProdEventId"/);
   assert.match(adminHtml, /id="photoPaymentConfirmModal"/);
   assert.match(adminHtml, /id="photoPayCatalogList"/);
   assert.match(adminHtml, /id="btnSubmitPhotoPayment"/);
+  assert.match(adminJs, /function onSalesDateRangeChange\(/);
   assert.match(adminJs, /function openPhotoPaymentModal\(/);
   assert.match(adminJs, /function submitPhotoPaymentConfirm\(/);
   assert.match(adminJs, /function copyGlobalCatalogToSelectedEvent\(/);

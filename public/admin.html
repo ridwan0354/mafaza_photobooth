@@ -980,6 +980,12 @@
       align-items: center;
       gap: 10px;
     }
+    .sales-date-range-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
     .sales-row-product {
       display: grid;
       grid-template-columns: 1.4fr 1fr 0.8fr;
@@ -1168,8 +1174,15 @@
       .sales-filter-controls {
         width: 100%;
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: 1fr;
         gap: 8px;
+      }
+      .sales-date-range-group {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 6px;
       }
       .sales-filter-controls input,
       .sales-filter-controls select {
@@ -3659,7 +3672,11 @@
               <button type="button" id="salesPeriodAllBtn" class="btn btn-secondary" style="padding: 8px 14px; font-size: 12.5px; background: #fff;" onclick="setSalesReportPeriod('all')">Semua Tanggal</button>
             </div>
             <div class="sales-filter-controls">
-              <input type="date" id="salesFilterDate" onchange="onSalesSpecificDateChange()" style="padding: 8px 12px; border-radius: 10px; border: 2px solid var(--border-soft); background: #fff; font-size: 13px; font-weight: 700; color: var(--charcoal);">
+              <div class="sales-date-range-group" title="Pilih rentang tanggal laporan (Dari - Sampai)">
+                <input type="date" id="salesFilterStartDate" aria-label="Dari tanggal" onchange="onSalesDateRangeChange('start')" style="padding: 8px 10px; border-radius: 10px; border: 2px solid var(--border-soft); background: #fff; font-size: 13px; font-weight: 700; color: var(--charcoal);">
+                <span style="font-size: 12px; font-weight: 800; color: var(--text-muted); white-space: nowrap;">s/d</span>
+                <input type="date" id="salesFilterEndDate" aria-label="Sampai tanggal" onchange="onSalesDateRangeChange('end')" style="padding: 8px 10px; border-radius: 10px; border: 2px solid var(--border-soft); background: #fff; font-size: 13px; font-weight: 700; color: var(--charcoal);">
+              </div>
               <select id="salesFilterEvent" onchange="loadSalesReport()" style="padding: 8px 12px; border-radius: 10px; border: 2px solid var(--border-soft); background: #fff; font-size: 13px; font-weight: 700; color: var(--caramel-brown); min-width: 180px;">
                 <option value="all">🎪 Semua Event</option>
               </select>
@@ -5192,6 +5209,6 @@
   <script src="/js/photo-filters.js?v=1.5"></script>
   <script src="/js/admin-running.js?v=run-v1.6"></script>
   <script src="/js/admin-manual-upload.js?v=mu-v1.2"></script>
-  <script src="/js/admin.js?v=responsive-v10.5"></script>
+  <script src="/js/admin.js?v=responsive-v10.6"></script>
 </body>
 </html>
